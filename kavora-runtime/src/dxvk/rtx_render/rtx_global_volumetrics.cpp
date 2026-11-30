@@ -115,7 +115,7 @@ namespace dxvk {
       BINDLESS_ENABLED()
       BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
-        RW_TEXTURE2DARRAY(AIR_SHADOW_DEPTH_BINDING)
+        RW_TEXTURE2DARRAY(AIR_SHADOW_BUILD_BINDING)
       END_PARAMETER()
     };
 
@@ -140,7 +140,6 @@ namespace dxvk {
       BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
         RW_TEXTURE2DARRAY(CLOUD_SKY_BINDING_OUTPUT)
-        TEXTURE2DARRAY(AIR_SHADOW_DEPTH_BINDING)
         SAMPLERCUBE(CLOUD_SKY_BINDING_PROBE)
         SAMPLER(CLOUD_SKY_BINDING_AIR_SAMPLER)
       END_PARAMETER()
@@ -1018,7 +1017,7 @@ namespace dxvk {
       }
     }
     ctx->bindCommonRayTracingResources();
-    ctx->bindResourceView(AIR_SHADOW_DEPTH_BINDING, m_airShadowMips[0], nullptr);
+    ctx->bindResourceView(AIR_SHADOW_BUILD_BINDING, m_airShadowMips[0], nullptr);
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, AirShadowShader::getShader());
     ctx->dispatch(AIR_SHADOW_RESOLUTION / 8, AIR_SHADOW_RESOLUTION / 8, 2);
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, AirShadowReduceShader::getShader());
@@ -1076,7 +1075,6 @@ namespace dxvk {
     }
     ctx->bindCommonRayTracingResources();
     ctx->bindResourceView(CLOUD_SKY_BINDING_OUTPUT, m_cloudSky.view, nullptr);
-    ctx->bindResourceView(AIR_SHADOW_DEPTH_BINDING, m_airShadowDepth.view, nullptr);
     ctx->bindResourceView(CLOUD_SKY_BINDING_PROBE, ctx->getResourceManager().getSkyProbe(ctx).view, nullptr);
     ctx->bindResourceSampler(CLOUD_SKY_BINDING_PROBE, clampSampler);
     ctx->bindResourceSampler(CLOUD_SKY_BINDING_AIR_SAMPLER, wrapSampler);

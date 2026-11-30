@@ -10,9 +10,6 @@ import "rtx/concept/camera/camera.slang";
 #include "rtx/algorithm/scene_cloud_shadow.slangh"
 #include "rtx/utility/volume_integral.h"
 
-layout(binding = AIR_SHADOW_DEPTH_BINDING)
-Texture2DArray<float2> AirShadowDepth;
-
 struct AirShadowSegment
 {
   float2 start;
