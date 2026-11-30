@@ -122,6 +122,8 @@ struct CloudOpacityProbe : ICloudViewIntegral
     moments = composeCloudMoments(moments, cloudCellMoments(sigma, begin, end - begin, cloudMaxViewDistance(args)));
   }
 
+  [mutating] void finishGrid<let Column : bool>(CloudArgs args) {}
+
   bool opaque() { return 1.0f - moments.y < kOpaqueCloudTransmittance; }
 };
 

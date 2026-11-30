@@ -250,6 +250,7 @@ public float cloudPixelSampleOffset(uint2 pixel, uint frame)
 public interface ICloudViewIntegral
 {
   [mutating] void add<let Column : bool>(CloudArgs args, float3 position, float sigma, float begin, float end);
+  [mutating] void finishGrid<let Column : bool>(CloudArgs args);
   bool opaque();
 };
 
@@ -299,10 +300,11 @@ void marchCloudGrid<Integral : ICloudViewIntegral, let Column : bool>(CloudArgs 
       integral.add<Column>(args, origin + direction * distance, extinction * mass, begin, end);
       if (integral.opaque())
       {
-        return;
+        break;
       }
     }
   }
+  integral.finishGrid<Column>(args);
 }
 
 // Both grids belong to the full shell arc. Endpoints clip cells without moving their samples.
@@ -338,6 +340,8 @@ struct CloudViewTransmission : ICloudViewIntegral
   {
     value *= exp(-sigma * (end - begin));
   }
+
+  [mutating] void finishGrid<let Column : bool>(CloudArgs args) {}
 
   bool opaque()
   {
