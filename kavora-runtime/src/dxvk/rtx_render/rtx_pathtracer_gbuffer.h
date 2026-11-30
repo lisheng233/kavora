@@ -41,6 +41,8 @@ namespace dxvk {
 
     void prewarmShaders(DxvkPipelineManager& pipelineManager) const;
     void dispatchPrimaryTraversal(class RtxContext* ctx, const VkExtent3D& rayDims, const VolumeArgs& volume);
+    // Primary intersections are available until the G-buffer runs.
+    const Rc<DxvkBuffer>& getPrimaryIntersectionStorage() const { return m_pathStorage; }
 
     // Supplies the surface and reconstruction guides for lighting and temporal consumers.
     using DispatchResources = FrameResourceView<

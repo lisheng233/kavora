@@ -24,6 +24,7 @@
 enum class SparseRenderingMode : uint32_t {
   Off = 0,
   Uniform = 1,
+  ContentAdaptive = 2,
 };
 
 // Selects the [0,1) sample source used to threshold per-pixel sampling rates.
@@ -45,9 +46,9 @@ struct SparseRenderingArgs
   uint resampledNrcTrainingPaths;
 
   uint enableSparsePrimaryRayMissComposition;
-  uint enableSparseVolumetricsPrimaryHit;
-  uint enableSparseVolumetricsPrimaryMiss;
   uint enableLightIdentityResolution;
+  uint enableSparseAwareAlphaBlendSearch;
+  uint resampledSharcUpdatePaths;
 
   // Dimensions of the active-pixel mask buffer in mask elements (ceil(resolution / blockSize)).
   uvec2 activePixelMaskExtent;
@@ -57,15 +58,10 @@ struct SparseRenderingArgs
   uint compactedStorageCapacity;
 
   // These are the albedo guide settings of the prepare RR pass, which the compacted GBuffer applies itself.
-  uint pad3;
   float guideRoughnessDemodulationMultiplier;
   float guideRoughnessDemodulationOffset;
-  uint resampledSharcUpdatePaths;
-
-  uint enableSparseAwareAlphaBlendSearch;
   uint pad0;
   uint pad1;
-  uint pad2;
 };
 
 #ifdef __cplusplus

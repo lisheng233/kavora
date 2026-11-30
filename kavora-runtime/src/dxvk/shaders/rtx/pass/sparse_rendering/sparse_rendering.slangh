@@ -54,10 +54,8 @@ float calculateRadianceScaleFromSamplingRate(float samplingRate)
   return 1.f / clampSamplingRateForRadianceScale(samplingRate);
 }
 
-// Returns whether composite may keep an inactive primary miss rather than leave it to ray reconstruction.
-// In that case composite needs kPrimarySurfaceFlagPrimaryRayMiss to tell the primary miss from a PSR lobe that missed.
+// Composite needs the flag to distinguish inactive primary misses from PSR misses.
 bool usesPrimaryRayMissFlag(SparseRenderingArgs args)
 {
-  return args.mode != SparseRenderingMode::Off &&
-         (!bool(args.enableSparsePrimaryRayMissComposition) || !bool(args.enableSparseVolumetricsPrimaryMiss));
+  return args.mode != SparseRenderingMode::Off;
 }

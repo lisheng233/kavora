@@ -43,7 +43,7 @@ namespace dxvk {
             args.environment = "RTX_SPARSE_RENDERING_ENABLE");
 
       RTX_OPTION_ENV("rtx.sparseRendering", PerPixelRateNoiseSource, perPixelRateNoiseSource, PerPixelRateNoiseSource::BlueNoise128x128x64x8, "RTX_SPARSE_RENDERING_PER_PIXEL_RATE_NOISE_SOURCE",
-        "Selects the noise source used to threshold per-pixel sampling rates.\n"
+        "Selects the noise source used by uniform sparse rendering. Content-adaptive rendering uses independent pixel draws.\n"
         "WhiteNoise (0): wangHash ~ white-noise.\n"
         "BlueNoise128x128x64x8 (1): 8 bit 128x128 blue-noise 64 frame length.");
 
@@ -63,6 +63,7 @@ namespace dxvk {
 
       RTX_OPTION("rtx.sparseRendering", bool, enableAdaptiveSamplingRate, true,
         "Picks the sampling rate automatically for the current resolution. Use the quality option to further tune the balance of performance and quality.\n"
+        "Redistributes the budget around primary depth discontinuities.\n"
         "When disabled, samplingRate is used as is at every resolution.");
 
       RTX_OPTION_ARGS("rtx.sparseRendering", float, samplingRateResolutionExponent, 0.69f,
@@ -118,11 +119,6 @@ namespace dxvk {
         "When enabled, primary miss pixels (sky) use sparse rendering.\n"
         "This improves performance at the cost of sky reconstruction artifacts.");
 
-      RTX_OPTION("rtx.sparseRendering", bool, enableSparseVolumetricsPrimaryHit, false,
-        "When enabled, volumetric NEE integration at primary-hit pixels uses sparse rendering.");
-
-      RTX_OPTION("rtx.sparseRendering", bool, enableSparseVolumetricsPrimaryMiss, false,
-        "When enabled, volumetric NEE integration at primary-miss (sky) pixels uses sparse rendering.");
     };
 
     // Describes the placement of the compacted storage. Holds the extent that the compacted resources are allocated at

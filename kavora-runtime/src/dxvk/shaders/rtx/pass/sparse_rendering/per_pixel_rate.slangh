@@ -33,6 +33,10 @@
 // Returns a deterministic [0,1) sample for thresholding the per-pixel sampling rate.
 float calculatePerPixelRateThreshold(uvec2 pixelCoordinate, SparseRenderingArgs args, uint32_t frameIdx)
 {
+  if (args.mode == SparseRenderingMode::ContentAdaptive)
+  {
+    return whiteNoise(pixelCoordinate, frameIdx, 0x6a1208ebu);
+  }
   switch (args.perPixelRateNoiseSource)
   {
     default:
@@ -69,6 +73,10 @@ bool isActivePixelFromSamplingRate(
   uint32_t frameIdx)
 {
   const float threshold = calculatePerPixelRateThreshold(pixelCoordinate, args, frameIdx);
+  if (args.mode == SparseRenderingMode::ContentAdaptive)
+  {
+    return threshold < samplingRate;
+  }
   return threshold <= samplingRate;
 }
 

@@ -28,6 +28,7 @@
 #include "rtx_neural_radiance_cache.h"
 #include "rtx_spatially_hashed_radiance_cache.h"
 #include "rtx_ray_reconstruction.h"
+#include "rtx_pathtracer_gbuffer.h"
 #include "rtx_options.h"
 #include "rtx_shader_manager.h"
 #include "rtx_imgui.h"
@@ -37,6 +38,7 @@
 
 #include "rtx/pass/sparse_rendering/active_pixel_mask_binding_indices.h"
 #include "rtx/pass/sparse_rendering/compact_active_pixels_binding_indices.h"
+#include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
 
 #include <dxvk_scoped_annotation.h>
 #include "../util/log/log.h"
@@ -76,6 +78,8 @@ namespace dxvk {
 
       BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
+
+        RW_STRUCTURED_BUFFER(GBUFFER_BINDING_PATH_STORAGE)
 
         // Input-Outputs
         RW_TEXTURE2D(ACTIVE_PIXEL_MASK_BINDING_RADIANCE_CACHE_UPDATE_QUERY_RESERVOIR_INPUT_OUTPUT)
@@ -293,7 +297,8 @@ namespace dxvk {
   }
 
   float SparseRendering::calculateCapacityRate(const uint32_t pixelCount) {
-    const bool blueNoise = Options::perPixelRateNoiseSource() == PerPixelRateNoiseSource::BlueNoise128x128x64x8;
+    const bool blueNoise = !Options::enableAdaptiveSamplingRate()
+      && Options::perPixelRateNoiseSource() == PerPixelRateNoiseSource::BlueNoise128x128x64x8;
     const uint32_t level = quantizeSamplingRate(calculateSamplingRate(pixelCount));
 
     // With blue noise the rate is exact, because every pixel is tested against one level,
@@ -302,7 +307,7 @@ namespace dxvk {
       return float(std::min(1.0, (level + 1u) / 256.0 + kBlueNoiseDistributionBound));
     }
 
-    // White noise passes each pixel independently, with probability equal to its quantized rate.
+    // Independent pixel draws admit the same capacity bound for a fixed sum of nonuniform probabilities.
     const double rate = level / 255.0;
     return float(std::min(1.0, rate * (1.0 + calculateChernoffMargin(pixelCount * rate))));
   }
@@ -559,6 +564,8 @@ namespace dxvk {
     ScopedGpuProfileZone(&ctx, "Sparse Pixel Sampling Rate");
 
     ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, ActivePixelSamplingRateShader::getShader());
+    const auto& intersections = ctx.getCommonObjects()->metaPathtracerGbuffer().getPrimaryIntersectionStorage();
+    ctx.bindResourceBuffer(GBUFFER_BINDING_PATH_STORAGE, optionalBufferSlice(intersections));
 
     // Input-Outputs
     // Radiance cache update query-pixel reservoir, accumulated over active pixels. Only allocated while update-path
@@ -633,12 +640,13 @@ namespace dxvk {
   }
 
   void SparseRendering::setSparseRenderingArgs(RtxContext& ctx, SparseRenderingArgs& args) const {
-    args.mode = isActive() ? SparseRenderingMode::Uniform : SparseRenderingMode::Off;
+    args.mode = SparseRenderingMode::Off;
+    if (isActive()) {
+      args.mode = Options::enableAdaptiveSamplingRate() ? SparseRenderingMode::ContentAdaptive : SparseRenderingMode::Uniform;
+    }
 
     args.perPixelRateNoiseSource = Options::perPixelRateNoiseSource();
     args.enableSparsePrimaryRayMissComposition = Options::enableSparsePrimaryRayMissComposition();
-    args.enableSparseVolumetricsPrimaryHit = Options::enableSparseVolumetricsPrimaryHit();
-    args.enableSparseVolumetricsPrimaryMiss = Options::enableSparseVolumetricsPrimaryMiss();
     args.enableLightIdentityResolution = ctx.getSceneManager().getLightManager().isLightIdentityTableBuilt() ? 1u : 0u;
     args.enableSparseAwareAlphaBlendSearch = Options::enableSparseAwareAlphaBlendSearch();
     NeuralRadianceCache& nrc = ctx.getCommonObjects()->metaNeuralRadianceCache();
@@ -711,8 +719,6 @@ namespace dxvk {
       ImGui::Indent();
       ImGui::TextWrapped("The following options are experimental and for development only. Toggling them may cause visual issues.");
       RemixGui::Checkbox("Sparse Primary Ray Miss Composition", &Options::enableSparsePrimaryRayMissCompositionObject());
-      RemixGui::Checkbox("Sparse Volumetrics (Primary Hit)", &Options::enableSparseVolumetricsPrimaryHitObject());
-      RemixGui::Checkbox("Sparse Volumetrics (Primary Miss)", &Options::enableSparseVolumetricsPrimaryMissObject());
       s_perPixelRateNoiseSourceCombo.getKey(&Options::perPixelRateNoiseSourceObject());
       ImGui::Unindent();
     }
