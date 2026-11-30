@@ -7,6 +7,8 @@ import "rtx/concept/camera/camera.slang";
 // The dense RG16F guide is initialized by Primary Rays and resolved before NGX.
 static const float kRRSpecularMotionUnset = -65504.0f;
 static const float kRRSpecularMotionPending = 65504.0f;
+// A single reflection hit can represent a narrow specular lobe.
+static const float kRRPlanarMotionMaxPerceptualRoughness = 0.25f;
 
 bool validRRSpecularMotion(float2 motion)
 {

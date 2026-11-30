@@ -523,6 +523,28 @@ float calculateRadianceScale(uint2 pixelCoordinate, bool pixelIsActive, bool pri
   return calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate]);
 }
 
+void resolveSpecularMotionGuide(uint2 pixel, uint2 compactedPixel, bool active, bool primaryMiss,
+  GeometryFlags flags, float linearViewZ, float perceptualRoughness)
+{
+  if (!cb.useRayReconstruction || validRRSpecularMotion(RayReconstructionSpecularMotion[pixel]))
+  {
+    return;
+  }
+  const float2 primaryMotion = RayReconstructionPrimaryMotion[pixel];
+  float2 motion = primaryMotion;
+  if (cb.estimateRRSpecularMotionFromHitDistance && active && !primaryMiss && !flags.performedAnyPSR() &&
+      perceptualRoughness < kRRPlanarMotionMaxPerceptualRoughness &&
+      (cb.enableReSTIRGI || !flags.firstSampledLobeUsesDiffuseSignal))
+  {
+    const float hitDistance = PrimaryIndirectSpecularRadianceHitDistance[compactedPixel].a;
+    if (hitDistance > 0.0f && isfinite(hitDistance))
+    {
+      motion = estimateRRSpecularMotion(cb.camera, pixel, linearViewZ, hitDistance, primaryMotion);
+    }
+  }
+  RayReconstructionSpecularMotion[pixel] = motion;
+}
+
 vec4 compositeResult(
   uint2 pixelCoordinate,
   uvec2 compactedCoordinate,
@@ -556,6 +578,8 @@ vec4 compositeResult(
     primarySpecularAlbedo = PrimarySpecularAlbedo[compactedCoordinate].xyz;
     perceptualRoughness = PrimaryVirtualWorldNormalPerceptualRoughness[compactedCoordinate].w;
   }
+  resolveSpecularMotionGuide(pixelCoordinate, compactedCoordinate, pixelIsActive, primaryMiss,
+    geometryFlags, primaryLinearViewZ, perceptualRoughness);
 
   // Reconstruct the primary ray direction and view hit distance for the current pixel
 
@@ -681,23 +705,6 @@ void main(uint2 threadIndex : SV_DispatchThreadID, uint2 localIndex : SV_GroupTh
   if (primaryMiss && !pixelIsActive && usesPrimaryRayMissFlag(cb.sparseRenderingArgs))
   {
     primaryMiss = packedFlagGet(PrimarySurfaceFlags[pixelCoordinate], kPrimarySurfaceFlagPrimaryRayMiss);
-  }
-
-  // Sparse lighting hit distances are only available at pixels with an integration slot.
-  if (cb.useRayReconstruction && !validRRSpecularMotion(RayReconstructionSpecularMotion[pixelCoordinate]))
-  {
-    const float2 primaryMotion = RayReconstructionPrimaryMotion[pixelCoordinate];
-    float2 specularMotion = primaryMotion;
-    if (cb.estimateRRSpecularMotionFromHitDistance && pixelIsActive && !primaryMiss &&
-        (cb.enableReSTIRGI || !geometryFlags.firstSampledLobeUsesDiffuseSignal))
-    {
-      const float hitDistance = PrimaryIndirectSpecularRadianceHitDistance[compactedCoordinate].a;
-      if (hitDistance > 0.0f && isfinite(hitDistance))
-      {
-        specularMotion = estimateRRSpecularMotion(cb.camera, pixelCoordinate, primaryLinearViewZ, hitDistance, primaryMotion);
-      }
-    }
-    RayReconstructionSpecularMotion[pixelCoordinate] = specularMotion;
   }
 
   float controlMaskTransmittance;
