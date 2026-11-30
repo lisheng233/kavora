@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #define RAY_TRACING_PRIMARY_RAY 1
 #define GBUFFER_FEATURE_DEBUG_VIEW 0
-import "rtx/algorithm/fog_froxel_sampling.slang";
 import "rtx/concept/surface_material/translucent_medium.slang";
 
 #include "rtx/pass/common_binding_indices.h"

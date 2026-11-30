@@ -23,7 +23,6 @@ import "rtx/utility/cloud_density.slang";
 import "rtx/pass/cloud_parameters.slang";
 import "rtx/algorithm/air_medium.slang";
 import "rtx/algorithm/cloud_sky.slang";
-import "rtx/algorithm/fog_froxel_sampling.slang";
 #include "rtx/pass/composite/composite_bindings.slangh"
 #include "rtx/algorithm/scene_cloud_lighting.slangh"
 #include "rtx/algorithm/scene_air_shadow.slangh"

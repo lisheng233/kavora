@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #define RAY_PIPELINE 1
 import "rtx/utility/cloud_density.slang";
-import "rtx/algorithm/fog_froxel_sampling.slang";
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/common_bindings.slangh"

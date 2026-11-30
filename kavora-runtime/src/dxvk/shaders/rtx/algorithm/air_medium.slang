@@ -282,7 +282,6 @@ public AirMedium sampleAirMedium<Visibility : IAirLightVisibility>(AirArgs args,
       medium.directSource[index] = light.irradiance * (rayleigh * phase.rayleigh[index]
         + mie * args.mieAlbedo * phase.mie[index])
         * airTransmittanceToLight(args, tables, height, mu, light.angularRadius)
-        * Visibility.cloudTransmission(index, shadowPosition, light.directionToLight)
         * args.worldToKilometers;
       medium.diffuseSource += light.irradiance * (rayleigh + mie * args.mieAlbedo)
         * airMultipleScattering(args, tables, height, mu);

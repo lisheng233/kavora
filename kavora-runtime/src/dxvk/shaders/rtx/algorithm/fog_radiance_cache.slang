@@ -1,28 +1,31 @@
 /* SPDX-License-Identifier: MIT */
 module fog_radiance_cache;
 
-import "rtx/algorithm/fog_froxel_sampling.slang";
 import "rtx/pass/volume_parameters.slang";
 import "rtx/concept/camera/volume_camera.slang";
 import "rtx/utility/depth_slice.slang";
 
 #include "rtx/concept/light/spherical_harmonics.slangh"
 
-// Frame camera selection stays at the call boundary. The imported module owns
-// the independent projected ray and froxel coordinate calculations.
-public FogRayProjection createFogRayProjection(VolumeArgs args, float3 origin, float3 direction, uint volumeHint)
+float3 fogRadianceCoordinates(VolumeArgs args, float3 position, uint volume)
 {
-  FogRayProjection ray;
-  ray.volume = volumeHint % args.numActiveFroxelVolumes;
-  VolumeDefinitionCamera camera = args.cameras[ray.volume];
-  float3 translatedOrigin = worldToTranslatedWorld(camera, origin);
-  ray.projectionOrigin = mul(camera.translatedWorldToProjectionJittered, float4(translatedOrigin, 1)).xyw;
-  ray.projectionDirection = mul(camera.translatedWorldToProjectionJittered, float4(direction, 0)).xyw;
-  float viewSign = (camera.flags & rightHandedFlag) != 0 ? -1.0f : 1.0f;
-  ray.originDepth = mul(camera.translatedWorldToView, float4(translatedOrigin, 1)).z * viewSign;
-  ray.directionDepth = mul(camera.translatedWorldToView, float4(direction, 0)).z * viewSign;
-  ray.nearPlane = camera.nearPlane;
-  return ray;
+  const VolumeDefinitionCamera camera = args.cameras[volume];
+  return translatedWorldPositionToFroxelUVW(camera.translatedWorldToView,
+    camera.translatedWorldToProjectionJittered, (camera.flags & rightHandedFlag) != 0,
+    args.froxelDepthSlices, args.froxelDepthSliceDistributionExponent, args.froxelMaxDistance, camera.nearPlane,
+    worldToTranslatedWorld(camera, position));
+}
+
+bool fogFroxelContains(float3 uvw)
+{
+  return all(uvw > 0.0f) && all(uvw < 1.0f);
+}
+
+// Depth projection saturates to one past the far face. Continue its measured
+// incident field along that direction while the physical fog still has support.
+bool fogFroxelBeyondFarFace(float3 uvw)
+{
+  return uvw.z == 1.0f && all(uvw.xy > 0.0f) && all(uvw.xy < 1.0f);
 }
 
 public struct FogRadianceSample
@@ -57,28 +60,24 @@ FogRadianceSample fogSampleIncidentRadiance(VolumeArgs args, Sampler3D<float4> r
 }
 
 public FogRadianceSample fogIncidentRadiance(VolumeArgs args, Sampler3D<float4> radianceY, Sampler3D<float2> radianceCoCg,
-  float3 position, FogRayProjection firstVolumeRay, float distance)
+  float3 position, uint volumeHint)
 {
   if (args.numActiveFroxelVolumes == 0)
   {
     return FogRadianceSample();
   }
-  const float3 firstUVW = fogRayFroxelUVW(args.froxelDepthSlices, args.froxelDepthSliceDistributionExponent,
-    args.froxelMaxDistance, firstVolumeRay, distance);
+  const uint firstVolume = volumeHint % args.numActiveFroxelVolumes;
+  const float3 firstUVW = fogRadianceCoordinates(args, position, firstVolume);
   if (fogFroxelContains(firstUVW))
   {
-    return fogSampleIncidentRadiance(args, radianceY, radianceCoCg, firstUVW, firstVolumeRay.volume);
+    return fogSampleIncidentRadiance(args, radianceY, radianceCoCg, firstUVW, firstVolume);
   }
   float3 boundary = firstUVW;
-  uint boundaryVolume = firstVolumeRay.volume;
+  uint boundaryVolume = firstVolume;
   for (uint i = 1; i < args.numActiveFroxelVolumes; i++)
   {
-    uint volume = (i + firstVolumeRay.volume) % args.numActiveFroxelVolumes;
-    VolumeDefinitionCamera camera = args.cameras[volume];
-    const float3 uvw = translatedWorldPositionToFroxelUVW(camera.translatedWorldToView,
-      camera.translatedWorldToProjectionJittered, (camera.flags & rightHandedFlag) != 0,
-      args.froxelDepthSlices, args.froxelDepthSliceDistributionExponent, args.froxelMaxDistance, camera.nearPlane,
-      worldToTranslatedWorld(camera, position));
+    const uint volume = (i + firstVolume) % args.numActiveFroxelVolumes;
+    const float3 uvw = fogRadianceCoordinates(args, position, volume);
     if (fogFroxelContains(uvw))
     {
       return fogSampleIncidentRadiance(args, radianceY, radianceCoCg, uvw, volume);

@@ -2,7 +2,6 @@
 module atmosphere;
 
 import "rtx/algorithm/fog_radiance_cache.slang";
-import "rtx/algorithm/fog_froxel_sampling.slang";
 import "rtx/algorithm/fog_medium.slang";
 import "rtx/algorithm/clouds.slang";
 import "rtx/algorithm/cloud_view_transport.slang";
@@ -74,7 +73,7 @@ public struct ClearAtmosphereFog : IAtmosphereFog
 
 public interface IAtmosphereFogRadiance
 {
-  float3 incident(VolumeArgs args, float3 position, FogRayProjection projection, float distance, float4 phase);
+  float3 incident(VolumeArgs args, float3 position, float3 direction, uint volumeHint);
 };
 
 public struct FroxelFogRadiance : IAtmosphereFogRadiance
@@ -88,16 +87,16 @@ public struct FroxelFogRadiance : IAtmosphereFogRadiance
     this.radianceCoCg = radianceCoCg;
   }
 
-  public float3 incident(VolumeArgs args, float3 position, FogRayProjection projection, float distance, float4 phase)
+  public float3 incident(VolumeArgs args, float3 position, float3 direction, uint volumeHint)
   {
-    return fogIncidentRadiance(args, radianceY, radianceCoCg, position, projection, distance)
-      .evaluate(phase, args.multiScatteringEstimate);
+    return fogIncidentRadiance(args, radianceY, radianceCoCg, position, volumeHint)
+      .evaluate(projectFogPhase(args.volumetricFogAnisotropy, direction), args.multiScatteringEstimate);
   }
 }
 
 public struct ClearFogRadiance : IAtmosphereFogRadiance
 {
-  public float3 incident(VolumeArgs args, float3 position, FogRayProjection projection, float distance, float4 phase)
+  public float3 incident(VolumeArgs args, float3 position, float3 direction, uint volumeHint)
   {
     return 0;
   }
@@ -121,11 +120,10 @@ public struct AtmosphereRay
 {
   public float3 origin;
   public float3 direction;
-  public FogRayProjection fogProjection;
+  public uint volumeHint;
   public float2 fogInterval;
   public float2 airInterval;
   public float2 cloudIntervals[4];
-  public float4 projectedPhase;
   public float3 mediumExtinction;
   public float cloudAngularFootprint;
   public float lightingSampleOffset;
@@ -159,6 +157,7 @@ public AtmosphereRay createAtmosphereRay<Fog : IAtmosphereFog>(VolumeArgs args,
   AtmosphereRay ray;
   ray.origin = origin;
   ray.direction = direction;
+  ray.volumeHint = volumeHint;
   ray.mediumExtinction = mediumExtinction;
   ray.cloudAngularFootprint = max(args.clouds.viewAngularFootprint, cloudAngularFootprint);
   ray.lightingSampleOffset = lightingSampleOffset;
@@ -181,11 +180,6 @@ public AtmosphereRay createAtmosphereRay<Fog : IAtmosphereFog>(VolumeArgs args,
     fog = 0;
   }
 
-  ray.fogProjection = {};
-  if (args.numActiveFroxelVolumes > 0)
-  {
-    ray.fogProjection = createFogRayProjection(args, origin, direction, volumeHint);
-  }
   ray.fogInterval = fog;
   ray.airPhase = {};
   ray.cloudPhase = {};
@@ -197,7 +191,6 @@ public AtmosphereRay createAtmosphereRay<Fog : IAtmosphereFog>(VolumeArgs args,
   {
     ray.cloudPhase = createCloudRayPhase(args.clouds, direction, cloudPhaseTable);
   }
-  ray.projectedPhase = projectFogPhase(args.volumetricFogAnisotropy, direction);
   return ray;
 }
 
@@ -278,7 +271,7 @@ struct FogScatterEstimate
     const float distance = segment.x + sample.distance;
     const float3 position = ray.origin + ray.direction * distance;
     return sumWeight * normalizedScattering * sample.weight
-      * fogRadiance.incident(args, position, ray.fogProjection, distance, ray.projectedPhase);
+      * fogRadiance.incident(args, position, ray.direction, ray.volumeHint);
   }
 };
 
@@ -343,9 +336,11 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
     float nextAir = airActive ? airGrid.boundary(airCell + 1) : floatMax;
     float previous = begin;
     AirMedium airMedium = {};
+    float3 lightPosition = 0;
+    float2 cloudTransmission = -1;
     float3 fogDirect[2] = { float3(0), float3(0) };
     bool airSampleValid = false;
-    bool fogLightValid = false;
+    uint fogLightsEvaluated = 0;
     while (previous < end)
     {
       const float next = max(previous, min(end, min(nextAir, nextFog)));
@@ -360,32 +355,12 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
         fogMedium = Fog.sampleMedium(args, from, to, length);
       }
       const bool scatteringFog = any(fogMedium.scattering > 0);
-      if (scatteringFog && airActive && !fogLightValid)
-      {
-        const float3 lightPosition = origin + direction * (0.5f * (previous + min(nextAir, end)));
-        [unroll]
-        for (uint light = 0; light < 2; light++)
-        {
-          const AirLight celestial = args.air.lights[light];
-          if (any(celestial.irradiance > 0))
-          {
-            const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, lightPosition);
-            if (any(irradiance > 0))
-            {
-              fogDirect[light] = irradiance * fogPhase(args.volumetricFogAnisotropy, ray.airPhase.cosine[light])
-                * Visibility.cloudTransmission(light, lightPosition, celestial.directionToLight)
-                * Fog.transmittance(args, lightPosition, celestial.directionToLight, floatMax);
-            }
-          }
-        }
-        fogLightValid = true;
-      }
       if (airActive && !airSampleValid)
       {
         const float3 airPosition = origin + direction * airGrid.sampleAt(airCell);
         // The terrain endpoint can truncate a cell well before its optical quadrature node.
-        const float3 shadowPosition = origin + direction * (0.5f * (previous + min(nextAir, end)));
-        airMedium = sampleAirMedium<Visibility>(args.air, airTables, airPosition, shadowPosition, ray.airPhase);
+        lightPosition = origin + direction * (0.5f * (previous + min(nextAir, end)));
+        airMedium = sampleAirMedium<Visibility>(args.air, airTables, airPosition, lightPosition, ray.airPhase);
         airSampleValid = true;
       }
       float3 airExtinction = 0;
@@ -411,12 +386,39 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
         [unroll]
         for (uint light = 0; light < 2; light++)
         {
-          const float3 direct = airMedium.directSource[light] * airDensityCorrection + fogMedium.scattering * fogDirect[light];
-          if (any(direct > 0.0f))
+          const AirLight celestial = args.air.lights[light];
+          const float3 directAir = airMedium.directSource[light] * airDensityCorrection;
+          if (!any(directAir > 0.0f) && !(scatteringFog && any(celestial.irradiance > 0.0f)))
           {
-            incoming += direct * Visibility.directIntegral(args.air, light, origin, direction, float2(previous, next),
-              extinction, integral, ray.lightingSampleOffset);
+            continue;
           }
+          const float3 visible = Visibility.directIntegral(args.air, light, origin, direction, float2(previous, next),
+            extinction, integral, ray.lightingSampleOffset);
+          if (!any(visible > 0.0f))
+          {
+            continue;
+          }
+          if (cloudTransmission[light] < 0.0f)
+          {
+            cloudTransmission[light] = Visibility.cloudTransmission(light, lightPosition, celestial.directionToLight);
+          }
+          const float cloudLight = cloudTransmission[light];
+          if (cloudLight <= 0.0f)
+          {
+            continue;
+          }
+          const uint lightMask = 1u << light;
+          if (scatteringFog && (fogLightsEvaluated & lightMask) == 0)
+          {
+            const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, lightPosition);
+            if (any(irradiance > 0.0f))
+            {
+              fogDirect[light] = irradiance * fogPhase(args.volumetricFogAnisotropy, ray.airPhase.cosine[light])
+                * Fog.transmittance(args, lightPosition, celestial.directionToLight, floatMax);
+            }
+            fogLightsEvaluated |= lightMask;
+          }
+          incoming += (directAir + fogMedium.scattering * fogDirect[light]) * visible * cloudLight;
         }
       }
       result.radiance += result.transmittance * incoming;
@@ -431,7 +433,8 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
       {
         nextAir = airGrid.boundary(++airCell + 1);
         airSampleValid = false;
-        fogLightValid = false;
+        fogLightsEvaluated = 0;
+        cloudTransmission = -1;
         fogDirect[0] = 0;
         fogDirect[1] = 0;
       }
