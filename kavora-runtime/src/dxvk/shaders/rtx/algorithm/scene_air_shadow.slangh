@@ -115,20 +115,17 @@ float sampleAirShadow(AirShadowGrid grid, AirShadowSegment segment, uint light, 
   return lerp(lerp(visibility.x, visibility.y, f.x), lerp(visibility.z, visibility.w, f.x), f.y);
 }
 
-float3 sampleUnresolvedAirShadow(AirShadowGrid grid, AirShadowSegment segment, uint light,
-  float start, float2 interval, float3 extinction, float sampleOffset)
+bool classifyAirShadow(AirShadowSegment segment, uint light, float2 interval, float2 a, float2 b,
+  out bool lit)
 {
-  const float phase = frac(sampleOffset + 0.61803399f * float(light));
-  float3 result = 0;
-  [unroll]
-  for (uint stratum = 0; stratum < 2; stratum++)
-  {
-    const float u = (float(stratum) + phase) * 0.5f;
-    const OpticalSample sample = sampleOpticalInterval(extinction, interval.y - interval.x, u);
-    const float visibility = sampleAirShadow(grid, segment, light, interval.x + sample.distance);
-    result += visibility * sample.weight;
-  }
-  return 0.5f * volumeTransmittance(extinction, interval.x - start) * result;
+  const int2 low = clamp(int2(floor(min(a, b))), 0, AIR_SHADOW_RESOLUTION - 1);
+  const int2 high = clamp(int2(floor(max(a, b))) + 1, 0, AIR_SHADOW_RESOLUTION - 1);
+  // The projection is monotone on each axis. This rectangle includes every
+  // bilinear tap on the segment, including segments that cross the origin.
+  const float2 bounds = airShadowBounds(low, high, light);
+  const float2 receiver = segment.depth + interval * segment.depthDelta;
+  lit = min(receiver.x, receiver.y) >= bounds.y;
+  return lit || max(receiver.x, receiver.y) < bounds.x;
 }
 
 struct SceneAirVisibility : IAirLightVisibility
@@ -150,63 +147,44 @@ struct SceneAirVisibility : IAirLightVisibility
   {
     const AirShadowGrid grid = AirShadowGrid(args, light);
     const AirShadowSegment segment = AirShadowSegment(grid, origin - cameraGetWorldPosition(cb.camera), direction);
-    const uint subdivisions = 4096;
-    const float spacing = (range.y - range.x) / float(subdivisions);
-    const uint maxNodes = 12;
-    float3 result = 0;
-    uint cursor = 0;
-    uint span = subdivisions;
-    // The lowest set bit identifies the next unvisited sibling without a stack.
-    for (uint node = 0; node < maxNodes; node++)
+    const float2 a = grid.project(segment.start + segment.delta * range.x);
+    const float2 b = grid.project(segment.start + segment.delta * range.y);
+    bool lit;
+    if (classifyAirShadow(segment, light, range, a, b, lit))
     {
-      const uint end = cursor + span;
-      const float2 interval = float2(range.x + float(cursor) * spacing,
-        end == subdivisions ? range.y : range.x + float(end) * spacing);
-      const float2 a = grid.project(segment.start + segment.delta * interval.x);
-      const float2 b = grid.project(segment.start + segment.delta * interval.y);
-      const int2 low = clamp(int2(floor(min(a, b))), 0, AIR_SHADOW_RESOLUTION - 1);
-      const int2 high = clamp(int2(floor(max(a, b))) + 1, 0, AIR_SHADOW_RESOLUTION - 1);
-      // The nonlinear projection is monotone on each axis. The endpoint rectangle
-      // bounds the whole ray and its bilinear support, even across the origin.
-      const float2 bounds = airShadowBounds(low, high, light);
-      const float2 receiver = segment.depth + interval * segment.depthDelta;
-      if (min(receiver.x, receiver.y) >= bounds.y)
-      {
-        if (node == 0)
-        {
-          return unshadowed;
-        }
-        result += airShadowIntegral(extinction, range.x, interval);
-      }
-      else if (max(receiver.x, receiver.y) >= bounds.x)
-      {
-        if (any(a != b))
-        {
-          if (node + 1 == maxNodes)
-          {
-            return result + sampleUnresolvedAirShadow(grid, segment, light, range.x,
-              float2(interval.x, range.y), extinction, sampleOffset);
-          }
-          if (span > 1 && max(abs(a.x - b.x), abs(a.y - b.y)) > 0.5f)
-          {
-            span >>= 1;
-            continue;
-          }
-          result += sampleUnresolvedAirShadow(grid, segment, light, range.x, interval, extinction, sampleOffset);
-        }
-        else
-        {
-          result += integrateAirShadowLeaf(grid, segment, light, range.x, interval, extinction);
-        }
-      }
-      cursor = end;
-      if (cursor == subdivisions)
-      {
-        return result;
-      }
-      span = cursor & (0u - cursor);
+      return lit ? unshadowed : float3(0);
     }
-    return result + sampleUnresolvedAirShadow(grid, segment, light, range.x,
-      float2(range.x + float(cursor) * spacing, range.y), extinction, sampleOffset);
+    if (all(a == b))
+    {
+      return integrateAirShadowLeaf(grid, segment, light, range.x, range, extinction);
+    }
+
+    // Split once in the mixed case. Each half is either solved analytically
+    // or sampled over its complete optical support, including narrow beams.
+    const float middle = 0.5f * (range.x + range.y);
+    const float2 m = grid.project(segment.start + segment.delta * middle);
+    const bool testHalves = max(abs(a.x - b.x), abs(a.y - b.y)) > 1.0f;
+    const float phase = frac(sampleOffset + 0.61803399f * float(light));
+    float3 result = 0;
+    [unroll]
+    for (uint part = 0; part < 2; part++)
+    {
+      const float2 interval = part == 0 ? float2(range.x, middle) : float2(middle, range.y);
+      if (testHalves && classifyAirShadow(segment, light, interval, part == 0 ? a : m, part == 0 ? m : b, lit))
+      {
+        if (lit)
+        {
+          result += airShadowIntegral(extinction, range.x, interval);
+        }
+      }
+      else
+      {
+        const float u = frac(phase + 0.5f * float(part));
+        const OpticalSample sample = sampleOpticalInterval(extinction, interval.y - interval.x, u);
+        const float visibility = sampleAirShadow(grid, segment, light, interval.x + sample.distance);
+        result += volumeTransmittance(extinction, interval.x - range.x) * visibility * sample.weight;
+      }
+    }
+    return result;
   }
 };
