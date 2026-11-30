@@ -6,7 +6,7 @@
 import "rtx/algorithm/air_medium.slang";
 
 layout(binding = AIR_SHADOW_DEPTH_BINDING)
-RWTexture2DArray<float> ShadowDepth;
+RWTexture2DArray<float2> ShadowDepth;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -32,5 +32,5 @@ void main(uint3 cell : SV_DispatchThreadID)
         depth = toward.y - hit.hitDistance;
     }
   }
-  ShadowDepth[cell] = depth;
+  ShadowDepth[cell] = depth.xx;
 }

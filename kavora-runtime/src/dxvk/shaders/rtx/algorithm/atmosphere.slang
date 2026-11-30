@@ -321,7 +321,6 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
         // The terrain endpoint can truncate a cell well before its optical quadrature node.
         const float3 shadowPosition = origin + direction * (0.5f * (previous + min(nextAir, end)));
         airMedium = sampleAirMedium<Visibility>(args.air, airTables, airPosition, shadowPosition, ray.airPhase);
-        airMedium.source /= max(airMedium.extinction, 1e-20f);
         airSampleValid = true;
       }
       float3 airExtinction = 0;
@@ -330,14 +329,27 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
         const float3 opticalDepth = airOptics.prefix(args.air, airTables, direction, next);
         airExtinction = max(0.0f, opticalDepth - previousAirDepth) / length;
         previousAirDepth = opticalDepth;
-        source += airMedium.source * airExtinction;
       }
       const float3 extinction = fogMedium.extinction + airExtinction + ray.mediumExtinction;
       const float3 stepTransmittance = exp(-extinction * length);
       const float3 integral = float3(volumeSourceIntegral(extinction.x, length, stepTransmittance.x),
         volumeSourceIntegral(extinction.y, length, stepTransmittance.y),
         volumeSourceIntegral(extinction.z, length, stepTransmittance.z));
-      result.radiance += result.transmittance * source * integral;
+      const float3 airDensityCorrection = airExtinction / max(airMedium.extinction, 1e-20f);
+      float3 incoming = (source + airMedium.diffuseSource * airDensityCorrection) * integral;
+      if (airActive && length > 0)
+      {
+        [unroll]
+        for (uint light = 0; light < 2; light++)
+        {
+          if (any(airMedium.directSource[light] > 0.0f))
+          {
+            incoming += airMedium.directSource[light] * airDensityCorrection
+              * Visibility.directIntegral(args.air, light, origin, direction, float2(previous, next), extinction, integral);
+          }
+        }
+      }
+      result.radiance += result.transmittance * incoming;
       result.transmittance *= stepTransmittance;
       if (all(result.transmittance < kOpaqueCloudTransmittance))
       {

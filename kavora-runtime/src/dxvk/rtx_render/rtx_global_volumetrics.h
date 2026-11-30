@@ -381,6 +381,7 @@ namespace dxvk {
     Resources::Resource m_volumeSkySamples;
     Resources::Resource m_cloudShadow;
     Resources::Resource m_airShadowDepth;
+    std::vector<Rc<DxvkImageView>> m_airShadowMips;
     CloudArgs m_previousCloudLightingArgs{};
     bool m_cloudLightingArgsValid = false;
     Vector3 m_previousCloudWindOffset = Vector3(0.f);

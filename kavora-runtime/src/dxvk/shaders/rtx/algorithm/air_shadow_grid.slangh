@@ -20,7 +20,11 @@ struct AirShadowGrid
 
   float2 pixel(float3 offset)
   {
-    const float2 plane = float2(dot(offset, u), dot(offset, v));
+    return project(float2(dot(offset, u), dot(offset, v)));
+  }
+
+  float2 project(float2 plane)
+  {
     return (0.5f + 0.5f * plane / (scale + abs(plane))) * AIR_SHADOW_RESOLUTION - 0.5f;
   }
 
