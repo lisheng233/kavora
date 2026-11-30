@@ -8,6 +8,7 @@
 #include "rtx/utility/noise.slangh"
 #include "rtx/pass/volumetrics/volume_sky_sampling.h"
 import "rtx/algorithm/clouds.slang";
+import "rtx/algorithm/air_medium.slang";
 
 float3 volumeLightAttenuation(Ray ray)
 {
@@ -110,6 +111,10 @@ SphericalHarmonic sampleVolumeLights(inout RAB_RandomSamplerState random, uint3 
         }
       }
       if (sample.solidAnglePdf <= 0 || inversePdf <= 0)
+      {
+        continue;
+      }
+      if (sample.isDistant && isCelestialLight(cb.volumeArgs.air, -sample.normal))
       {
         continue;
       }

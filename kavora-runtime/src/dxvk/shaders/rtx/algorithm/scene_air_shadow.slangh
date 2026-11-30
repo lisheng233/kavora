@@ -3,8 +3,10 @@
 
 import "rtx/algorithm/air_medium.slang";
 import "rtx/algorithm/clouds.slang";
+import "rtx/algorithm/cloud_shadow.slang";
 import "rtx/concept/camera/camera.slang";
 #include "rtx/algorithm/air_shadow_grid.slangh"
+#include "rtx/algorithm/scene_cloud_shadow.slangh"
 #include "rtx/utility/volume_integral.h"
 
 layout(binding = AIR_SHADOW_DEPTH_BINDING)
@@ -101,6 +103,12 @@ float3 integrateAirShadowLeaf(AirShadowGrid grid, AirShadowSegment segment, uint
 
 struct SceneAirVisibility : IAirLightVisibility
 {
+  static float cloudTransmission(uint light, float3 position, float3 direction)
+  {
+    return sceneCloudTransmission(cb.volumeArgs.clouds, position, direction, floatMax,
+      cloudShadowLight(cb.volumeArgs.clouds, direction));
+  }
+
   static float3 diffuseIncident(float3 exterior, float3 position)
   {
     if (!any(exterior > 0)) return 0;

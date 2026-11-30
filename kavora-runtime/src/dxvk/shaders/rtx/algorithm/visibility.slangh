@@ -32,6 +32,7 @@ import "rtx/algorithm/cloud_shadow.slang";
 #include "rtx/algorithm/resolve_portal.slangh"
 #include "rtx/algorithm/resolve_medium.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
+#include "rtx/algorithm/scene_cloud_shadow.slangh"
 
 import "rtx/algorithm/visibility_material.slang";
 
@@ -323,16 +324,7 @@ uint lightCloudShadowSlot(LightSample sample)
 
 float visibilityCloudTransmittance(Ray ray, float distance, uint cloudShadowSlot)
 {
-  const CloudArgs clouds = cb.volumeArgs.clouds;
-  float3 uvw;
-  const float shadowWeight = cloudShadowCoordinates(clouds, ray.origin, ray.direction, distance, cloudShadowSlot, uvw);
-  if (shadowWeight >= 1.0f)
-  {
-    return CloudShadowSampler.SampleLevel(uvw, 0);
-  }
-  const float integrated = cloudVisibilityTransmittance(clouds, ray.origin, ray.direction, distance,
-    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler);
-  return shadowWeight > 0 ? lerp(integrated, CloudShadowSampler.SampleLevel(uvw, 0), shadowWeight) : integrated;
+  return sceneCloudTransmission(cb.volumeArgs.clouds, ray.origin, ray.direction, distance, cloudShadowSlot);
 }
 
 VisibilityResult traceVisibilityRay<let VisibilityMode : uint>(

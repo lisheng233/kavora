@@ -141,6 +141,7 @@ namespace dxvk {
         TEXTURE2D(COMPOSITE_AIR_SCATTERING_INPUT)
         SAMPLER(COMPOSITE_AIR_LINEAR_SAMPLER)
         TEXTURE2DARRAY(AIR_SHADOW_DEPTH_BINDING)
+        SAMPLER2DARRAY(COMPOSITE_CLOUD_SHADOW_SAMPLER)
         SAMPLER3D(COMPOSITE_CLOUD_LOCAL_LIGHT_INPUT)
         SAMPLER3D(COMPOSITE_CLOUD_NEURAL_LIGHT_INPUT)
         SAMPLER2D(COMPOSITE_CLOUD_PHASE_SAMPLER)
@@ -425,6 +426,8 @@ namespace dxvk {
     const auto cloudDepthSampler = ctx->getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST,
       VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
     const auto& cloudVolumes = ctx->getCommonObjects()->metaGlobalVolumetrics();
+    ctx->bindResourceView(COMPOSITE_CLOUD_SHADOW_SAMPLER, cloudVolumes.getCloudShadow(), nullptr);
+    ctx->bindResourceSampler(COMPOSITE_CLOUD_SHADOW_SAMPLER, cloudDepthSampler);
     ctx->bindResourceView(COMPOSITE_CLOUD_LOCAL_LIGHT_INPUT, cloudVolumes.getCloudLocalLight(), nullptr);
     ctx->bindResourceSampler(COMPOSITE_CLOUD_LOCAL_LIGHT_INPUT, valueNoiseSampler);
     ctx->bindResourceView(COMPOSITE_CLOUD_NEURAL_LIGHT_INPUT, cloudVolumes.getCloudNeuralLight(), nullptr);

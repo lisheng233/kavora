@@ -1,0 +1,20 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kavora contributors
+// SPDX-License-Identifier: MIT
+#pragma once
+
+import "rtx/algorithm/clouds.slang";
+import "rtx/algorithm/cloud_shadow.slang";
+import "rtx/pass/cloud_parameters.slang";
+
+float sceneCloudTransmission(CloudArgs clouds, float3 origin, float3 direction, float distance, uint lightSlot)
+{
+  float3 uvw;
+  const float shadowWeight = cloudShadowCoordinates(clouds, origin, direction, distance, lightSlot, uvw);
+  if (shadowWeight >= 1.0f)
+  {
+    return CloudShadowSampler.SampleLevel(uvw, 0);
+  }
+  const float integrated = cloudVisibilityTransmittance(clouds, origin, direction, distance,
+    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler);
+  return shadowWeight > 0 ? lerp(integrated, CloudShadowSampler.SampleLevel(uvw, 0), shadowWeight) : integrated;
+}

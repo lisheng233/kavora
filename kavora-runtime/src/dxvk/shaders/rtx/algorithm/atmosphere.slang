@@ -9,6 +9,7 @@ import "rtx/algorithm/cloud_view_transport.slang";
 import "rtx/algorithm/cloud_lighting_cache.slang";
 import "rtx/algorithm/cloud_sky.slang";
 import "rtx/algorithm/air_medium.slang";
+import "rtx/pass/air_parameters.slang";
 import "rtx/pass/volume_parameters.slang";
 
 #include "rtx/utility/volume_integral.h"
@@ -216,6 +217,13 @@ public AtmosphereRay createAtmosphereRay<Fog : IAtmosphereFog>(VolumeArgs args,
   return ray;
 }
 
+float fogPhase(float g, float cosine)
+{
+  const float denominator = max(1.0f + g * g - 2.0f * g * cosine, 1e-6f);
+  const float inverseRoot = rsqrt(denominator);
+  return 0.0795774715f * (1.0f - g * g) * inverseRoot / denominator;
+}
+
 // Air and froxel fog are a continuous background. Cloud samples never split
 // the air grid, so their count cannot multiply Chapman or scattering lookups.
 AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosphereFogRadiance, Visibility : IAirLightVisibility>(VolumeArgs args,
@@ -294,7 +302,9 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
     }
     float previous = begin;
     AirMedium airMedium = {};
+    float3 fogDirect[2] = { float3(0), float3(0) };
     bool airSampleValid = false;
+    bool fogLightValid = false;
     while (previous < end)
     {
       const float next = max(previous, min(end, min(nextAir, min(nextFog, nextCache))));
@@ -314,6 +324,26 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
       {
         source = fogMedium.scattering
           * fogRadiance.incident(args, position, ray.fogProjection, (previous + next) * 0.5f, ray.projectedPhase);
+        if (airActive && !fogLightValid)
+        {
+          const float3 lightPosition = origin + direction * (0.5f * (previous + min(nextAir, end)));
+          [unroll]
+          for (uint light = 0; light < 2; light++)
+          {
+            const AirLight celestial = args.air.lights[light];
+            if (any(celestial.irradiance > 0))
+            {
+              const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, lightPosition);
+              if (any(irradiance > 0))
+              {
+                fogDirect[light] = irradiance * fogPhase(args.volumetricFogAnisotropy, ray.airPhase.cosine[light])
+                  * Visibility.cloudTransmission(light, lightPosition, celestial.directionToLight)
+                  * Fog.transmittance(args, lightPosition, celestial.directionToLight, floatMax);
+              }
+            }
+          }
+          fogLightValid = true;
+        }
       }
       if (airActive && !airSampleValid)
       {
@@ -342,10 +372,10 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
         [unroll]
         for (uint light = 0; light < 2; light++)
         {
-          if (any(airMedium.directSource[light] > 0.0f))
+          const float3 direct = airMedium.directSource[light] * airDensityCorrection + fogMedium.scattering * fogDirect[light];
+          if (any(direct > 0.0f))
           {
-            incoming += airMedium.directSource[light] * airDensityCorrection
-              * Visibility.directIntegral(args.air, light, origin, direction, float2(previous, next), extinction, integral);
+            incoming += direct * Visibility.directIntegral(args.air, light, origin, direction, float2(previous, next), extinction, integral);
           }
         }
       }
@@ -360,6 +390,9 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
       {
         nextAir = airGrid.boundary(++airCell + 1);
         airSampleValid = false;
+        fogLightValid = false;
+        fogDirect[0] = 0;
+        fogDirect[1] = 0;
       }
       if (next >= nextFog)
       {

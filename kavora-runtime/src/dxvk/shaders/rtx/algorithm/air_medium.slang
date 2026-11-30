@@ -206,6 +206,7 @@ public struct AirRayPhase
 {
   public float2 rayleigh;
   public float2 mie;
+  public float2 cosine;
 };
 
 public AirRayPhase createAirRayPhase(AirArgs args, float3 direction)
@@ -218,6 +219,7 @@ public AirRayPhase createAirRayPhase(AirArgs args, float3 direction)
     if (any(args.lights[index].irradiance > 0))
     {
       const float cosine = dot(direction, args.lights[index].directionToLight);
+      phase.cosine[index] = cosine;
       const float cosineSquared = cosine * cosine;
       phase.rayleigh[index] = 3.0f / (16.0f * kAirPi) * (1.0f + cosineSquared);
       phase.mie[index] = 3.0f / (8.0f * kAirPi) * (1.0f - g * g) * (1.0f + cosineSquared)
@@ -231,6 +233,7 @@ public interface IAirLightVisibility
 {
   static float3 directIntegral(AirArgs args, uint light, float3 origin, float3 direction,
     float2 interval, float3 extinction, float3 unshadowed);
+  static float cloudTransmission(uint light, float3 position, float3 direction);
   static float3 diffuseIncident(float3 exterior, float3 position);
 };
 
@@ -239,8 +242,22 @@ public struct UnobstructedAir : IAirLightVisibility
 {
   public static float3 directIntegral(AirArgs args, uint light, float3 origin, float3 direction,
     float2 interval, float3 extinction, float3 unshadowed) { return unshadowed; }
+  public static float cloudTransmission(uint light, float3 position, float3 direction) { return 1; }
   public static float3 diffuseIncident(float3 exterior, float3 position) { return exterior; }
 };
+
+public float3 celestialIrradiance(AirArgs args, AirTables tables, AirLight light, float3 position)
+{
+  const float3 coordinates = airCoordinates(args, position);
+  return light.irradiance * airTransmittanceToLight(args, tables, airAltitude(args, coordinates),
+    dot(airVertical(args, coordinates), light.directionToLight), light.angularRadius);
+}
+
+public bool isCelestialLight(AirArgs args, float3 directionToLight)
+{
+  return args.enable && (dot(args.lights[0].directionToLight, directionToLight) > 0.999999f
+    || dot(args.lights[1].directionToLight, directionToLight) > 0.999999f);
+}
 
 public AirMedium sampleAirMedium<Visibility : IAirLightVisibility>(AirArgs args, AirTables tables,
   float3 position, float3 shadowPosition, AirRayPhase phase)
@@ -265,6 +282,7 @@ public AirMedium sampleAirMedium<Visibility : IAirLightVisibility>(AirArgs args,
       medium.directSource[index] = light.irradiance * (rayleigh * phase.rayleigh[index]
         + mie * args.mieAlbedo * phase.mie[index])
         * airTransmittanceToLight(args, tables, height, mu, light.angularRadius)
+        * Visibility.cloudTransmission(index, shadowPosition, light.directionToLight)
         * args.worldToKilometers;
       medium.diffuseSource += light.irradiance * (rayleigh + mie * args.mieAlbedo)
         * airMultipleScattering(args, tables, height, mu);

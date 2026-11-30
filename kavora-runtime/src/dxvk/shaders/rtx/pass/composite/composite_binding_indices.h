@@ -78,6 +78,7 @@
 #define COMPOSITE_AIR_LINEAR_SAMPLER                                 44
 #define COMPOSITE_CLOUD_LOCAL_LIGHT_INPUT                           47
 #define COMPOSITE_CLOUD_NEURAL_LIGHT_INPUT                          48
+#define COMPOSITE_CLOUD_SHADOW_SAMPLER                               49
 
 // Inputs/Outputs
 
