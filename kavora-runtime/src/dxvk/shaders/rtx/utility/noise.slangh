@@ -189,6 +189,7 @@ enum RNGStream
 {
   DirectLighting = 1,
   IndirectLighting = 2,
+  VolumetricLighting = 3,
 };
 
 // Lighting is conditional on the geometry resolver's stochastic surface selection.
@@ -245,7 +246,7 @@ RNG createRNGAnywhere(uint temporalIdx, uint offset)
 // generate proper 2D or 3D blue noise samples however, so subsequent samples of this should at least be reasonable as this
 // roughly follows the spatio-temporal blue noise algorithm for scalar generation. This could be improved some day however.
 // See: "Scalar Spatiotemporal Blue Noise Masks": https://arxiv.org/pdf/2112.09629.pdf
-float getNextSampleBlueNoise(inout RNG rng)
+float getNextBlueNoiseValue(inout RNG rng)
 {
   const uint oldSeed = rng.seed++;
 
@@ -259,10 +260,31 @@ float getNextSampleBlueNoise(inout RNG rng)
                                             (rng.pixelIdx.y + seedOffset.y) & 127, 
                                             (rng.temporalIdx) & (RNG_SEED_FRAME_RANGE - 1)), 
                                             0).r;
-  const float quantum = 1.0f / 255.0f;
-  // unorm blue noise texture returns values in the range [0, 1], make sure to never return 1.0 exactly
-  // as a number of sampling strategies use a [0, 1) range.
-  return min(value, 1.0f - quantum);
+  return value;
+#endif
+}
+
+float getNextSampleBlueNoise(inout RNG rng)
+{
+  const float value = getNextBlueNoiseValue(rng);
+#if WHITE_NOISE_OVERRIDE
+  return value;
+#else
+  return min(value, 254.0f / 255.0f);
+#endif
+}
+
+float volumeLightingSampleOffset(uint2 pixel, uint frame)
+{
+  RNG rng = createRNGStream(pixel, frame, RNGStream::VolumetricLighting);
+  const float value = getNextBlueNoiseValue(rng);
+#if WHITE_NOISE_OVERRIDE
+  return value;
+#else
+  // Resolve the R8 rank within its bin so sub-bin-width light intervals still
+  // have a chance of being sampled over time.
+  const float subBin = whiteNoise(rng.pixelIdx, rng.temporalIdx, rng.seed);
+  return min((round(255.0f * value) + subBin) / 256.0f, 0.99999994f);
 #endif
 }
 

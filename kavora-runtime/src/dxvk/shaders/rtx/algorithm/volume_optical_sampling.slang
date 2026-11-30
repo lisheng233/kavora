@@ -1,0 +1,36 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kavora contributors
+// SPDX-License-Identifier: MIT
+module volume_optical_sampling;
+
+public struct OpticalSample
+{
+  public float distance;
+  public float3 weight;
+};
+
+// Sample a truncated exponential in the least extinguished channel. Its PDF
+// has support over the full segment and bounds the RGB importance weights.
+public OpticalSample sampleOpticalInterval(float3 extinction, float length, float u)
+{
+  OpticalSample result;
+  const float rate = min(extinction.x, min(extinction.y, extinction.z));
+  const float depth = rate * length;
+  if (depth < 0.01f)
+  {
+    result.distance = u * length;
+    result.weight = length * exp(-extinction * result.distance);
+    return result;
+  }
+  const float mass = 1.0f - exp(-depth);
+  const float remaining = max(1.0f - u * mass, 1e-7f);
+  result.distance = min(-log(remaining) / rate, length);
+  result.weight = (mass / rate) * exp(-(extinction - rate) * result.distance);
+  return result;
+}
+
+public float nextOpticalRandom(inout uint state)
+{
+  state = state * 747796405u + 2891336453u;
+  const uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+  return float(((word >> 22u) ^ word) >> 9u) * 0x1.0p-23f;
+}

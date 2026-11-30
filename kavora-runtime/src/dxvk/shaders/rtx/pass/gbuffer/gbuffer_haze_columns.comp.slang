@@ -11,6 +11,7 @@ import "rtx/concept/surface_material/translucent_medium.slang";
 #include "rtx/algorithm/scene_air_shadow.slangh"
 #include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
 #include "rtx/utility/brdf.slangh"
+#include "rtx/utility/noise.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
 
 layout(binding = GBUFFER_BINDING_LINEAR_WRAP_SAMPLER)
@@ -98,6 +99,7 @@ void main(uint2 column : SV_DispatchThreadID)
   const float3 medium = translucentMediumExtinction(cb.startInMediumMaterialIndex, surfaceMaterials);
   VolumeArgs volume = cb.volumeArgs;
   volume.clouds.enable = 0;
-  const AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, cameraRay.origin, cameraRay.direction, 0, medium);
+  const AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, cameraRay.origin, cameraRay.direction,
+    0, medium, 0, volumeLightingSampleOffset(column, cb.frameIdx));
   integrateHazeColumn(column, ray, hazeSceneDepths(begin, end), volume);
 }

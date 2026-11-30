@@ -232,7 +232,7 @@ public AirRayPhase createAirRayPhase(AirArgs args, float3 direction)
 public interface IAirLightVisibility
 {
   static float3 directIntegral(AirArgs args, uint light, float3 origin, float3 direction,
-    float2 interval, float3 extinction, float3 unshadowed);
+    float2 interval, float3 extinction, float3 unshadowed, float sampleOffset);
   static float cloudTransmission(uint light, float3 position, float3 direction);
   static float3 diffuseIncident(float3 exterior, float3 position);
 };
@@ -241,7 +241,7 @@ public interface IAirLightVisibility
 public struct UnobstructedAir : IAirLightVisibility
 {
   public static float3 directIntegral(AirArgs args, uint light, float3 origin, float3 direction,
-    float2 interval, float3 extinction, float3 unshadowed) { return unshadowed; }
+    float2 interval, float3 extinction, float3 unshadowed, float sampleOffset) { return unshadowed; }
   public static float cloudTransmission(uint light, float3 position, float3 direction) { return 1; }
   public static float3 diffuseIncident(float3 exterior, float3 position) { return exterior; }
 };
