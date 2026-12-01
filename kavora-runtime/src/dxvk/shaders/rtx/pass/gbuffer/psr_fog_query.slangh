@@ -27,12 +27,17 @@ uint psrFogPayloadOffset(uint pixel)
   return psrFogTotalsBase() + pixels + pixel * (GBUFFER_PSR_FOG_QUERY_WORDS - 1);
 }
 
+void loadPsrFogTotal(uint pixel, out float total, out bool water)
+{
+  const uint packed = PathStorage[psrFogTotalsBase() + pixel];
+  total = asfloat(packed & 0x7fffffffu);
+  water = (packed >> 31) != 0;
+}
+
 PsrFogQuery loadPsrFogQuery(uint pixel)
 {
   PsrFogQuery result = {};
-  const uint packed = PathStorage[psrFogTotalsBase() + pixel];
-  result.water = (packed >> 31) != 0;
-  result.total = asfloat(packed & 0x7fffffffu);
+  loadPsrFogTotal(pixel, result.total, result.water);
   if (result.total > 0)
   {
     const uint offset = psrFogPayloadOffset(pixel);
@@ -47,7 +52,7 @@ PsrFogQuery loadPsrFogQuery(uint pixel)
 static PsrFogQuery psrFogQuery;
 static float3 psrFogPrefix;
 static uint psrFogRng;
-static bool psrFogChanged;
+static bool psrFogSampleReplaced;
 
 void collectPsrFogSample(float3 origin, float3 direction, FogScatterSample sample, float3 segmentPrefix, bool water)
 {
@@ -55,10 +60,11 @@ void collectPsrFogSample(float3 origin, float3 direction, FogScatterSample sampl
   const float key = max(weight.x, max(weight.y, weight.z));
   if (key > 0)
   {
-    if (!psrFogChanged)
+    if (psrFogQuery.total == 0.0f)
     {
       const uint2 pixel = getDispatchRaysIndex().xy;
-      psrFogQuery = loadPsrFogQuery(pixel.y * cb.camera.resolution.x + pixel.x);
+      // Selecting a sample needs the existing mass, never the previous position or direction.
+      loadPsrFogTotal(pixel.y * cb.camera.resolution.x + pixel.x, psrFogQuery.total, psrFogQuery.water);
     }
     psrFogQuery.total += key;
     if (nextOpticalRandom(psrFogRng) * psrFogQuery.total < key)
@@ -67,21 +73,24 @@ void collectPsrFogSample(float3 origin, float3 direction, FogScatterSample sampl
       psrFogQuery.direction = sphereDirectionToSnorm2x16(direction);
       psrFogQuery.weight = weight / key;
       psrFogQuery.water = water;
+      psrFogSampleReplaced = true;
     }
-    psrFogChanged = true;
   }
 }
 
 void storePsrFogQuery(uint pixel, PsrFogQuery query)
 {
-  const uint offset = psrFogPayloadOffset(pixel);
-  PathStorage[offset] = asuint(query.position.x);
-  PathStorage[offset + 1] = asuint(query.position.y);
-  PathStorage[offset + 2] = asuint(query.position.z);
-  PathStorage[offset + 3] = query.direction;
-  PathStorage[offset + 4] = asuint(query.weight.x);
-  PathStorage[offset + 5] = asuint(query.weight.y);
-  PathStorage[offset + 6] = asuint(query.weight.z);
+  if (psrFogSampleReplaced)
+  {
+    const uint offset = psrFogPayloadOffset(pixel);
+    PathStorage[offset] = asuint(query.position.x);
+    PathStorage[offset + 1] = asuint(query.position.y);
+    PathStorage[offset + 2] = asuint(query.position.z);
+    PathStorage[offset + 3] = query.direction;
+    PathStorage[offset + 4] = asuint(query.weight.x);
+    PathStorage[offset + 5] = asuint(query.weight.y);
+    PathStorage[offset + 6] = asuint(query.weight.z);
+  }
   PathStorage[psrFogTotalsBase() + pixel] = asuint(query.total) | (uint(query.water) << 31);
 }
 #endif

@@ -138,7 +138,8 @@ void main()
   resolveVertexUnorderedRng.seed = seed;
   ++state.bounceIteration;
   psrFogRng = seed ^ (uint(state.bounceIteration) * 0x9e3779b9u) ^ 0xA82D34A0u;
-  psrFogChanged = false;
+  psrFogQuery.total = 0.0f;
+  psrFogSampleReplaced = false;
   state.continuePSRResolving = false;
   Ray ray;
   ray.origin = state.origin;
@@ -151,7 +152,7 @@ void main()
   const uint8_t interactions = resolveRay<GeometryPSRResolverState, EmptyExtraArgs, QueuedPsrResolve, true, true>(
     rayToRayDesc(ray), ray.coneRadius, ray.spreadAngle, firstHit, flags, 0u,
     cb.psrRayMaxInteractions, extraArgs, state);
-  if (psrFogChanged)
+  if (psrFogQuery.total > 0.0f)
   {
     storePsrFogQuery(pixelIndex, psrFogQuery);
   }
