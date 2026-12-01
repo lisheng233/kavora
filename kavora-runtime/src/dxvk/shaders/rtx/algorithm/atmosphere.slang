@@ -117,8 +117,12 @@ public struct ClearFogRadiance : IAtmosphereFogRadiance
 public float3 atmosphereTransmittance<Fog : IAtmosphereFog>(VolumeArgs args,
   Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail,
   float3 origin, float3 direction, float distance,
-  float3 mediumExtinction, AirTables airTables)
+  float3 mediumExtinction, bool solidMedium, AirTables airTables)
 {
+  if (solidMedium)
+  {
+    return volumeTransmittance(mediumExtinction, distance);
+  }
   const float2 interval = airInterval(args.air, origin, direction);
   return Fog.transmittance(args, origin, direction, distance)
     * airTransmittance(args.air, airTables, origin, direction, interval, distance)

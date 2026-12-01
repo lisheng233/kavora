@@ -53,7 +53,9 @@ float3 resolveAtmosphere(float3 origin, float3 direction, float distance, uint v
   float cloudAngularFootprint = 0)
 {
   const float3 mediumExtinction = translucentMediumExtinction(mediumState, surfaceMaterials);
-  if (!cb.volumeArgs.enable && !cb.volumeArgs.clouds.enable && !cb.volumeArgs.air.enable)
+  const bool solidMedium = mediumState != SURFACE_INDEX_INVALID &&
+    !isWaterMedium(mediumState, cb.waterMediumMaterialIndex);
+  if (solidMedium || (!cb.volumeArgs.enable && !cb.volumeArgs.clouds.enable && !cb.volumeArgs.air.enable))
   {
     attenuation *= volumeTransmittance(mediumExtinction, distance);
     return 0;

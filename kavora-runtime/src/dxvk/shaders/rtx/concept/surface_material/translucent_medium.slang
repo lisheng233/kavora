@@ -29,6 +29,11 @@ import "rtx/utility/material_optics.slang";
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/utility/shared_constants.h"
 
+public bool isWaterMedium(uint mediumState, uint waterMediumMaterialIndex)
+{
+  return mediumState != SURFACE_INDEX_INVALID && mediumState == waterMediumMaterialIndex;
+}
+
 [ForceInline]
 public uint translucentMediumFromTransmittance(float3 transmittance, float distance)
 {
