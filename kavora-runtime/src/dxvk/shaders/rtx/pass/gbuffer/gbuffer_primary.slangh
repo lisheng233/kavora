@@ -588,7 +588,8 @@ void preprocessPrimaryRayState(inout Ray originalCameraRay, inout GeometryResolv
 {
   if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0)
   {
-    WaterOpticsCurrent[geometryResolverState.pixelCoordinate] = uint2(0);
+    WaterOpticsCurrent[geometryResolverState.pixelCoordinate] = uint4(0);
+    RrReflectionGuide[geometryResolverState.pixelCoordinate] = uint4(0);
   }
   // Recreate the original primary camera ray
 

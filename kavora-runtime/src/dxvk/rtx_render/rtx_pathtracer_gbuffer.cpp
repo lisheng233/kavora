@@ -83,6 +83,7 @@ namespace dxvk {
         GBUFFER_WATER_IMAGES(GBUFFER_WATER_LAYOUT)
         RW_TEXTURE2D(GBUFFER_BINDING_WATER_OPTICS_CURRENT)
         TEXTURE2D(GBUFFER_BINDING_WATER_OPTICS_PREVIOUS)
+        RW_TEXTURE2D(GBUFFER_BINDING_RR_REFLECTION_GUIDE)
 #undef GBUFFER_WATER_LAYOUT
         SAMPLER(GBUFFER_BINDING_WATER_TILE_SAMPLER)
         STRUCTURED_BUFFER(GBUFFER_BINDING_RAIN_GROUND_COLUMNS)
@@ -670,8 +671,8 @@ namespace dxvk {
         if (!history.isValid() || history.image->info().extent.width != extent.width ||
             history.image->info().extent.height != extent.height) {
           Rc<DxvkContext> owner = ctx;
-          history = Resources::createImageResource(owner, "Rendered water optical interfaces",
-            extent, VK_FORMAT_R32G32_UINT);
+          history = Resources::createImageResource(owner, "Rendered water optical history",
+            extent, VK_FORMAT_R32G32B32A32_UINT);
         }
       }
       m_waterOpticsFrame = frameId;
@@ -680,6 +681,7 @@ namespace dxvk {
       recordWater ? m_waterOptics[frameId & 1].view : nullptr, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_WATER_OPTICS_PREVIOUS,
       recordWater ? m_waterOptics[(frameId & 1) ^ 1].view : nullptr, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_RR_REFLECTION_GUIDE, frame.get<&RaytracingFrame::m_rayReconstructionReflectionGuide>().view, nullptr);
 #define GBUFFER_BIND_WATER_IMAGE(binding, descriptor, type, name, view) ctx->bindResourceView(binding, water.view(), nullptr);
     GBUFFER_WATER_IMAGES(GBUFFER_BIND_WATER_IMAGE)
 #undef GBUFFER_BIND_WATER_IMAGE

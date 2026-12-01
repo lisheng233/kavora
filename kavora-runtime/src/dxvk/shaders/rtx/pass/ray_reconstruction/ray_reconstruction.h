@@ -46,6 +46,8 @@ import "rtx/concept/camera/camera.slang";
 #define RAY_RECONSTRUCTION_DEPTHS_INPUT                       23
 #define RAY_RECONSTRUCTION_MOTION_VECTOR_INPUT                24
 #define RAY_RECONSTRUCTION_INPUT_COLOR_INPUT                  25
+#define RAY_RECONSTRUCTION_REFLECTION_GUIDE_INPUT             26
+#define RAY_RECONSTRUCTION_REFLECTION_MOTION_INPUT            27
 
 // Input/Outputs
 #define RAY_RECONSTRUCTION_PRIMARY_ALBEDO_INPUT_OUTPUT          40
@@ -54,6 +56,7 @@ import "rtx/concept/camera/camera.slang";
 // Outputs
 #define RAY_RECONSTRUCTION_DEBUG_VIEW_OUTPUT                    52
 #define RAY_RECONSTRUCTION_PRIMARY_DISOCCLUSION_MASK_OUTPUT     53
+#define RAY_RECONSTRUCTION_RESOLVED_MOTION_OUTPUT               54
 
 // Constant buffers
 struct RayReconstructionArgs {
@@ -75,6 +78,6 @@ struct RayReconstructionArgs {
 
   uint disocclusionMaskBlurRadius;
   uint enableReSTIRGI;
-  uint pad1;
+  uint enableOpticalGuide;
   uint pad2;
 };

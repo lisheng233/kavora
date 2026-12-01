@@ -66,16 +66,19 @@ namespace dxvk {
         TEXTURE2D(RAY_RECONSTRUCTION_SECONDARY_VIRTUAL_WORLD_SHADING_NORMAL_INPUT)
 
         TEXTURE2D(RAY_RECONSTRUCTION_SHARED_FLAGS_INPUT)
-        TEXTURE2D(RAY_RECONSTRUCTION_NORMALS_DLSSRR_INPUT)
-        TEXTURE2D(RAY_RECONSTRUCTION_DEPTHS_INPUT)
+        RW_TEXTURE2D(RAY_RECONSTRUCTION_NORMALS_DLSSRR_INPUT)
+        RW_TEXTURE2D(RAY_RECONSTRUCTION_DEPTHS_INPUT)
         TEXTURE2D(RAY_RECONSTRUCTION_MOTION_VECTOR_INPUT)
         TEXTURE2D(RAY_RECONSTRUCTION_INPUT_COLOR_INPUT)
+        TEXTURE2D(RAY_RECONSTRUCTION_REFLECTION_GUIDE_INPUT)
+        TEXTURE2D(RAY_RECONSTRUCTION_REFLECTION_MOTION_INPUT)
 
         RW_TEXTURE2D(RAY_RECONSTRUCTION_PRIMARY_ALBEDO_INPUT_OUTPUT)
         RW_TEXTURE2D(RAY_RECONSTRUCTION_PRIMARY_SPECULAR_ALBEDO_INPUT_OUTPUT)
 
         RW_TEXTURE2D(RAY_RECONSTRUCTION_DEBUG_VIEW_OUTPUT)
         RW_TEXTURE2D(RAY_RECONSTRUCTION_PRIMARY_DISOCCLUSION_MASK_OUTPUT)
+        RW_TEXTURE2D(RAY_RECONSTRUCTION_RESOLVED_MOTION_OUTPUT)
 
         END_REFLECTED_PARAMETER(checkRayReconstructionSlots)
     };
@@ -167,9 +170,12 @@ namespace dxvk {
     // prepare DLSS-RR inputs
     VkExtent3D workgroups = util::computeBlockCount(frameConstants.compositeOutputExtent, VkExtent3D { 16, 16, 1 });
 
-    // Geometry and material guides describe the same resolved primary PSR surface.
     const auto* motionVectorInput = &resources.get<&RaytracingFrame::m_primaryScreenSpaceMotionVector>();
-    auto depthInput = &resources.get<&RaytracingFrame::m_primaryDepthDLSSRR>().resource(Resources::AccessType::Read);
+    const auto& resolvedMotion = resources.get<&RaytracingFrame::m_rayReconstructionPrimaryMotion>();
+    const auto& reflectionGuide = resources.get<&RaytracingFrame::m_rayReconstructionReflectionGuide>();
+    const auto& reflectionMotion = resources.get<&RaytracingFrame::m_rayReconstructionSpecularMotion>();
+    auto depthInput = &resources.get<&RaytracingFrame::m_primaryDepthDLSSRR>().resource(Resources::AccessType::ReadWrite);
+    const bool resolveOpticalGuides = reflectionGuide.isValid() && sceneManager.hasSimulatedWater();
     
     // The compacted GBuffer's albedo sources are compacted, so DLSS-RR reads the dense copies instead.
     const bool compactedGBuffer = frameConstants.sparseRenderingArgs.mode != SparseRenderingMode::Off;
@@ -180,9 +186,8 @@ namespace dxvk {
       ? resources.get<&RaytracingFrame::m_primarySpecularAlbedoDLSSRR>()
       : resources.get<&RaytracingFrame::m_primarySpecularAlbedo>().resource(Resources::AccessType::ReadWrite);
 
-    // The compacted GBuffer writes the guides in their final form,
-    // so this pass only has work for the disocclusion mask blur and debug views.
     const bool preparePassHasWork =
+      resolveOpticalGuides ||
       !compactedGBuffer ||
       enableDisocclusionMaskBlur() ||
       frameConstants.debugView != DEBUG_VIEW_DISABLED;
@@ -203,6 +208,7 @@ namespace dxvk {
       constants.disocclusionMaskBlurRadius = disocclusionMaskBlurRadius();
       constants.rcpSquaredDisocclusionMaskBlurGaussianWeightSigma = 1.0f / (disocclusionMaskBlurNormalizedGaussianWeightSigma() * disocclusionMaskBlurNormalizedGaussianWeightSigma());
       constants.enableReSTIRGI = RtxOptions::useReSTIRGI();
+      constants.enableOpticalGuide = resolveOpticalGuides;
       constants.sparseRenderingArgs = frameConstants.sparseRenderingArgs;
 
       ctx->updateBuffer(m_constants, 0, sizeof(constants), &constants);
@@ -225,11 +231,13 @@ namespace dxvk {
 
       ctx->bindResourceView(RAY_RECONSTRUCTION_SHARED_FLAGS_INPUT, resources.get<&RaytracingFrame::m_sharedFlags>().view, nullptr);
       // DLSSRR data
-      ctx->bindResourceView(RAY_RECONSTRUCTION_NORMALS_DLSSRR_INPUT, primaryWorldShadingNormalDLSSRR.view(Resources::AccessType::Read), nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_NORMALS_DLSSRR_INPUT, primaryWorldShadingNormalDLSSRR.view(Resources::AccessType::ReadWrite), nullptr);
       ctx->bindResourceView(RAY_RECONSTRUCTION_DEPTHS_INPUT, depthInput->view, nullptr);
       ctx->bindResourceView(RAY_RECONSTRUCTION_MOTION_VECTOR_INPUT, motionVectorInput->view, nullptr);
       // Color fed into DLSS-RR (composite output), for the input-color debug view.
       ctx->bindResourceView(RAY_RECONSTRUCTION_INPUT_COLOR_INPUT, compositeOutput.view(Resources::AccessType::Read), nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_REFLECTION_GUIDE_INPUT, reflectionGuide.view, nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_REFLECTION_MOTION_INPUT, reflectionMotion.view, nullptr);
 
       // Inputs/Outputs
 
@@ -239,12 +247,11 @@ namespace dxvk {
       // Outputs
 
       ctx->bindResourceView(RAY_RECONSTRUCTION_DEBUG_VIEW_OUTPUT, debugView.getDebugOutput(), nullptr);
-      // The disocclusion mask is left out when Ray Reconstruction will not read it.
-      // See Resources::needsDisocclusionMaskForRR.
       const Rc<DxvkImageView> disocclusionMaskOutput = primaryDisocclusionMaskForRR.empty()
         ? nullptr
         : primaryDisocclusionMaskForRR.view(Resources::AccessType::Write);
       ctx->bindResourceView(RAY_RECONSTRUCTION_PRIMARY_DISOCCLUSION_MASK_OUTPUT, disocclusionMaskOutput, nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_RESOLVED_MOTION_OUTPUT, resolvedMotion.view, nullptr);
 
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, PrepareRayReconstructionShader::getShader());
 
@@ -263,13 +270,13 @@ namespace dxvk {
       NGXRayReconstructionContext::NGXBuffers buffers = {};
       buffers.pUnresolvedColor = &compositeOutput.resource(Resources::AccessType::Read);
       buffers.pResolvedColor = &resources.get<&RaytracingFrame::m_finalOutput>().resource(Resources::AccessType::Write);
-      buffers.pMotionVectors = motionVectorInput;
+      buffers.pMotionVectors = resolveOpticalGuides ? &resolvedMotion : motionVectorInput;
       buffers.pDepth = depthInput;
       buffers.pDiffuseAlbedo = &diffuseAlbedoGuide;
       buffers.pSpecularAlbedo = &specularAlbedoGuide;
       buffers.pNormals = &primaryWorldShadingNormalDLSSRR.resource(Resources::AccessType::Read);
-      buffers.pSpecularMotion = &resources.get<&RaytracingFrame::m_rayReconstructionSpecularMotion>();
-      buffers.pDisocclusionMask = enableDisocclusionMaskBlur()
+      buffers.pSpecularMotion = &reflectionMotion;
+      buffers.pDisocclusionMask = (enableDisocclusionMaskBlur() || resolveOpticalGuides)
         ? &primaryDisocclusionMaskForRR.resource(Resources::AccessType::Read)
         : &primaryDisocclusionThresholdMix;
 

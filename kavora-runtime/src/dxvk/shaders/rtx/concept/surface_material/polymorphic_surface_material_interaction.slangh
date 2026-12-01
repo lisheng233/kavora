@@ -288,9 +288,12 @@ void polymorphicSurfaceMaterialInteractionCalcPSRSample(
       cb.enableDLSSRR != 0, cb.invalidateHistoryForAnimatedWater != 0,
       cb.psrrNormalDetailThreshold, cb.pstrNormalDetailThreshold
     };
+    const bool sampleWaterLobe = translucentPsrUsesWaterLobe(translucentSurfaceMaterialInteraction,
+      boundary, cb.screenSpacePixelSpreadHalfAngle);
+    const float2 waterSample = sampleWaterLobe ? sampleBsdfDirection(randomState, false, 0) : float2(0);
 
     translucentSurfaceMaterialInteractionCalcPSRSample(
-      translucentSurfaceMaterialInteraction, random, minimalRayInteraction.viewDirection,
+      translucentSurfaceMaterialInteraction, random, sampleWaterLobe, waterSample, minimalRayInteraction.viewDirection,
       boundary, waterMediumIndex, translucentLobeSampling(cb), history,
       surfaceMaterialInteractionReflectionPSRSample, surfaceMaterialInteractionTransmissionPSRSample,
       diffuseLayerWeight, reflectionSelectedIntegrationSurface, selectedIntegrationSurfacePdf,

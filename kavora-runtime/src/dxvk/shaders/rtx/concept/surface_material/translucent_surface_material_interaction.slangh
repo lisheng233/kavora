@@ -62,14 +62,24 @@ uint translucentBoundaryMedium(uint materialIndex, SurfaceInteraction interactio
 }
 
 vec3 sampleOceanWaveBand(TranslucentSurfaceMaterial material, SurfaceInteraction hit, float2 lattice,
-  float2 frameSize, float2 frameOrigin, float2 gradientToTile)
+  float2 frameSize, float2 frameOrigin, float2 nextOrigin, float frameFraction, float2 gradientToTile)
 {
-  hit.textureCoordinates = frameOrigin + frameSize * frac(waveCoordinates(hit.continuousTextureCoordinates, lattice));
+  const float2 bandCoordinate = frameSize * frac(waveCoordinates(hit.continuousTextureCoordinates, lattice));
+  hit.textureCoordinates = frameOrigin + bandCoordinate;
   hit.textureGradientX = frameSize * waveCoordinates(hit.textureGradientX * gradientToTile, lattice);
   hit.textureGradientY = frameSize * waveCoordinates(hit.textureGradientY * gradientToTile, lattice);
   hit.textureCoordinateBounds = float4(frameOrigin, frameOrigin + frameSize);
   const vec2 sample = textureRead(material.normalTextureIndex, material.reliefSamplerIndex, hit, 0.f).xy;
-  return signedOctahedralToHemisphereVector(sample * 2.f - 1.f, cb.translucentMaterialArgs.normalIntensity);
+  const vec3 first = signedOctahedralToHemisphereVector(sample * 2.f - 1.f, cb.translucentMaterialArgs.normalIntensity);
+  if (frameFraction == 0.0f)
+  {
+    return first;
+  }
+  hit.textureCoordinates = nextOrigin + bandCoordinate;
+  hit.textureCoordinateBounds = float4(nextOrigin, nextOrigin + frameSize);
+  const vec2 nextSample = textureRead(material.normalTextureIndex, material.reliefSamplerIndex, hit, 0.f).xy;
+  const vec3 next = signedOctahedralToHemisphereVector(nextSample * 2.f - 1.f, cb.translucentMaterialArgs.normalIntensity);
+  return vec3(lerp(first.xy / first.z, next.xy / next.z, frameFraction), 1.0f);
 }
 
 bool sampleTranslucentTangentNormal(TranslucentSurfaceMaterial translucentSurfaceMaterial, Surface surface,
@@ -85,6 +95,10 @@ bool sampleTranslucentTangentNormal(TranslucentSurfaceMaterial translucentSurfac
     const uint8_t cols = max(surface.spriteSheetCols, uint8_t(1));
     float2 frameSize, frameOrigin;
     calcSpritesheetValues(cb.water.animationSeconds, rows, cols, surface.spriteSheetFPS, frameSize, frameOrigin);
+    const float framePosition = cb.water.animationSeconds * float(surface.spriteSheetFPS);
+    const uint nextFrame = (uint(framePosition) + 1) % (uint(cols) * uint(rows));
+    const float2 nextOrigin = float2(nextFrame % cols, nextFrame / cols) * frameSize;
+    const float frameFraction = frac(framePosition);
     const float2 gradientToTile = surface.spriteSheetFPS ? float2(cols, rows) : float2(1.f);
     uint width;
     uint height;
@@ -99,8 +113,10 @@ bool sampleTranslucentTangentNormal(TranslucentSurfaceMaterial translucentSurfac
     // The hemisphere decoder rotates and scales the encoded XY by 1/sqrt(2).
     waterReflectionFootprint = 1.41421356237f * abs(cb.translucentMaterialArgs.normalIntensity) *
       sqrt(max(0.0f, swellVariance + 0.18f * 0.18f * rippleVariance));
-    const vec3 swell = sampleOceanWaveBand(translucentSurfaceMaterial, surfaceInteraction, swellLattice, frameSize, frameOrigin, gradientToTile);
-    const vec3 ripple = sampleOceanWaveBand(translucentSurfaceMaterial, surfaceInteraction, rippleLattice, frameSize, frameOrigin, gradientToTile);
+    const vec3 swell = sampleOceanWaveBand(translucentSurfaceMaterial, surfaceInteraction, swellLattice, frameSize, frameOrigin,
+      nextOrigin, frameFraction, gradientToTile);
+    const vec3 ripple = sampleOceanWaveBand(translucentSurfaceMaterial, surfaceInteraction, rippleLattice, frameSize, frameOrigin,
+      nextOrigin, frameFraction, gradientToTile);
     tangentNormal = oceanWaveNormal(swell, ripple);
     return true;
   }

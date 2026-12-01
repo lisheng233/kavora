@@ -7,8 +7,12 @@
 #include "rtx/pass/gbuffer/gbuffer_storage.slangh"
 #include "rtx/concept/ray/ray.slangh"
 #include "rtx/algorithm/geometry_resolver_state.slangh"
+#include "rtx/pass/gbuffer/gbuffer_water_optics.slangh"
 
 import "rtx/concept/surface_material/material_scattering.slang";
+import "rtx/concept/surface_material/translucent_psr.slang";
+import "rtx/concept/surface_material/translucent_interface_optics.slang";
+import "rtx/utility/material_optics.slang";
 import "rtx/utility/quaternion.slang";
 
 [ForceInline]
@@ -64,7 +68,26 @@ void storeGBufferOpticalSeeds(uvec2 pixel, uint packedFlags, bool viewModel, boo
     }
   }
 
-  geometryResolverStorePSRProjectionSeed(pixel,
-    hasTransmission ? transmission.relativeRefractiveIndex : 1.0f, viewModel,
-    hasReflection && material.type == surfaceMaterialTypeTranslucent ? material.fdata5 : 0.0f);
+  geometryResolverStorePSRProjectionSeed(pixel, hasTransmission ? transmission.relativeRefractiveIndex : 1.0f, viewModel);
+
+  if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) && material.type == surfaceMaterialTypeTranslucent)
+  {
+    uint4 water = WaterOpticsCurrent[pixel];
+    if (water.y != 0)
+    {
+      const TranslucentSurfaceMaterialInteraction waterMaterial = translucentSurfaceMaterialInteractionCreate(material);
+      const TranslucentInterface boundary = translucentInterface(waterMaterial, incidentMedium, cb.waterMediumMaterialIndex, surfaceMaterials);
+      const bool sampled = translucentPsrUsesWaterLobe(waterMaterial, boundary, cb.screenSpacePixelSpreadHalfAngle);
+      float2 scale = 1.0f;
+      if (sampled && hasReflection && hasTransmission)
+      {
+        const float cosine = dot(snorm2x16ToSphereDirection(water.x), -incident.direction);
+        const float fresnel = evalTranslucentSchlickFresnelTIR(boundary.baseReflectivity, boundary.eta, saturate(cosine));
+        const float2 sampledWeight = float2(reflection.attenuation.x, transmission.attenuation.x);
+        scale = float2(fresnel, 1.0f - fresnel) / max(sampledWeight, 1e-6f);
+      }
+      water.zw = (asuint(scale) & ~kWaterEndpointBit) | (sampled ? kWaterSampledLobeBit : 0u);
+      WaterOpticsCurrent[pixel] = water;
+    }
+  }
 }
