@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #pragma once
+import "rtx/concept/ray/ray_differentials.slang";
 
-// The callable reads only the ray and writes only its integrated medium.
+// An optical sky miss returns the medium and its transmitted boundary together.
 // The caller composes this result after unordered geometry and before the surface.
 struct AtmosphereCallData
 {
@@ -16,4 +17,16 @@ struct AtmosphereCallData
   float3 cloudMoments;
   float3 fogScatterWeight;
   float fogScatterDistance;
+
+  // Input differentials and returned transport have disjoint lifetimes.
+  property SkyPixelFootprint sky
+  {
+    get { return { radiance, transmittance, fogScatterDistance }; }
+    set
+    {
+      radiance = newValue.dx;
+      transmittance = newValue.dy;
+      fogScatterDistance = newValue.originRadius;
+    }
+  }
 };

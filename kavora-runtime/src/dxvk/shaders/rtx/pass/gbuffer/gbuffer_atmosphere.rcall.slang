@@ -9,6 +9,8 @@
 
 layout(binding = GBUFFER_BINDING_LINEAR_WRAP_SAMPLER)
 SamplerState LinearWrapSampler;
+layout(binding = GBUFFER_BINDING_SKY_BACKGROUND_SAMPLER)
+SamplerState SkyBackgroundSampler;
 layout(binding = GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT)
 Sampler3D<float4> VolumeFilteredRadiance;
 layout(binding = GBUFFER_BINDING_SKYPROBE)
@@ -23,7 +25,7 @@ void main(inout AtmosphereCallData data)
 {
   FogScatterSample fog;
   const AtmosphereSegment segment = resolveSceneAtmosphere<true, true>(data.origin, data.direction, fog,
-    data.distance, data.volumeHint, data.cloudAngularFootprint, data.cameraPixel);
+    data.distance, data.volumeHint, data.cloudAngularFootprint, data.cameraPixel, data.sky, SkyBackgroundSampler);
   data.radiance = segment.radiance;
   data.transmittance = segment.transmittance;
   data.cloudMoments = segment.cloudMoments;

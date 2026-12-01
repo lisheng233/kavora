@@ -119,6 +119,7 @@ void integratePathVertex(
 
   VertexMaterialContext materialContext;
   float3 cloudMoments;
+  bool includesSky;
   resolveVertex<PathState, VertexMaterialContext, RayConeFootprint>(
     resolveMode,
     rayHitInfo, pathState,
@@ -126,7 +127,7 @@ void integratePathVertex(
     ray, rayInteraction,
     surface, surfaceInteraction,
     polymorphicSurfaceMaterialInteraction,
-    radianceAttenuation, emissiveRadiance, cloudMoments,
+    radianceAttenuation, emissiveRadiance, cloudMoments, includesSky,
     decalMemory, decalEmissiveRadiance,
     pathState.coneSpreadAngle,
     isStochasticAlphaBlend, firstRayPortal,

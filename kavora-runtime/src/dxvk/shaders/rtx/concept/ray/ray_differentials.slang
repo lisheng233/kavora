@@ -34,21 +34,63 @@ public struct RayDifferentialAxis
   public float step;
 };
 
-public struct RayDifferentials
+float pixelRadius(float3 x, float3 y)
 {
-  public RayDifferentialAxis x;
-  public RayDifferentialAxis y;
-  public float distanceToOrigin;
+  return 0.5f * sqrt(dot(x, x) + dot(y, y) + 2.0f * abs(dot(x, y)));
+}
+
+// The two signed, one-pixel angular derivatives span the pixel in direction space.
+public struct SkyPixelFootprint
+{
+  public float3 dx;
+  public float3 dy;
+  public float originRadius;
+
+  public bool valid() { return originRadius > 0.0f || any(dx != 0.0f) || any(dy != 0.0f); }
+
+  public float radius()
+  {
+    return pixelRadius(dx, dy);
+  }
+
+  // The largest centered disk inside a parallelogram has diameter area / longest side.
+  // Origin spread can reduce its width by up to one projected origin diameter.
+  public float inscribedAngularDiameter(float distance)
+  {
+    const float longestSquared = max(dot(dx, dx), dot(dy, dy));
+    if (longestSquared <= 0.0f || (distance <= 0.0f && originRadius > 0.0f))
+    {
+      return 0.0f;
+    }
+    const float diameter = length(cross(dx, dy)) * rsqrt(longestSquared);
+    return max(0.0f, diameter - 2.0f * originRadius / max(distance, 1e-8f));
+  }
+
+  // Split the pixel into four equal areas. The child gradients include the
+  // Jacobian of normalization at the child's own direction.
+  public float3 quadrant(float3 center, uint index, out SkyPixelFootprint child)
+  {
+    const float3 point = center + ((index & 1u) ? 0.25f : -0.25f) * dx + ((index & 2u) ? 0.25f : -0.25f) * dy;
+    const float inverseLength = rsqrt(dot(point, point));
+    const float3 direction = point * inverseLength;
+    child.dx = unitVectorDerivative(direction, 0.5f * inverseLength, dx);
+    child.dy = unitVectorDerivative(direction, 0.5f * inverseLength, dy);
+    child.originRadius = 0.5f * originRadius;
+    return direction;
+  }
 };
 
 public interface ISurfaceFootprint
 {
+  SkyPixelFootprint sky(float3 direction);
   bool project(float3 rayOrigin, float3 rayDirection, float hitDistance, float3 triangleNormal,
     out float3 offsetX, out float3 offsetY);
 };
 
 public struct RayConeFootprint : ISurfaceFootprint
 {
+  public SkyPixelFootprint sky(float3 direction) { return {}; }
+
   [ForceInline]
   public bool project(float3 rayOrigin, float3 rayDirection, float hitDistance, float3 triangleNormal,
     out float3 offsetX, out float3 offsetY)
@@ -87,6 +129,33 @@ public bool projectRayDifferential(RayDifferentialAxis axis, float3 rayDirection
   offset = (atCenterDistance + neighborDirection * deltaDistance) * axis.step;
   return all(isfinite(offset));
 }
+
+public struct RayDifferentials : ISurfaceFootprint
+{
+  public RayDifferentialAxis x;
+  public RayDifferentialAxis y;
+  public float distanceToOrigin;
+
+  public SkyPixelFootprint sky(float3 direction)
+  {
+    const float3 originX = x.step * (x.originDelta + distanceToOrigin * x.directionDelta);
+    const float3 originY = y.step * (y.originDelta + distanceToOrigin * y.directionDelta);
+    return { unitVectorDerivative(direction, x.step, x.directionDelta),
+      unitVectorDerivative(direction, y.step, y.directionDelta), pixelRadius(originX, originY) };
+  }
+
+  public bool project(float3 rayOrigin, float3 rayDirection, float hitDistance, float3 triangleNormal,
+    out float3 offsetX, out float3 offsetY)
+  {
+    offsetX = 0;
+    offsetY = 0;
+    const float cosine = dot(triangleNormal, rayDirection);
+    const float distance = hitDistance + distanceToOrigin;
+    return x.step != 0.0f && y.step != 0.0f && abs(cosine) >= kRayDifferentialMinCosine && distance > 0.0f
+      && projectRayDifferential(x, rayDirection, distance, triangleNormal, cosine, offsetX)
+      && projectRayDifferential(y, rayDirection, distance, triangleNormal, cosine, offsetY);
+  }
+};
 
 // Map a tangent-plane displacement through the triangle's affine UV map.
 [ForceInline]

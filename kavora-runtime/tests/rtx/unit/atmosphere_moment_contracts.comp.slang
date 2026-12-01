@@ -7,6 +7,7 @@ import "rtx/algorithm/cloud_sky.slang";
 import "rtx/algorithm/air_medium.slang";
 import "rtx/algorithm/fog_medium.slang";
 import "rtx/pass/volume_parameters.slang";
+import "rtx/concept/ray/ray_differentials.slang";
 
 StructuredBuffer<float4> Inputs;
 StructuredBuffer<float4> Directions;
@@ -14,6 +15,56 @@ RWStructuredBuffer<float4> Results;
 uint Count;
 float MaxDistance;
 float CameraHeight;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void opticalSkyPixel(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count)
+  {
+    return;
+  }
+  const float4 input = Inputs[index];
+  const float4 other = Directions[index];
+  const float3 center = float3(0, 0, 1);
+  RayDifferentials rays = {};
+  rays.x = { float3(5, 0, 0) * other.w, input.xyz * other.w, other.w };
+  rays.y = { float3(0, 3, 0), other.xyz, 1.0f };
+  const SkyPixelFootprint sky = rays.sky(center);
+  const uint code = uint(input.w);
+  SkyPixelFootprint child;
+  const float3 d = sky.quadrant(center, code & 3, child);
+  switch (code / 4)
+  {
+    case 0: Results[index] = float4(d, sky.radius()); break;
+    case 1: Results[index] = float4(child.dx, sky.originRadius); break;
+    case 2: Results[index] = float4(child.dy, child.radius()); break;
+    default:
+    {
+      float joint = 0;
+      float meanT = 0;
+      float meanB = 0;
+      [unroll]
+      for (uint tap = 0; tap < 4; tap++)
+      {
+        const float3 incoming = sky.quadrant(center, tap, child);
+        const float transmission = float(incoming.x < 0.0f);
+        const float boundary = incoming.x > 0.0f && incoming.y > 0.0f ? 1000.0f : 0.0f;
+        joint += 0.25f * applySkyTransfer(0.1f.xxx, transmission.xxx, boundary.xxx).x;
+        meanT += 0.25f * transmission;
+        meanB += 0.25f * boundary;
+      }
+      VolumeArgs volume = {};
+      volume.clouds.shapeScale = 1000.0f;
+      float begin;
+      float3 cached;
+      const bool shared = projectCloudSkyTail(volume, 0.0f.xxx, 0.0f.xxx, center, 3.402823466e+38f, 0,
+        0, float2(0), sky.radius(), begin, cached, sky.originRadius * float(code - 11));
+      Results[index] = float4(joint, 0.1f + meanT * meanB, float(shared), sky.inscribedAngularDiameter(1000.0f));
+      break;
+    }
+  }
+}
 
 [shader("compute")]
 [numthreads(64, 1, 1)]

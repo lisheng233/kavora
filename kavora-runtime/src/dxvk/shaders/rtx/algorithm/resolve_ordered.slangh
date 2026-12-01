@@ -152,7 +152,7 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
   inout Surface surface, inout SurfaceInteraction surfaceInteraction,
   inout PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction,
   inout vec3 radianceAttenuation, inout vec3 emissiveRadiance,
-  out float3 cloudMoments,
+  out float3 cloudMoments, out bool includesSky,
   uint4 decalMemory,
   f16vec3 decalEmissiveRadiance,
   float coneSpreadAngle,
@@ -171,6 +171,7 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
   const bool evaluatePomSilhouette = false)
 {
   cloudMoments = 0;
+  includesSky = false;
   const Camera camera = cb.camera;
   bool teleport = false;
   mat4 teleportMatrix = mat4(1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1);
@@ -236,9 +237,18 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
   else
 #endif
   {
+    SkyPixelFootprint sky = {};
+#ifdef RESOLVER_ATMOSPHERE_CALLABLE
+    if (!hasSurface && mediumState == SURFACE_INDEX_INVALID
+        && (cb.volumeArgs.clouds.enable || cb.volumeArgs.air.enable))
+    {
+      sky = footprint.sky(ray.direction);
+      includesSky = sky.valid();
+    }
+#endif
     cloudMoments = resolveAtmosphere(ray.origin, ray.direction, hasSurface ? rayHitInfo.hitDistance : floatMax,
       portalSpaceToVolumeHint(resolveVertexState.portalSpace),
-      radianceAttenuation, emissiveRadiance, mediumState, ray.spreadAngle);
+      radianceAttenuation, emissiveRadiance, mediumState, ray.spreadAngle, sky);
   }
 #else
   radianceAttenuation *= volumeTransmittance(materialMediumExtinction(mediumState),

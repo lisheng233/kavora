@@ -134,7 +134,8 @@ bool skyAirTailMatches(AirArgs air, float3 camera, float3 direction, float angle
 }
 
 public bool projectCloudSkyTail(VolumeArgs volume, float3 camera, float3 origin, float3 direction,
-  float endpoint, uint volumeHint, float fogEnd, float2 airRange, float filterRadius, out float begin, out float3 cacheDirection)
+  float endpoint, uint volumeHint, float fogEnd, float2 airRange, float filterRadius, out float begin, out float3 cacheDirection,
+  float pixelParallax = 0.0f)
 {
   begin = 0.0f;
   cacheDirection = direction;
@@ -164,7 +165,8 @@ public bool projectCloudSkyTail(VolumeArgs volume, float3 camera, float3 origin,
   }
   cacheDirection = exit / radial;
   const float3 error = cacheDirection - direction;
-  if (dot(error, error) > kCloudSkyTexelAngle * kCloudSkyTexelAngle)
+  const float remainingAngle = kCloudSkyTexelAngle - pixelParallax / radial;
+  if (remainingAngle < 0.0f || dot(error, error) > remainingAngle * remainingAngle)
   {
     return false;
   }
@@ -204,6 +206,11 @@ public bool projectCloudSkyTail(VolumeArgs volume, float3 camera, float3 origin,
 public float3 cloudSkyRayMoments(float first, float opacity, float high, float cosine, float normalizedAlong)
 {
   return float3(first * cosine - opacity * normalizedAlong, opacity, high);
+}
+
+public float3 applySkyTransfer(float3 scattering, float3 transmittance, float3 boundary)
+{
+  return scattering + transmittance * boundary;
 }
 
 // Each layer's share of the first moment must fit its remaining world-space shell.

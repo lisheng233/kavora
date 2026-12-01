@@ -142,6 +142,34 @@ def check_sky_tail(device):
     np.testing.assert_allclose(values[0, :3], [moment * 0.9999 - opacity * 150 / MAX_DISTANCE, opacity, high])
     print(f"PASS shared sky: {shared.sum()}/{len(angles)} sea reflections, chromatic transfer, boundary and moment checks")
 
+    # A one-pixel Jacobian can be sheared, reversed at a surface edge, or degenerate along one axis.
+    def normalize(value):
+        return value / np.linalg.norm(value)
+
+    for x, y in (((0.12, 0.0, -0.01), (0.0, 0.004, -0.0001)),
+                 ((0.08, 0.04, -0.007), (-0.04, 0.09, -0.004)),
+                 ((0, 0, 0), (0.07, 0.03, -0.005))):
+        codes = np.arange(12)
+        for step in (-1, 1):
+            measured = run(device, "opticalSkyPixel", [[*x, code] for code in codes], [[*y, step]] * len(codes))
+            dx, dy = np.array([*x[:2], 0.0]), np.array([*y[:2], 0.0])
+            radius = max(np.linalg.norm(dx + dy), np.linalg.norm(dx - dy)) / 2
+            np.testing.assert_allclose(measured[:4, 3], radius)
+            np.testing.assert_allclose(measured[4:8, 3], 0.5 * np.hypot(5, 3))
+            for i, (u, v) in enumerate(((-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25))):
+                point = np.array([0, 0, 1]) + u * dx + v * dy
+                np.testing.assert_allclose(measured[i, :3], normalize(point), rtol=1e-6, atol=1e-8)
+                for j, axis in ((4, dx), (8, dy)):
+                    delta = 1e-4
+                    derivative = (normalize(point + delta * axis) - normalize(point - delta * axis)) / (4 * delta)
+                    np.testing.assert_allclose(measured[i+j, :3], derivative, rtol=5e-5, atol=1e-8)
+    masked = run(device, "opticalSkyPixel", [[0.12, 0, 0, 12], [0.12, 0, 0, 20]], [[0, 0.04, 0, 1]] * 2)
+    np.testing.assert_allclose(masked[:, 0], 0.1)
+    np.testing.assert_allclose(masked[:, 1], 125.1)
+    np.testing.assert_array_equal(masked[:, 2], [1, 0])
+    np.testing.assert_allclose(masked[:, 3], 0.04 - np.hypot(5, 3) / 1000, rtol=2e-6)
+    print("PASS optical sky: signed secants, analytic subpixel gradients, parallax and an occluded HDR quadrant")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

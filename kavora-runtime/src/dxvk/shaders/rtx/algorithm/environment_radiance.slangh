@@ -4,6 +4,7 @@
 #include "rtx/concept/light/light_helper.slangh"
 import "rtx/pass/cloud_parameters.slang";
 import "rtx/algorithm/cloud_sky.slang";
+import "rtx/concept/ray/ray_differentials.slang";
 import "rtx/utility/lat_long_projection.slang";
 
 // The clear background and the cloud tail represent the same reflected cone.
@@ -95,11 +96,16 @@ float2 latLongGradient(float3 direction, float3 differential, float sinTheta)
 }
 
 float3 samplePsrBackgroundRadiance(float3 direction, SamplerCube<float3> probe, SamplerState sampler,
-  SamplerState footprintSampler, float angularRadius, bool hasDifferentials, float3 differentialX, float3 differentialY)
+  SamplerState footprintSampler, float angularRadius, SkyPixelFootprint footprint)
 {
   const DomeLightArgs dome = cb.domeLightArgs;
   const uint index = cb.volumeArgs.air.enable ? dome.backgroundBoundaryTextureIndex : dome.backgroundTextureIndex;
-  if (!dome.active || index == BINDING_INDEX_INVALID || dome.backgroundTextureIndex == dome.textureIndex)
+  const bool hasDifferentials = footprint.valid();
+  if (!dome.active && hasDifferentials)
+  {
+    return cb.skyBrightness * probe.SampleGrad(direction, footprint.dx, footprint.dy);
+  }
+  if (!dome.active || index == BINDING_INDEX_INVALID || (!hasDifferentials && dome.backgroundTextureIndex == dome.textureIndex))
   {
     return sampleClearBackgroundRadiance(direction, probe, sampler, angularRadius);
   }
@@ -107,14 +113,16 @@ float3 samplePsrBackgroundRadiance(float3 direction, SamplerCube<float3> probe, 
   // The visible dome already contains the celestial textures. Filtering that
   // radiance integrates the same emitter once, with the traced miss's transmittance.
   const float3x3 worldToDome = float3x3(dome.worldToLightTransform);
-  const float3 local = normalize(mul(worldToDome, direction));
+  const float3 transformed = mul(worldToDome, direction);
+  const float inverseLength = rsqrt(dot(transformed, transformed));
+  const float3 local = transformed * inverseLength;
   const float sinTheta = length(local.xy);
   float2 dx;
   float2 dy;
   if (hasDifferentials)
   {
-    const float3 localX = mul(worldToDome, differentialX);
-    const float3 localY = mul(worldToDome, differentialY);
+    const float3 localX = unitVectorDerivative(local, inverseLength, mul(worldToDome, footprint.dx));
+    const float3 localY = unitVectorDerivative(local, inverseLength, mul(worldToDome, footprint.dy));
     const float diameter = length(localX.xy) + length(localY.xy);
     if (diameter > 0.0f && sinTheta <= 0.5f * diameter)
     {

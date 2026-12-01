@@ -198,8 +198,13 @@ void geometryPSRResolverVertex(
   const bool waterInterface = (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_INTERFACE) &&
     geometryPSRResolverState.isFirstBounce() && geometryPSRResolverState.portalSpace == PORTAL_SPACE_NONE &&
     !geometryPSRResolverState.viewModelOpticalPath && !geometryPSRResolverState.renderTargetPath;
-  const WaterOpticalFootprint footprint = WaterOpticalFootprint(pixel, waterInterface,
+  const WaterOpticalFootprint water = WaterOpticalFootprint(pixel, waterInterface,
     geometryPSRResolverState.isTransmissionPSR, geometryPSRResolverState.refractionScale);
+  RayDifferentials footprint = {};
+  if (!water.load(geometryPSRResolverState.origin, geometryPSRResolverState.direction, footprint))
+  {
+    footprint = {};
+  }
   GBufferSegment segment;
   Ray ray;
   RayInteraction interaction;
@@ -208,7 +213,7 @@ void geometryPSRResolverVertex(
   PolymorphicSurfaceMaterialInteraction material;
   bool stochasticAlpha;
   bool raytracedRenderTarget;
-  resolveGBufferSegment<GeometryPSRResolverState, VertexMaterialContext, PsrUnorderedResolve, WaterOpticalFootprint, false>(
+  resolveGBufferSegment<GeometryPSRResolverState, VertexMaterialContext, PsrUnorderedResolve, RayDifferentials, false>(
     rayHitInfo, geometryPSRResolverState, materialContext, footprint, geometryPSRResolverState.mediumState,
     cb.screenSpacePixelSpreadHalfAngle, false, false, evaluatePomSilhouette,
     geometryPSRResolverState.pomOpaqueSurfaceEncountered, segment,
@@ -268,14 +273,10 @@ void geometryPSRResolverVertex(
   }
   else
   {
-    if (any(segment.attenuation > 0.0f))
+    if (!segment.includesSky && any(segment.attenuation > 0.0f))
     {
-      RayDifferentials differentials = {};
-      const bool hasDifferentials = cb.domeLightArgs.backgroundTextureIndex != cb.domeLightArgs.textureIndex &&
-        footprint.load(ray.origin, ray.direction, differentials);
       segment.emission += samplePsrBackgroundRadiance(ray.direction, SkyProbe, LinearWrapSampler, SkyBackgroundSampler,
-        ray.spreadAngle, hasDifferentials, differentials.x.directionDelta * differentials.x.step,
-        differentials.y.directionDelta * differentials.y.step) * segment.attenuation;
+        ray.spreadAngle, footprint.sky(ray.direction)) * segment.attenuation;
     }
   }
 

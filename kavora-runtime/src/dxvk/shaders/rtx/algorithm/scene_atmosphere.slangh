@@ -17,12 +17,12 @@ import "rtx/algorithm/cloud_sky.slang";
 import "rtx/algorithm/fog_radiance_cache.slang";
 
 void addCloudSkyTap(CloudArgs clouds, float3 direction, float3 queryDirection, float normalizedAlong,
-  float weight, inout AtmosphereSegment tail)
+  float weight, float3 boundary, inout AtmosphereSegment tail)
 {
   const float2 uv = cloudSkyUv(clouds, direction);
   const float4 radiance = CloudSkySampler.SampleLevel(float3(uv, kCloudSkyTailRadianceLayer), 0);
   const float4 transmittance = CloudSkySampler.SampleLevel(float3(uv, kCloudSkyTailTransmittanceLayer), 0);
-  tail.radiance += weight * radiance.xyz;
+  tail.radiance += weight * applySkyTransfer(radiance.xyz, transmittance.xyz, boundary);
   tail.transmittance += weight * transmittance.xyz;
   if (clouds.enable)
   {
@@ -32,7 +32,7 @@ void addCloudSkyTap(CloudArgs clouds, float3 direction, float3 queryDirection, f
   }
 }
 
-bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float filterRadius,
+bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float coneRadius, SkyPixelFootprint sky, SamplerState skySampler,
   out float begin, out AtmosphereSegment tail)
 {
   begin = 0;
@@ -42,18 +42,26 @@ bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float filter
     return false;
   }
   const float3 camera = cameraGetWorldPosition(cb.camera);
+  const bool optical = sky.valid();
+  const float filterRadius = optical ? sky.radius() : coneRadius;
   const float blend = EnvironmentFootprint.filterWeight(filterRadius);
+  const float3 relative = ray.origin - camera;
+  // The neighboring water rays start at different points. Rotating their
+  // directions also changes the projection of the camera-to-interface offset.
+  const float pixelParallax = optical ? sky.originRadius + length(relative) * filterRadius : 0.0f;
   float3 cacheDirection;
   if (!projectCloudSkyTail(volume, camera, ray.origin, ray.direction, ray.endpoint, ray.volumeHint,
-      ray.fogInterval.y, ray.airInterval, blend > 0.0f ? filterRadius : 0.0f, begin, cacheDirection))
+      ray.fogInterval.y, ray.airInterval, optical || blend > 0.0f ? filterRadius : 0.0f, begin, cacheDirection, pixelParallax))
   {
     return false;
   }
   const float scale = cloudMaxViewDistance(volume.clouds);
-  const float along = dot(ray.origin - camera, ray.direction) / scale;
+  const float along = dot(relative, ray.direction) / scale;
   if (blend < 1.0f)
   {
-    addCloudSkyTap(volume.clouds, cacheDirection, ray.direction, along, 1.0f - blend, tail);
+    const float3 boundary = optical ? samplePsrBackgroundRadiance(ray.direction, SkyProbe, LinearWrapSampler,
+      skySampler, coneRadius, sky) : float3(0);
+    addCloudSkyTap(volume.clouds, cacheDirection, ray.direction, along, 1.0f - blend, boundary, tail);
   }
   if (blend > 0.0f)
   {
@@ -61,7 +69,21 @@ bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float filter
     [unroll]
     for (uint tap = 0; tap < 4; tap++)
     {
-      addCloudSkyTap(volume.clouds, footprint.directionAt(cacheDirection, tap), ray.direction, along, 0.25f * blend, tail);
+      float3 sampleDirection;
+      float3 boundary = 0;
+      if (optical)
+      {
+        // Each quarter of the pixel transmits its own HDR boundary radiance.
+        SkyPixelFootprint child;
+        const float3 incoming = sky.quadrant(ray.direction, tap, child);
+        sampleDirection = normalize(cacheDirection + (incoming - ray.direction));
+        boundary = samplePsrBackgroundRadiance(incoming, SkyProbe, LinearWrapSampler, skySampler, coneRadius, child);
+      }
+      else
+      {
+        sampleDirection = footprint.directionAt(cacheDirection, tap);
+      }
+      addCloudSkyTap(volume.clouds, sampleDirection, ray.direction, along, 0.25f * blend, boundary, tail);
     }
   }
 
@@ -71,17 +93,32 @@ bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float filter
 AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog : bool>(float3 origin, float3 direction,
   out FogScatterSample fogScattering,
   float distance, uint volumeHint, float cloudAngularFootprint = 0,
-  uint2 cameraPixel = uint2(0))
+  uint2 cameraPixel = uint2(0), SkyPixelFootprint sky = {}, SamplerState skySampler = LinearWrapSampler)
 {
   const VolumeArgs volume = cb.volumeArgs;
   const uint2 lightingPixel = CameraRadiance ? cameraPixel : getDispatchRaysIndex().xy;
   const float lightingOffset = volumeLightingSampleOffset(lightingPixel, cb.frameIdx);
-  const AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, origin, direction,
+  AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, origin, direction,
     distance, volumeHint, cloudAngularFootprint, lightingOffset);
+  if (sky.valid() && ray.hasCloud)
+  {
+    float firstCloud = floatMax;
+    [unroll]
+    for (uint i = 0; i < 4; i++)
+    {
+      if (ray.cloudIntervals[i].y > ray.cloudIntervals[i].x)
+      {
+        firstCloud = min(firstCloud, ray.cloudIntervals[i].x);
+      }
+    }
+    // Local density has an isotropic filter. Only its narrowest guaranteed width
+    // is supported at every cloud sample along this water ray.
+    ray.cloudAngularFootprint = max(ray.cloudAngularFootprint, sky.inscribedAngularDiameter(firstCloud));
+  }
   const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(volume.clouds) : float3(0);
   float cachedBegin;
   AtmosphereSegment tail;
-  const bool useTail = findSharedAtmosphereTail(volume, ray, cloudAngularFootprint, cachedBegin, tail);
+  const bool useTail = findSharedAtmosphereTail(volume, ray, cloudAngularFootprint, sky, skySampler, cachedBegin, tail);
   const float end = useTail ? cachedBegin : distance;
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
   const CloudLightingCache lighting = sceneCloudLightingCache();
@@ -114,6 +151,11 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
   if (useTail && any(transfer.transmittance >= kOpaqueCloudTransmittance))
   {
     transfer = composeAtmosphereSegments(transfer, tail);
+  }
+  else if (!useTail && sky.valid() && any(transfer.transmittance > 0.0f))
+  {
+    transfer.radiance += transfer.transmittance * samplePsrBackgroundRadiance(direction, SkyProbe, LinearWrapSampler,
+      skySampler, cloudAngularFootprint, sky);
   }
   return transfer;
 }

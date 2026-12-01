@@ -54,7 +54,7 @@ import "rtx/algorithm/volume_optical_sampling.slang";
 
 float3 resolveAtmosphere(float3 origin, float3 direction, float distance, uint volumeHint,
   inout float3 attenuation, inout float3 radiance, uint mediumState = SURFACE_INDEX_INVALID,
-  float cloudAngularFootprint = 0)
+  float cloudAngularFootprint = 0, SkyPixelFootprint sky = {})
 {
   if (mediumState != SURFACE_INDEX_INVALID)
   {
@@ -84,6 +84,7 @@ float3 resolveAtmosphere(float3 origin, float3 direction, float distance, uint v
   data.distance = distance;
   data.volumeHint = volumeHint;
   data.cloudAngularFootprint = cloudAngularFootprint;
+  data.sky = sky;
   data.cameraPixel = getDispatchRaysIndex().xy;
   CallShader(0, data);
   const AtmosphereSegment segment = { data.radiance, data.transmittance, data.cloudMoments };

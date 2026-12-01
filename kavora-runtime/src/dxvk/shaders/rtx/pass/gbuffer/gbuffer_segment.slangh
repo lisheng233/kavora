@@ -12,6 +12,7 @@ struct GBufferSegment
   vec3 attenuation;
   vec3 emission;
   float3 cloudMoments;
+  bool includesSky;
   uint4 decalMemory;
   f16vec3 decalEmission;
   uint numUnorderedInteractions;
@@ -60,7 +61,7 @@ float resolveGBufferSegment<State : IBasePayloadState, MaterialContext : IVertex
   uint8_t firstRayPortal = invalidRayPortalIndex;
   const float orderedTransmittance = resolveVertex<State, MaterialContext, Footprint>(mode, candidate, state, materialContext, footprint,
     ray, interaction, surface, surfaceInteraction, material,
-    segment.attenuation, segment.emission, segment.cloudMoments, segment.decalMemory, segment.decalEmission,
+    segment.attenuation, segment.emission, segment.cloudMoments, segment.includesSky, segment.decalMemory, segment.decalEmission,
     spreadAngle, stochasticAlpha, firstRayPortal, pomOpaqueSurfaceEncountered,
     raytracedRenderTarget, medium, false, StochasticAlpha, forceFirstHit, firstPrimarySegment, evaluatePomSilhouette);
   return unorderedTransmittance * orderedTransmittance;

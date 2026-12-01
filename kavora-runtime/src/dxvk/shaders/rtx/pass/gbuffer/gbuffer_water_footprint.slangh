@@ -15,7 +15,7 @@ struct WaterInterfaceRay
   float cosine;
 };
 
-struct WaterOpticalFootprint : ISurfaceFootprint
+struct WaterOpticalFootprint
 {
   uint2 pixel;
   bool enabled;
@@ -113,23 +113,5 @@ struct WaterOpticalFootprint : ISurfaceFootprint
     // common to the neighboring rays and is omitted from the derivative.
     footprint.distanceToOrigin = dot((rayOrigin - eye) - incident * distance, rayDirection);
     return loadAxis(center, int2(1, 0), footprint.x) && loadAxis(center, int2(0, 1), footprint.y);
-  }
-
-  [ForceInline]
-  bool project(float3 rayOrigin, float3 rayDirection, float hitDistance, float3 triangleNormal,
-    out float3 offsetX, out float3 offsetY)
-  {
-    offsetX = 0;
-    offsetY = 0;
-    const float cosine = dot(triangleNormal, rayDirection);
-    RayDifferentials footprint;
-    if (abs(cosine) < kRayDifferentialMinCosine || !load(rayOrigin, rayDirection, footprint))
-    {
-      return false;
-    }
-    const float distance = hitDistance + footprint.distanceToOrigin;
-    return distance > 0.0f &&
-      projectRayDifferential(footprint.x, rayDirection, distance, triangleNormal, cosine, offsetX) &&
-      projectRayDifferential(footprint.y, rayDirection, distance, triangleNormal, cosine, offsetY);
   }
 };

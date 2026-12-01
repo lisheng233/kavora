@@ -45,6 +45,7 @@ void main(uint2 pixel : SV_DispatchThreadID)
   const AtmosphereSegment near = integrateAtmosphereRange<ClearAtmosphereFog, ClearFogRadiance, SceneAirVisibility>(volume, {},
     CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, split, ambient, air);
   const float3 boundary = sampleIndirectEnvironmentRadiance(direction, CloudSkyProbe, CloudAirSampler);
-  const float3 radiance = near.radiance + near.transmittance * (tail.radiance + tail.transmittance * boundary);
+  const float3 radiance = applySkyTransfer(near.radiance, near.transmittance,
+    applySkyTransfer(tail.radiance, tail.transmittance, boundary));
   CloudSky[uint3(pixel, kCloudSkyIrradianceLayer)] = float4(radiance, tail.cloudMoments.z);
 }
