@@ -522,14 +522,22 @@ namespace dxvk {
     // Enable additional extensions if necessary
     extensionsEnabled.merge(m_extraExtensions);
     // NV-DXVK start: Require cooperative-vector inference on the shared logical device.
-    VkPhysicalDeviceCooperativeVectorFeaturesNV cooperativeVector { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_VECTOR_FEATURES_NV };
+    VkPhysicalDeviceShaderReplicatedCompositesFeaturesEXT replicatedComposites {
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_REPLICATED_COMPOSITES_FEATURES_EXT };
+    VkPhysicalDeviceCooperativeVectorFeaturesNV cooperativeVector {
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_VECTOR_FEATURES_NV, &replicatedComposites };
     if (!m_deviceExtensions.supports(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME) ||
+        !m_deviceExtensions.supports(VK_EXT_SHADER_REPLICATED_COMPOSITES_EXTENSION_NAME) ||
         !m_deviceFeatures.vulkan12Features.shaderFloat16 ||
-        queryCooperativeVectorFp16(*m_vki.ptr(), m_handle, cooperativeVector) < CLOUD_NEURAL_WIDTH) {
+        !m_deviceFeatures.vulkan12Features.vulkanMemoryModel ||
+        !m_deviceFeatures.vulkan12Features.vulkanMemoryModelDeviceScope ||
+        queryCooperativeVectorFp16(*m_vki.ptr(), m_handle, cooperativeVector) < CLOUD_NEURAL_WIDTH ||
+        !replicatedComposites.shaderReplicatedComposites) {
       throw DxvkErrorWithId(REMIXAPI_ERROR_CODE_HRESULT_NO_REQUIRED_GPU_FEATURES,
-        "Kavora requires VK_NV_cooperative_vector with FP16 compute inference for cloud lighting.");
+        "Kavora's neural lighting requires FP16 cooperative vectors, replicated composites and the Vulkan memory model with device scope.");
     }
     extensionsEnabled.add(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME);
+    extensionsEnabled.add(VK_EXT_SHADER_REPLICATED_COMPOSITES_EXTENSION_NAME);
     // NV-DXVK end
     // NV-DXVK start: The device enables both clients' requested extensions.
     if (host) {
@@ -570,6 +578,8 @@ namespace dxvk {
     enabledFeatures.vulkan12Features.descriptorBindingVariableDescriptorCount = m_deviceFeatures.vulkan12Features.descriptorBindingVariableDescriptorCount;
     enabledFeatures.vulkan12Features.shaderInt8 = m_deviceFeatures.vulkan12Features.shaderInt8;
     enabledFeatures.vulkan12Features.shaderFloat16 = m_deviceFeatures.vulkan12Features.shaderFloat16;
+    enabledFeatures.vulkan12Features.vulkanMemoryModel = VK_TRUE;
+    enabledFeatures.vulkan12Features.vulkanMemoryModelDeviceScope = VK_TRUE;
     enabledFeatures.vulkan12Features.uniformAndStorageBuffer8BitAccess = m_deviceFeatures.vulkan12Features.uniformAndStorageBuffer8BitAccess;
     enabledFeatures.khrAccelerationStructureFeatures.accelerationStructure = m_deviceFeatures.khrAccelerationStructureFeatures.accelerationStructure;
     enabledFeatures.khrRayQueryFeatures.rayQuery = m_deviceFeatures.khrRayQueryFeatures.rayQuery;
@@ -628,6 +638,7 @@ namespace dxvk {
     enabledFeatures.vulkan12Features.pNext = std::exchange(enabledFeatures.core.pNext, &enabledFeatures.vulkan12Features);
 
     // NV-DXVK start: Enable the negotiated inference feature when creating the device.
+    replicatedComposites.pNext = std::exchange(enabledFeatures.core.pNext, &replicatedComposites);
     cooperativeVector.pNext = std::exchange(enabledFeatures.core.pNext, &cooperativeVector);
     // NV-DXVK end
 
