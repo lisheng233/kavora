@@ -283,7 +283,7 @@ void geometryPSRResolverVertex(
     if (waterPath)
     {
       float2 motion = 0;
-      const bool matched = geometryPSRResolverState.bounceIteration == 0 && segment.cloudMoments.y == 0 &&
+      const bool matched = geometryPSRResolverState.isFirstBounce() && segment.cloudMoments.y == 0 &&
         solveWaterOpticalMotion(pixel, ray.direction, ray.direction, true, geometryPSRResolverState.isTransmissionPSR,
           geometryPSRResolverState.refractionScale, motion);
       if (geometryPSRResolverState.primarySurface)
@@ -428,7 +428,7 @@ void geometryPSRResolverVertex(
       !renderTargetPath && !geometryPSRResolverState.viewModelOpticalPath &&
       WaterOpticsCurrent[geometryPSRResolverState.pixelCoordinate].y != 0;
     float2 waterMotion = 0;
-    const bool waterHistoryValid = waterOpticalPath && geometryPSRResolverState.bounceIteration == 0 &&
+    const bool waterHistoryValid = waterOpticalPath && geometryPSRResolverState.isFirstBounce() &&
       solveWaterOpticalMotion(geometryPSRResolverState.pixelCoordinate, ray.direction,
         surfaceInteraction.position + surfaceInteraction.motion, false, geometryPSRResolverState.isTransmissionPSR,
         geometryPSRResolverState.refractionScale, waterMotion);
