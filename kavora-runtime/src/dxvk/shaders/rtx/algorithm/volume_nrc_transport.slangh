@@ -48,22 +48,25 @@ VolumeNrcLight volumeNrcLocalLight(float3 position, bool includeCelestial, bool 
   inout RAB_RandomSamplerState random)
 {
   VolumeNrcLight light = {};
-  if (cb.lightCount == 0)
+  const LightRangeInfo distant = cb.lightRanges[lightTypeDistant];
+  const uint firstLight = celestialOnly ? distant.offset : 0;
+  const uint lightCount = celestialOnly ? distant.count : uint(cb.lightCount);
+  if (lightCount == 0)
   {
     return light;
   }
   RAB_VolumeInteraction receiver;
   receiver.volumeInteraction = volumeInteractionCreate(position);
-  const uint count = min(4u, uint(cb.lightCount));
+  const uint candidateCount = min(4u, lightCount);
   float weightSum = 0.0f;
   float selectedWeight = 0.0f;
   // Each stratum covers an equal fraction of the same light-index measure.
   // Resample by unoccluded radiance and trace visibility only for the winner.
   [loop]
-  for (uint candidate = 0; candidate < count; ++candidate)
+  for (uint candidate = 0; candidate < candidateCount; ++candidate)
   {
-    const float u = (float(candidate) + RAB_GetNextRandom(random)) / float(count);
-    const uint index = min(uint(u * cb.lightCount), cb.lightCount - 1);
+    const float u = (float(candidate) + RAB_GetNextRandom(random)) / float(candidateCount);
+    const uint index = firstLight + min(uint(u * lightCount), lightCount - 1);
     const float2 uv = float2(RAB_GetNextRandom(random), RAB_GetNextRandom(random));
     const LightSample sample = RAB_GetLightSample(index, uv, receiver);
     const bool celestial = sample.isDistant && isCelestialLight(cb.volumeArgs.air, -sample.normal);
@@ -86,7 +89,7 @@ VolumeNrcLight volumeNrcLocalLight(float3 position, bool includeCelestial, bool 
   }
   if (selectedWeight > 0.0f)
   {
-    light.weightedRadiance *= (float(cb.lightCount) / float(count)) * (weightSum / selectedWeight);
+    light.weightedRadiance *= (float(lightCount) / float(candidateCount)) * (weightSum / selectedWeight);
   }
   return light;
 }
@@ -186,14 +189,12 @@ VolumeNrcVertex volumeNrcContinuation(float3 position, inout RAB_RandomSamplerSt
   }
   if (any(vertex.throughput > 0) || any(vertex.surfaceWeight > 0))
   {
-    uint medium = SURFACE_INDEX_INVALID;
-    const float3 transmission = volumeNrcVisibleLight(ray, sampleDistance, false, 0, medium);
+    const float3 transmission = volumeNrcVisibleLight(ray, sampleDistance, false, 0, vertex.medium);
     if (vertex.scattered)
     {
-      vertex.medium = medium;
-      const float3 scattering = isWaterMedium(medium, cb.waterMediumMaterialIndex)
+      const float3 scattering = isWaterMedium(vertex.medium, cb.waterMediumMaterialIndex)
         ? args.waterScattering
-        : (medium == SURFACE_INDEX_INVALID && sampleDistance >= airRange.x && sampleDistance < airRange.y
+        : (vertex.medium == SURFACE_INDEX_INVALID && sampleDistance >= airRange.x && sampleDistance < airRange.y
           ? SceneAtmosphereFog.sampleMedium(args, vertex.position, vertex.position, 0).scattering : float3(0));
       vertex.throughput *= scattering;
     }
