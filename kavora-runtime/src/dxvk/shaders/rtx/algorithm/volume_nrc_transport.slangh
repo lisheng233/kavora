@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include "rtx/algorithm/visibility.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
 #include "rtx/algorithm/volume_visibility.slangh"
 #include "rtx/algorithm/rtxdi/rtxdi.slangh"
@@ -22,18 +21,14 @@ Ray volumeNrcRay(float3 origin, float3 direction, float distance)
 
 float3 volumeNrcVisibleLight(Ray ray, bool cloudTransportAlreadyIncluded, uint cloudShadowSlot)
 {
-  RayQuery<0> query = RayQuery<0>();
-  const VisibilityResult visibility = traceVisibilityRay<visibilityModeDisableCulling | visibilityModeLeanOpaqueHits>(
-    query, ray, OBJECT_MASK_OPAQUE | OBJECT_MASK_ALPHA_BLEND, invalidRayPortalIndex, PORTAL_SPACE_NONE,
-    false, false, true, !cloudTransportAlreadyIncluded, cloudShadowSlot);
-  if (visibility.hasOpaqueHit)
+  float3 transmission = volumeGeometryVisibility(ray);
+  if (!any(transmission > 0))
   {
     return 0;
   }
-  float3 transmission = visibility.attenuation;
-  if (cb.volumeArgs.hasTranslucentGeometry)
+  if (!cloudTransportAlreadyIncluded)
   {
-    transmission *= volumeTranslucentVisibility(ray);
+    transmission *= visibilityCloudTransmittance(ray, ray.tMax, cloudShadowSlot);
   }
   return transmission * SceneAtmosphereFog.transmittance(cb.volumeArgs, ray.origin, ray.direction, ray.tMax);
 }

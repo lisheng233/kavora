@@ -2,6 +2,7 @@
 #pragma once
 
 #include "rtx/algorithm/ordered_intersection.slangh"
+#include "rtx/algorithm/visibility.slangh"
 #include "rtx/concept/surface_material/surface_material.slangh"
 #include "rtx/utility/volume_integral.h"
 import "rtx/concept/surface_material/translucent_medium.slang";
@@ -72,4 +73,21 @@ float3 volumeTranslucentVisibility(Ray ray)
     }
   }
   return transmission;
+}
+
+float3 volumeGeometryVisibility(Ray ray)
+{
+  RayQuery<0> query = RayQuery<0>();
+  const VisibilityResult visibility = traceVisibilityRay<visibilityModeDisableCulling | visibilityModeLeanOpaqueHits>(
+    query, ray, OBJECT_MASK_OPAQUE | OBJECT_MASK_ALPHA_BLEND, invalidRayPortalIndex,
+    PORTAL_SPACE_NONE, false, false, true, false, 0);
+  if (visibility.hasOpaqueHit)
+  {
+    return 0;
+  }
+  if (cb.volumeArgs.hasTranslucentGeometry && any(visibility.attenuation > 0))
+  {
+    return visibility.attenuation * volumeTranslucentVisibility(ray);
+  }
+  return visibility.attenuation;
 }
