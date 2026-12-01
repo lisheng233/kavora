@@ -176,6 +176,13 @@
         }
       }
       remixDevice->EmitCs([texture, uploads = std::move(uploads)](dxvk::DxvkContext* ctx) {
+        // Mip 0 is initialized by the upload. The generated levels first enter
+        // the pipeline as storage images, so initialize those layouts here.
+        if (!texture->mipViews.empty()) {
+          ctx->initImage(texture->view->image(),
+            { VK_IMAGE_ASPECT_COLOR_BIT, 1, uint32_t(texture->mipViews.size() - 1), 0, 1 },
+            VK_IMAGE_LAYOUT_UNDEFINED);
+        }
         uploadApiTexture(*ctx, *texture, uploads);
       });
       auto handle = reinterpret_cast<remixapi_TextureHandle>(++s_nextApiTexture);
