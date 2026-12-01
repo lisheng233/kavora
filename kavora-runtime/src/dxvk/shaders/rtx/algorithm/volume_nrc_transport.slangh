@@ -8,6 +8,9 @@
 #include "rtx/concept/light/spherical_harmonics.slangh"
 #include "rtx/concept/surface_material/surface_material.slangh"
 #include "rtx/pass/volumetrics/volume_sky_sampling.h"
+#include "rtx/algorithm/volume_nrc_surface.slangh"
+#include "rtx/algorithm/volume_nrc_inference.slangh"
+#include "rtx/pass/volumetrics/volume_nrc_observation.slangh"
 import "rtx/algorithm/air_medium.slang";
 
 Ray volumeNrcRay(float3 origin, float3 direction, float distance)
@@ -41,7 +44,8 @@ struct VolumeNrcLight
   uint cloudShadowSlot;
 };
 
-VolumeNrcLight volumeNrcLocalLight(float3 position, bool includeCelestial, inout RAB_RandomSamplerState random)
+VolumeNrcLight volumeNrcLocalLight(float3 position, bool includeCelestial, bool celestialOnly,
+  inout RAB_RandomSamplerState random)
 {
   VolumeNrcLight light = {};
   if (cb.lightCount == 0)
@@ -62,8 +66,8 @@ VolumeNrcLight volumeNrcLocalLight(float3 position, bool includeCelestial, inout
     const uint index = min(uint(u * cb.lightCount), cb.lightCount - 1);
     const float2 uv = float2(RAB_GetNextRandom(random), RAB_GetNextRandom(random));
     const LightSample sample = RAB_GetLightSample(index, uv, receiver);
-    if (sample.solidAnglePdf <= 0 || (!includeCelestial && sample.isDistant
-        && isCelestialLight(cb.volumeArgs.air, -sample.normal)))
+    const bool celestial = sample.isDistant && isCelestialLight(cb.volumeArgs.air, -sample.normal);
+    if (sample.solidAnglePdf <= 0 || (celestial ? !includeCelestial : celestialOnly))
     {
       continue;
     }
@@ -107,6 +111,8 @@ struct VolumeNrcVertex
   float3 normal;
   float3 throughput;
   bool scattered;
+  NrcRadianceParams surface;
+  float3 surfaceWeight;
 };
 
 VolumeNrcVertex volumeNrcContinuation(float3 position, inout RAB_RandomSamplerState random)
@@ -165,19 +171,31 @@ VolumeNrcVertex volumeNrcContinuation(float3 position, inout RAB_RandomSamplerSt
       opaqueSurfaceMaterialCreate(material), surface, si, interaction);
     vertex.normal = si.geometryNormal;
     vertex.position = rayOffsetSurfaceOriginHelper(si, false);
+    vertex.surface = volumeNrcSurfaceParameters(si.position, diffuse, -direction);
+    vertex.surfaceWeight = (inverseChoice / pdf).xxx;
+    if (cb.nrcArgs.nrcConstants.learnIrradiance)
+    {
+      vertex.surfaceWeight *= vertex.surface.albedo + vertex.surface.specular;
+    }
     vertex.throughput = diffuse.albedo * (inverseChoice / (pi * pdf));
     ray.tMax = asfloat(asuint(hit.hitDistance) - 1);
   }
-  if (any(vertex.throughput > 0))
+  if (any(vertex.throughput > 0) || any(vertex.surfaceWeight > 0))
   {
-    vertex.throughput *= volumeNrcVisibleLight(ray, false, 0);
+    const float3 transmission = volumeNrcVisibleLight(ray, false, 0);
+    vertex.throughput *= transmission;
+    vertex.surfaceWeight *= transmission;
   }
   return vertex;
 }
 
-void volumeNrcTraceTarget(float3 position, Texture2D<float4> skySamples, float skyVisibility,
-  inout RAB_RandomSamplerState random, out float target[VOLUME_NRC_OUTPUTS], out float skyTransmission)
+VolumeNrcObservation volumeNrcTraceTarget(float3 position, Texture2D<float4> skySamples, float skyVisibility,
+  VolumeNrcSurfaceCache surfaceCache, ByteAddressBuffer weights, Sampler3D<float2> encoding, bool allowBootstrap,
+  inout RAB_RandomSamplerState random, out float skyTransmission)
 {
+  VolumeNrcObservation observation = {};
+  observation.active = 1;
+  observation.surfaceQuery = 0xffffffffu;
   SphericalHarmonic radiance = SphericalHarmonic::create();
   // Add the mean of the sky bank scaled by previous visibility. The current
   // ray estimates the difference, so open sky and deep shadow both converge
@@ -185,7 +203,10 @@ void volumeNrcTraceTarget(float3 position, Texture2D<float4> skySamples, float s
   radiance.setY(skyVisibility * skySamples[uint2(0, VOLUME_SKY_MOMENTS_ROW)]);
   radiance.setCoCg(skyVisibility * skySamples[uint2(1, VOLUME_SKY_MOMENTS_ROW)].xy);
   skyTransmission = 0;
-  VolumeNrcVertex vertex = { position, 0, 0, float3(1), false };
+  VolumeNrcVertex vertex = {};
+  vertex.position = position;
+  vertex.throughput = 1;
+  bool learnedVolumeTail = false;
   // Share the same local-light and sky visibility evaluation between both
   // vertices. Keeping it inside the loop limits driver code duplication.
   [loop]
@@ -195,15 +216,42 @@ void volumeNrcTraceTarget(float3 position, Texture2D<float4> skySamples, float s
     if (proposal == 2)
     {
       vertex = volumeNrcContinuation(position, random);
+      if (any(vertex.surfaceWeight > 0) && !Nrc::isDeltaLobe(half(vertex.surface.roughness), surfaceMaterialTypeOpaque))
+      {
+        observation.surfaceQuery = surfaceCache.append(vertex.surface);
+        observation.surfaceWeight = vertex.surfaceWeight;
+        observation.surfaceDirection = sphereDirectionToSnorm2x16(vertex.direction);
+        if (observation.surfaceQuery != 0xffffffffu && cb.nrcArgs.nrcConstants.radianceCacheDirect)
+        {
+          break;
+        }
+      }
       if (!any(vertex.throughput > 0))
       {
         break;
       }
+      // Keep explicit paths in the training mixture. The previous network
+      // supplies the non-celestial tail at later medium collisions.
+      if (vertex.scattered && allowBootstrap && RAB_GetNextRandom(random) < 0.75f)
+      {
+        const float2 support = fogRadianceInterval(cb.volumeArgs, vertex.position, vertex.direction);
+        if (support.x == 0 && support.y > 0)
+        {
+          const SphericalHarmonic incident = volumeNrcIncident(weights, encoding, cb.volumeArgs, vertex.position);
+          const float3 value = incident.evaluateHenyeyGreenstein(vertex.direction, cb.volumeArgs.volumetricFogAnisotropy);
+          radiance.addRadiance(vertex.throughput * value, vertex.direction);
+          learnedVolumeTail = true;
+        }
+      }
     }
     const bool sky = (proposal & 1) != 0;
     // Direct sun and moon at the origin are integrated on the view ray.
+    if (sky && learnedVolumeTail)
+    {
+      continue;
+    }
     const VolumeNrcLight light = sky ? volumeNrcSkyLight(skySamples, random)
-      : volumeNrcLocalLight(vertex.position, continuation, random);
+      : volumeNrcLocalLight(vertex.position, continuation, learnedVolumeTail, random);
     if (any(light.weightedRadiance > 0))
     {
       const float response = !continuation ? 1.0f : vertex.scattered
@@ -225,7 +273,7 @@ void volumeNrcTraceTarget(float3 position, Texture2D<float4> skySamples, float s
       }
     }
   }
-  const float4 y = radiance.getY();
-  const float2 chroma = radiance.getCoCg();
-  target = { y.x, y.y, y.z, y.w, chroma.x, chroma.y };
+  observation.y = radiance.getY();
+  observation.chroma = radiance.getCoCg();
+  return observation;
 }

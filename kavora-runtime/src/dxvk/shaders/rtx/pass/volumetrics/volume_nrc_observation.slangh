@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: MIT */
+#pragma once
+
+#include "rtx/pass/volumetrics/volume_nrc.h"
+
+struct VolumeNrcObservation
+{
+  float4 y;
+  float2 chroma;
+  uint active;
+  uint surfaceQuery;
+  float3 surfaceWeight;
+  uint surfaceDirection;
+  float3 position;
+};

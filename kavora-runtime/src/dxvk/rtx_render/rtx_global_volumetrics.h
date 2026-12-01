@@ -273,6 +273,9 @@ namespace dxvk {
 
     void dispatch(class RtxContext* ctx);
     void bindVolumeNrcQuery(class RtxContext* ctx, uint32_t weightsBinding, uint32_t encodingBinding) const;
+    void traceVolumeNrcTargets(class RtxContext* ctx, const DxvkBufferSlice& parameters,
+      const DxvkBufferSlice& counters, const DxvkBufferSlice& radiance);
+    void updateVolumeNrc(class RtxContext* ctx, const DxvkBufferSlice& radiance);
     // Prepares shared cloud lighting and publishes sky radiance, transmittance and opacity moments.
     void dispatchCloudSky(class RtxContext* ctx, const VolumeArgs& volume);
     Rc<DxvkImageView> getCloudLocalLight() const { return m_cloudLocalLight.view; }
@@ -321,6 +324,7 @@ namespace dxvk {
     Rc<DxvkBuffer> m_volumeNrcFeatures;
     Rc<DxvkBuffer> m_volumeNrcParameters;
     Rc<DxvkBuffer> m_volumeNrcGradients;
+    Rc<DxvkBuffer> m_volumeNrcObservations;
     Rc<DxvkBuffer> m_volumeNrcWeights;
     Resources::Resource m_volumeNrcEncoding;
     Resources::Resource m_filteredRadianceY;

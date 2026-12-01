@@ -1,0 +1,71 @@
+/* SPDX-License-Identifier: MIT */
+#pragma once
+
+#include "nrc/Include/NrcHelpers.hlsli"
+#include "rtx/pass/nrc/nrc_utilities.slangh"
+
+struct VolumeNrcSurfaceCache
+{
+  RWStructuredBuffer<NrcRadianceParams> parameters;
+  RWStructuredBuffer<uint> counters;
+  StructuredBuffer<float3> outputRadiance;
+
+  uint append(NrcRadianceParams value)
+  {
+    uint inputCapacity;
+    uint inputStride;
+    parameters.GetDimensions(inputCapacity, inputStride);
+    uint outputCapacity;
+    uint outputStride;
+    outputRadiance.GetDimensions(outputCapacity, outputStride);
+    const uint capacity = min(inputCapacity, outputCapacity);
+    const uint lane = WavePrefixCountBits(true);
+    const uint requested = WaveActiveCountBits(true);
+    uint base = 0;
+    uint claimed = 0;
+    if (WaveIsFirstLane())
+    {
+      const uint counter = uint(NrcCounter::Queries);
+      base = counters[counter];
+      [loop]
+      while (base < capacity)
+      {
+        claimed = min(requested, capacity - base);
+        uint observed;
+        InterlockedCompareExchange(counters[counter], base, base + claimed, observed);
+        if (base == observed)
+        {
+          break;
+        }
+        base = observed;
+        claimed = 0;
+      }
+    }
+    base = WaveReadLaneFirst(base);
+    claimed = WaveReadLaneFirst(claimed);
+    if (lane >= claimed)
+    {
+      return 0xffffffffu;
+    }
+    const uint index = base + lane;
+    parameters[index] = value;
+    return index;
+  }
+};
+
+NrcRadianceParams volumeNrcSurfaceParameters(float3 position, OpaqueSurfaceMaterialInteraction material, float3 view)
+{
+  if (cb.nrcArgs.wrapPositionsToSceneBounds)
+  {
+    const float3 extent = cb.nrcArgs.sceneBoundsMax - cb.nrcArgs.sceneBoundsMin;
+    position = cb.nrcArgs.sceneBoundsMin + frac((position - cb.nrcArgs.sceneBoundsMin) / extent) * extent;
+  }
+  NrcRadianceParams result;
+  result.encodedPosition = NrcEncodePosition(position, cb.nrcArgs.nrcConstants);
+  result.roughness = roughnessToPerceptualRoughness(material.isotropicRoughness);
+  result.normal = NrcSafeCartesianToSphericalUnorm(material.shadingNormal);
+  result.viewDirection = NrcSafeCartesianToSphericalUnorm(view);
+  result.albedo = material.albedo;
+  result.specular = material.baseReflectivity;
+  return result;
+}

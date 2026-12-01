@@ -12,8 +12,6 @@ layout(binding = VOLUME_NRC_GRADIENTS_BINDING)
 StructuredBuffer<int> Gradients;
 layout(binding = VOLUME_NRC_WEIGHTS_BINDING)
 RWByteAddressBuffer Weights;
-layout(rg16f, binding = VOLUME_NRC_ENCODING_BINDING)
-RWTexture3D<float2> Encoding;
 
 float updateParameter(uint row, uint column, float inverseSamples)
 {
@@ -89,5 +87,4 @@ void main(uint3 task : SV_DispatchThreadID)
     feature.count = 1;
   }
   Features[index] = feature;
-  Encoding[task] = feature.value;
 }

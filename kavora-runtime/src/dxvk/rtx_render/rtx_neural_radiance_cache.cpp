@@ -33,6 +33,7 @@
 #include "rtx_imgui.h"
 #include "rtx/pass/raytrace_args.h"
 #include "rtx_nrc_context.h"
+#include "rtx_global_volumetrics.h"
 #include <nrc\Include\NrcStructures.h>
 #include "rtx_camera.h"
 #include "rtx_debug_view.h"
@@ -1276,10 +1277,15 @@ namespace dxvk {
 
     // NRC training pass
     {
+      auto& volumes = ctx.getCommonObjects()->metaGlobalVolumetrics();
+      const DxvkBufferSlice radiance = m_nrcCtx->getBufferSlice(ctx, nrc::BufferIdx::QueryRadiance);
+      volumes.traceVolumeNrcTargets(&ctx, m_nrcCtx->getBufferSlice(ctx, nrc::BufferIdx::QueryRadianceParams),
+        m_nrcCtx->getBufferSlice(ctx, nrc::BufferIdx::Counter), radiance);
+
       // Add pre-training barriers
       {
         // Setup stage and access masks
-        constexpr auto srcStageMask = VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
+        constexpr auto srcStageMask = VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
         VkPipelineStageFlagBits dstStageMask = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
 
         VkAccessFlags srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -1307,6 +1313,12 @@ namespace dxvk {
         ScopedGpuProfileZone(&ctx, "NRC SDK: Query and Train");
         m_trainingLoss = m_nrcCtx->queryAndTrain(ctx, NrcOptions::enableCalculateTrainingLoss());
       }
+
+      const auto volumeRead = m_nrcCtx->createVkBufferMemoryBarrier(nrc::BufferIdx::QueryRadiance,
+        VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+      vkCmdPipelineBarrier(ctx.getCmdBuffer(DxvkCmdBuffer::ExecBuffer), VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 1, &volumeRead, 0, nullptr);
+      volumes.updateVolumeNrc(&ctx, radiance);
 
       // NrcCtx::queryAndTrain() generated training records, so query them now
       copyNumberOfTrainingRecords(ctx);
