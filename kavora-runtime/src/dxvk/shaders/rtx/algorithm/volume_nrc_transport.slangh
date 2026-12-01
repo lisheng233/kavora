@@ -53,26 +53,42 @@ VolumeNrcLight volumeNrcLocalLight(float3 position, bool includeCelestial, inout
   {
     return light;
   }
-  const uint index = min(uint(RAB_GetNextRandom(random) * cb.lightCount), cb.lightCount - 1);
-  const float2 uv = float2(RAB_GetNextRandom(random), RAB_GetNextRandom(random));
   RAB_VolumeInteraction receiver;
   receiver.volumeInteraction = volumeInteractionCreate(position);
-  const LightSample sample = RAB_GetLightSample(index, uv, receiver);
-  if (sample.solidAnglePdf <= 0 || (!includeCelestial && sample.isDistant
-      && isCelestialLight(cb.volumeArgs.air, -sample.normal)))
+  const uint count = min(4u, uint(cb.lightCount));
+  float weightSum = 0.0f;
+  float selectedWeight = 0.0f;
+  // Each stratum covers an equal fraction of the same light-index measure.
+  // Resample by unoccluded radiance and trace visibility only for the winner.
+  [loop]
+  for (uint candidate = 0; candidate < count; ++candidate)
   {
-    return light;
+    const float u = (float(candidate) + RAB_GetNextRandom(random)) / float(count);
+    const uint index = min(uint(u * cb.lightCount), cb.lightCount - 1);
+    const float2 uv = float2(RAB_GetNextRandom(random), RAB_GetNextRandom(random));
+    const LightSample sample = RAB_GetLightSample(index, uv, receiver);
+    if (sample.solidAnglePdf <= 0 || (!includeCelestial && sample.isDistant
+        && isCelestialLight(cb.volumeArgs.air, -sample.normal)))
+    {
+      continue;
+    }
+    const float3 delta = sample.position - position;
+    const float distanceSquared = dot(delta, delta);
+    const float3 contribution = sanitize(sample.radiance / sample.solidAnglePdf, float3(0));
+    const float weight = distanceSquared > 0.0f ? max(0.0f, calcBt709Luminance(contribution)) : 0.0f;
+    if (RTXDI_WeightedReservoirSampling(random, weight, weightSum))
+    {
+      light.distance = sqrt(distanceSquared);
+      light.direction = delta / light.distance;
+      light.weightedRadiance = contribution;
+      light.cloudShadowSlot = lightCloudShadowSlot(sample);
+      selectedWeight = weight;
+    }
   }
-  const float3 delta = sample.position - position;
-  const float distance = length(delta);
-  if (distance <= 0.0f)
+  if (selectedWeight > 0.0f)
   {
-    return light;
+    light.weightedRadiance *= (float(cb.lightCount) / float(count)) * (weightSum / selectedWeight);
   }
-  light.direction = delta / distance;
-  light.distance = distance;
-  light.weightedRadiance = sample.radiance * (float(cb.lightCount) / sample.solidAnglePdf);
-  light.cloudShadowSlot = lightCloudShadowSlot(sample);
   return light;
 }
 
