@@ -266,12 +266,18 @@ struct GeometryPSRResolverState : IBasePayloadState
   
   f16vec3 _direction;
   uint8_t _rayMask;
+  // Zero before shading. The queue increments this before resolving each bounce.
   uint8_t bounceIteration;
   f16vec3 attenuation;
   u16vec2 _compactedCoordinate;
   uint2 renderTargetTriangle;
   vec2 renderTargetTile;
   float renderTargetScreenDistance;
+
+  bool isFirstBounce()
+  {
+    return bounceIteration == 1;
+  }
 
   // Property to get pixel coordinate
   property u16vec2 pixelCoordinate
