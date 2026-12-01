@@ -56,7 +56,7 @@ void main(uint2 invocation : SV_DispatchThreadID)
   const float sampleOffset = cloudPixelSampleOffset(pixel, cb.frameIdx);
   const AirTables air = sceneAirTables(cb.volumeArgs.air, LinearWrapSampler);
   const CloudLightingCache light = sceneCloudLightingCache();
-  const bool sampled = cb.enableDLSSRR;
+  const bool sampled = cb.enableDLSSRR && !cb.volumeArgs.clouds.referenceViewScattering;
   const float scatteringQuantile = sampled && ray.hasCloud ? cloudScatteringQuantile(pixel, cb.frameIdx) : 0.0f;
   const AtmosphereSegment transfer = integrateAtmosphereWithHaze<CachedAtmosphereHaze, true>(cb.volumeArgs, haze, sampleOffset,
     CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, light, ray, 0, endpoint, ambient, air,

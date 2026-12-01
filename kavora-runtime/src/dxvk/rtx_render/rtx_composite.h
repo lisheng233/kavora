@@ -45,7 +45,7 @@ namespace dxvk {
     &RaytracingFrame::m_sparseRenderingPixelSamplingRate, &RaytracingFrame::m_alphaBlendGBuffer,
     &RaytracingFrame::m_sparseRenderingActivePixelMask, &RaytracingFrame::m_sparseRenderingActiveLocalPixelCoords,
     &RaytracingFrame::m_sparseRenderingCompactedPixelIndices, &RaytracingFrame::m_sparseRenderingTileActiveCounts,
-    &RaytracingFrame::m_primarySurfaceFlags, &RaytracingFrame::m_primaryAlbedo,
+    &RaytracingFrame::m_primarySurfaceFlags, &RaytracingFrame::m_primaryAlbedo, &RaytracingFrame::m_primaryAlbedoDLSSRR,
     &RaytracingFrame::m_compositeOutput, &RaytracingFrame::m_primaryCoverage,
     &RaytracingFrame::m_alphaBlendRadiance, &RaytracingFrame::m_primaryScreenSpaceMotionVector,
     &RaytracingFrame::m_rayReconstructionSpecularMotion, &RaytracingFrame::m_controlMask,

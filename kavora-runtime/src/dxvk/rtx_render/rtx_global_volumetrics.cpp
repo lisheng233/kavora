@@ -559,6 +559,7 @@ namespace dxvk {
     const float cloudWorldScale = RtxOptions::getMeterToWorldUnitScale();
     auto& clouds = volumeArgs.clouds;
     clouds.enable = CloudOptions::sceneEnabled();
+    clouds.referenceViewScattering = CloudOptions::referenceViewScattering();
     const auto renderExtent = m_device->getCommon()->getResources().getDownscaleDimensions();
     clouds.viewAngularFootprint = 2.0f * std::tan(mainCamera.getFov() * 0.5f) / float(std::max(renderExtent.height, 1u));
     clouds.up = RtxOptions::zUp() ? Vector3(0, 0, 1) : Vector3(0, 1, 0);
@@ -723,6 +724,7 @@ namespace dxvk {
     lightingKey.viewAngularFootprint = 0.f;
     lightingKey.steps = 0;
     lightingKey.highSteps = 0;
+    lightingKey.referenceViewScattering = 0;
     // A byte-exact comparison is conservative for the remaining inputs: any
     // changed density, light direction, or cache extent still triggers a rebuild.
     const bool needsCloudShadow = clouds.activeCloudLights != 0;

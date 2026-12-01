@@ -142,6 +142,7 @@ namespace dxvk {
         SAMPLER3D(COMPOSITE_CLOUD_LOCAL_LIGHT_INPUT)
         SAMPLER3D(COMPOSITE_CLOUD_NEURAL_LIGHT_INPUT)
         SAMPLER2D(COMPOSITE_CLOUD_PHASE_SAMPLER)
+        SAMPLER2DARRAY(COMPOSITE_CLOUD_SKY_INPUT)
 
         RW_TEXTURE2D(COMPOSITE_PRIMARY_ALBEDO_INPUT_OUTPUT)
         RW_TEXTURE2D(COMPOSITE_ACCUMULATED_FINAL_OUTPUT_INPUT_OUTPUT)
@@ -153,6 +154,7 @@ namespace dxvk {
         RW_TEXTURE2D(COMPOSITE_RR_SPECULAR_MOTION_INPUT_OUTPUT)
         RW_TEXTURE2D(COMPOSITE_DLSS_NR_CONTROL_MASK_OUTPUT)
         RW_TEXTURE2D(COMPOSITE_PRIMARY_COVERAGE_OUTPUT)
+        RW_TEXTURE2D(COMPOSITE_RR_DIFFUSE_GUIDE_OUTPUT)
       END_REFLECTED_PARAMETER(checkCompositeSlots)
     };
 
@@ -392,6 +394,7 @@ namespace dxvk {
     // Inputs/Outputs
 
     ctx->bindResourceView(COMPOSITE_PRIMARY_ALBEDO_INPUT_OUTPUT, resources.get<&RaytracingFrame::m_primaryAlbedo>().view, nullptr);
+    ctx->bindResourceView(COMPOSITE_RR_DIFFUSE_GUIDE_OUTPUT, resources.get<&RaytracingFrame::m_primaryAlbedoDLSSRR>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_ACCUMULATED_FINAL_OUTPUT_INPUT_OUTPUT, m_accumulatedFinalOutput.view, nullptr);
 
     // Outputs
@@ -429,6 +432,8 @@ namespace dxvk {
     ctx->bindResourceSampler(COMPOSITE_CLOUD_NEURAL_LIGHT_INPUT, cloudDepthSampler);
     ctx->bindResourceView(COMPOSITE_CLOUD_PHASE_SAMPLER, ctx->getResourceManager().getCloudPhaseLut(), nullptr);
     ctx->bindResourceSampler(COMPOSITE_CLOUD_PHASE_SAMPLER, cloudDepthSampler);
+    ctx->bindResourceView(COMPOSITE_CLOUD_SKY_INPUT, cloudVolumes.getCloudSky(), nullptr);
+    ctx->bindResourceSampler(COMPOSITE_CLOUD_SKY_INPUT, valueNoiseSampler);
 
     compositeArgs.camera = sceneManager.getCamera().getShaderConstants();
     compositeArgs.frameIdx = frameIdx;

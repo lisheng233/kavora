@@ -34,6 +34,8 @@
 namespace dxvk {
 
   struct CloudOptions {
+    RTX_OPTION_FLAG("rtx.clouds", bool, referenceViewScattering, false, RtxOptionFlags::NoSave,
+      "Evaluates full camera cloud scattering for comparison while retaining Ray Reconstruction.");
     RTX_OPTION_FLAG("rtx.clouds", bool, sceneEnabled, false, RtxOptionFlags::NoSave,
       "Whether the host world's current sky and cloud style allow volumetric clouds.");
     RTX_OPTION_FLAG("rtx.clouds", float, worldTimeSeconds, 0.0f, RtxOptionFlags::NoSave,

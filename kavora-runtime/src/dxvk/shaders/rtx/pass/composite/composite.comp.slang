@@ -722,6 +722,25 @@ void main(uint2 threadIndex : SV_DispatchThreadID, uint2 localIndex : SV_GroupTh
 
   FinalOutput[pixelCoordinate] = accumulate(pixelCoordinate, finalOutput, cb.accumulationArgs, true, AccumulatedFinalOutput);
 
+  if (cb.useRayReconstruction && primaryMiss && cb.volumeArgs.clouds.enable)
+  {
+    // The directional sky cache uses full scattering quadrature. Feed its
+    // stable RGB to RR without copying the stochastic color into a guide.
+    const float3 direction = cameraPixelCoordinateToDirection(cb.camera, pixelCoordinate).worldDirection;
+    const float2 skyUv = cloudSkyUv(cb.volumeArgs.clouds, direction);
+    const float3 sky = max(0.0f, StableSky.SampleLevel(float3(skyUv, kCloudSkyIrradianceLayer), 0).rgb);
+    const float peak = max(sky.x, max(sky.y, sky.z));
+    const float4 guide = float4(sqrt(sky / (1.0f + peak)), 0.0f);
+    if (cb.sparseRenderingArgs.mode == SparseRenderingMode::Off)
+    {
+      PrimaryAlbedo[pixelCoordinate] = guide;
+    }
+    else
+    {
+      RrDiffuseGuide[pixelCoordinate] = guide;
+    }
+  }
+
   // Note: we only debug output for active pixels
   postCompositeDebugView(pixelCoordinate, geometryFlags, pixelIsActive);
 }

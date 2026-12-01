@@ -141,6 +141,11 @@ Sampler3D<float4> CloudNeuralLightSampler;
 layout(binding = COMPOSITE_PRIMARY_ALBEDO_INPUT_OUTPUT)
 RWTexture2D<float4> PrimaryAlbedo;
 
+layout(binding = COMPOSITE_CLOUD_SKY_INPUT)
+Sampler2DArray<float4> StableSky;
+layout(binding = COMPOSITE_RR_DIFFUSE_GUIDE_OUTPUT)
+RWTexture2D<float4> RrDiffuseGuide;
+
 layout(binding = COMPOSITE_ACCUMULATED_FINAL_OUTPUT_INPUT_OUTPUT)
 RWTexture2D<float4> AccumulatedFinalOutput;
 

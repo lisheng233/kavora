@@ -87,19 +87,29 @@ void geometryResolverOutputMiss<
   if (PRIMARY_SURFACE)
   {
     float depth = cb.clearColorDepth;
-    float2 motion;
     const float opacity = saturate(cloudMoments.y);
-    if (opacity > 0.0f)
+    float2 motion;
+    const bool useCloudProjection = cb.enableDLSSRR ? opacity >= 0.5f : opacity > 0.0f;
+    if (useCloudProjection)
     {
       const CloudArgs clouds = cb.volumeArgs.clouds;
       const float distance = cloudMoments.x / cloudMoments.y * cloudMaxViewDistance(clouds);
       const float3 wind = lerp(clouds.previousWindDelta, clouds.previousHighWindDelta, saturate(cloudMoments.z / cloudMoments.y));
       const VirtualHitProjection cloud = projectVirtualHit(cb.camera, cb.forceStaticSceneMotionVectors, pixelCoordinate, distance, wind);
-      depth = lerp(depth, saturate(cloud.depth), opacity);
       motion = cloud.screenSpaceMotion;
-      if (opacity < 1.0f)
+      if (cb.enableDLSSRR)
       {
-        motion = lerp(calcMotionVectorForRayMiss(cb.camera, pixelCoordinate), motion, opacity);
+        // RR reprojects one layer. Depth averaged with infinity describes
+        // a different point from the projected cloud motion.
+        depth = saturate(cloud.depth);
+      }
+      else
+      {
+        depth = lerp(depth, saturate(cloud.depth), opacity);
+        if (opacity < 1.0f)
+        {
+          motion = lerp(calcMotionVectorForRayMiss(cb.camera, pixelCoordinate), motion, opacity);
+        }
       }
     }
     else

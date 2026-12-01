@@ -52,7 +52,7 @@ CLOUD_PARAMETER struct CloudArgs {
   CLOUD_PARAMETER vec2 highMapOrigin;
   CLOUD_PARAMETER vec2 highLookupOrigin;
   CLOUD_PARAMETER vec3 previousHighWindDelta;
-  CLOUD_PARAMETER uint highWindPadding;
+  CLOUD_PARAMETER uint referenceViewScattering;
 };
 
 #undef CLOUD_PARAMETER

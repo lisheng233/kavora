@@ -99,7 +99,7 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
   const float end = useTail ? cachedBegin : distance;
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
   const CloudLightingCache lighting = sceneCloudLightingCache();
-  const bool sampled = CameraRadiance && cb.enableDLSSRR;
+  const bool sampled = CameraRadiance && cb.enableDLSSRR && !volume.clouds.referenceViewScattering;
   const float scatteringQuantile = sampled && ray.hasCloud ? cloudScatteringQuantile(cameraPixel, cb.frameIdx) : 0.0f;
   const NeuralFogRadiance fog = NeuralFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg);
   typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true>;

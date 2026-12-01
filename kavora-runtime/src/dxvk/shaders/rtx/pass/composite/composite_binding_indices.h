@@ -79,6 +79,7 @@
 #define COMPOSITE_CLOUD_NEURAL_LIGHT_INPUT                          48
 #define COMPOSITE_CLOUD_SHADOW_SAMPLER                               49
 #define COMPOSITE_AIR_SHADOW_DEPTH_INPUT                           50
+#define COMPOSITE_CLOUD_SKY_INPUT                                   58
 
 // Inputs/Outputs
 
@@ -94,4 +95,5 @@
 #define COMPOSITE_DEBUG_VIEW_OUTPUT                                 54
 #define COMPOSITE_RR_SPECULAR_MOTION_INPUT_OUTPUT                   55
 #define COMPOSITE_PRIMARY_COVERAGE_OUTPUT                           56
+#define COMPOSITE_RR_DIFFUSE_GUIDE_OUTPUT                           57
 #define COMPOSITE_DLSS_NR_CONTROL_MASK_OUTPUT                       59
