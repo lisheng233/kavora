@@ -125,6 +125,7 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
   AtmosphereSegment prefix(float distance, float3 mediumExtinction)
   {
     AtmosphereSegment result = {};
+    const bool hasFogSample = cb.volumeArgs.enable && cb.startInMediumMaterialIndex == SURFACE_INDEX_INVALID;
     [unroll]
     for (uint tap = 0; tap < 4; ++tap)
     {
@@ -134,7 +135,17 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
       if (weight > 0)
       {
         const uint offset = hazeColumnOffset(min(baseColumn + delta, lastColumn));
-        const AtmosphereSegment sample = sampleHazePrefix(offset, distance, mediumExtinction);
+        AtmosphereSegment sample = sampleHazePrefix(offset, distance, mediumExtinction);
+        if (hasFogSample)
+        {
+          // The random contribution belongs to an exact depth. Interpolating it
+          // between prefix anchors would move scattering in front of that depth.
+          const FogScatterSample scatter = loadHazeScatterQuery(offset);
+          if (scatter.distance <= distance)
+          {
+            sample.radiance += scatter.weight;
+          }
+        }
         result.radiance += weight * sample.radiance;
         result.transmittance += weight * sample.transmittance;
       }
