@@ -71,7 +71,7 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
   }
   value = values[lane];
 #ifdef WATER_FFT_COLUMNS
-  Output[uint3(bin, cascade)] = float4(value.x, value.zw, 0.0f);
+  Output[uint3(bin, cascade)] = float4(value.x, value.zw, 0.5f * dot(value.zw, value.zw));
 #else
   Output[spectrumIndex(bin, cascade)] = value * Step.amplitude;
 #endif

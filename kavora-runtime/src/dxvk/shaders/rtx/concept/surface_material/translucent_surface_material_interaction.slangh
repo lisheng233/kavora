@@ -189,8 +189,11 @@ TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteractionCreat
   const bool emissiveColorLoaded = surfaceMaterialInteractionTextureReadHelper(translucentSurfaceMaterial.emissiveColorTextureIndex, translucentSurfaceMaterial.samplerIndex, surfaceInteraction, emissiveColorSample);
 
 #ifdef WATER_SIM_SAMPLE
+  float windSlopeVariance;
   const bool simulatedWater = applyWaterSurfaceNormal<BoundWater>(cb.water.effects, translucentSurfaceMaterial.flags,
-    cb.isZUp != 0, surfaceInteraction.position, surfaceInteraction.triangleNormal, minimalRayInteraction.coneRadius, normal);
+    cb.isZUp != 0, surfaceInteraction.position, surfaceInteraction.triangleNormal, minimalRayInteraction.viewDirection,
+    minimalRayInteraction.coneRadius, normal, windSlopeVariance);
+  waterReflectionFootprint = sqrt(waterReflectionFootprint * waterReflectionFootprint + 4.0f * windSlopeVariance);
 #else
   const bool simulatedWater = false;
 #endif

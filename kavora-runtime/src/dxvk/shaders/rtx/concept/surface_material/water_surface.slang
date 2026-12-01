@@ -40,9 +40,11 @@ float2 sampleWaterImpacts(float2 planar, float3 clip, Texture2D<float2> impacts,
 
 // The long cascade moves the refraction origin. Fine wind and rings only affect shading.
 [ForceInline]
-float3 sampleWaterSimulation<let Detail : bool>(float3 position, float footprint, WaterSurfaceSettings settings,
+float3 sampleWaterSimulation<let Detail : bool>(float3 position, float footprint, float2 gradientX, float2 gradientY,
+  WaterSurfaceSettings settings,
   Texture2D<float4> simulation, Texture2DArray<float4> wind, Texture2D<float2> rings, Texture2D<float2> impacts,
-  SamplerState clipSampler, SamplerState tileSampler) {
+  SamplerState clipSampler, SamplerState tileSampler, out float slopeVariance) {
+  slopeVariance = 0.0f;
   const float2 planar = waterPlanarPosition(position, settings.isZUp);
   const float2 tilePosition = planar + settings.water.tileOrigin;
   float3 wave = 0.0f;
@@ -55,10 +57,19 @@ float3 sampleWaterSimulation<let Detail : bool>(float3 position, float footprint
   }
   if (settings.water.effects & WATER_EFFECT_WIND) {
     const float gust = 0.75f + 0.25f * sin(dot(planar, float2(0.058f, 0.041f)) + settings.water.gustPhase);
-    wave += wind.SampleLevel(tileSampler, float3(tilePosition / kWaterWindTileLong, 0.0f), 0.0f).xyz * gust;
-    if (Detail && footprint < 0.75f) {
-      const float fineFade = 1.0f - smoothstep(0.12f, 0.75f, footprint);
-      wave.yz += wind.SampleLevel(tileSampler, float3(tilePosition / kWaterWindTileShort, 1.0f), 0.0f).yz * (gust * fineFade);
+    const float3 swellUv = float3(tilePosition / kWaterWindTileLong, 0.0f);
+    if (Detail) {
+      const float4 swell = wind.SampleGrad(tileSampler, swellUv, gradientX / kWaterWindTileLong, gradientY / kWaterWindTileLong);
+      const float4 ripple = wind.SampleGrad(tileSampler, float3(tilePosition / kWaterWindTileShort, 1.0f),
+        gradientX / kWaterWindTileShort, gradientY / kWaterWindTileShort);
+      wave += swell.xyz * gust;
+      wave.yz += ripple.yz * gust;
+      const float swellVariance = max(0.0f, swell.w - 0.5f * dot(swell.yz, swell.yz));
+      const float rippleVariance = max(0.0f, ripple.w - 0.5f * dot(ripple.yz, ripple.yz));
+      slopeVariance = (swellVariance + rippleVariance) * gust * gust;
+    }
+    else {
+      wave += wind.SampleLevel(tileSampler, swellUv, 0.0f).xyz * gust;
     }
   }
   if (Detail && (settings.water.effects & WATER_EFFECT_RINGS) && footprint < 0.24f) {
@@ -72,10 +83,12 @@ float3 sampleWaterSimulation<let Detail : bool>(float3 position, float footprint
 }
 
 [ForceInline]
-public float3 sampleWater<Resources : IWaterSurfaceResources, let Detail : bool>(float3 position, float footprint)
+public float3 sampleWaterDisplacement<Resources : IWaterSurfaceResources>(float3 position)
 {
-  return sampleWaterSimulation<Detail>(position, footprint, Resources.settings(), Resources.simulation(),
-    Resources.wind(), Resources.rings(), Resources.impacts(), Resources.clipSampler(), Resources.tileSampler());
+  float ignoredVariance;
+  return sampleWaterSimulation<false>(position, 0.0f, float2(0), float2(0),
+    Resources.settings(), Resources.simulation(), Resources.wind(), Resources.rings(), Resources.impacts(),
+    Resources.clipSampler(), Resources.tileSampler(), ignoredVariance);
 }
 
 [ForceInline]
@@ -87,16 +100,24 @@ public bool waterCanOffsetTransmission(uint effects, bool isTranslucent, uint fl
 
 [ForceInline]
 public bool applyWaterSurfaceNormal<Resources : IWaterSurfaceResources>(uint effects, uint materialFlags, bool isZUp,
-  float3 position, float3 triangleNormal, float footprint, inout float3 normal)
+  float3 position, float3 triangleNormal, float3 rayDirection, float footprint, inout float3 normal, out float slopeVariance)
 {
+  slopeVariance = 0.0f;
   if (effects && (materialFlags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER))
   {
     const float normalUp = isZUp ? triangleNormal.z : triangleNormal.y;
     if (abs(normalUp) > 0.55f)
     {
-      const float3 wave = sampleWater<Resources, true>(position, footprint);
+      const float2 planarView = waterPlanarPosition(rayDirection, isZUp);
+      const float2 axis = dot(planarView, planarView) > 1e-8f ? normalize(planarView) : float2(1, 0);
+      const float diameter = 2.0f * footprint;
+      const float2 major = axis * (diameter / max(abs(dot(rayDirection, triangleNormal)), 1e-4f));
+      const float2 minor = float2(-axis.y, axis.x) * diameter;
+      const float3 wave = sampleWaterSimulation<true>(position, footprint, major, minor, Resources.settings(),
+        Resources.simulation(), Resources.wind(), Resources.rings(), Resources.impacts(), Resources.clipSampler(),
+        Resources.tileSampler(), slopeVariance);
       normal = applyWaterSlope(normal, wave.yz, normalUp, isZUp);
-      return any(abs(wave) > 1e-4f);
+      return any(abs(wave) > 1e-4f) || slopeVariance > 0.0f;
     }
   }
   return false;
@@ -116,7 +137,7 @@ public void offsetWaterTransmission<Resources : IWaterSurfaceResources>(inout fl
     return;
   }
 
-  const float3 wave = sampleWater<Resources, false>(position, 0.0f);
+  const float3 wave = sampleWaterDisplacement<Resources>(position);
   const float2 planarDirection = isZUp ? incidentDirection.xy : incidentDirection.xz;
   const float relativeDirection = directionUp - dot(wave.yz, planarDirection);
   if (wave.x >= -0.008f || relativeDirection > -0.12f)
