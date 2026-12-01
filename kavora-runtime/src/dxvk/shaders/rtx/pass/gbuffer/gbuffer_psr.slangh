@@ -374,7 +374,7 @@ void geometryPSRResolverVertex(
   if (GBUFFER_FEATURE_RAYTRACED_RENDER_TARGET && cb.enableRaytracedRenderTarget && raytracedRenderTarget) {
     const uint maxBounces = geometryPSRResolverState.isTransmissionPSR ? cb.pstrMaxBounces : cb.psrrMaxBounces;
     if (geometryPSRResolverState.bounceIteration >= maxBounces) {
-      outputPsrMiss(geometryPSRResolverState);
+      outputPsrMiss(geometryPSRResolverState, true);
       return;
     }
 
