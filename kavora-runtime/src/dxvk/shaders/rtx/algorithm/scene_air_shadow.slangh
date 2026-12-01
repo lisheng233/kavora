@@ -30,7 +30,7 @@ struct SceneAirVisibility : IAirLightVisibility
     return lerp(lerp(visibility.x, visibility.y, f.x), lerp(visibility.z, visibility.w, f.x), f.y);
   }
 
-  static float3 directFogVisibility(AirArgs args, uint light, float3 position)
+  static float3 directFogTransmission(AirArgs args, uint light, float3 position, float3 fogTransmission)
   {
 #ifdef AIR_SHADOW_HAS_GEOMETRY
     Ray ray = rayCreateEmpty();
@@ -39,9 +39,10 @@ struct SceneAirVisibility : IAirLightVisibility
     ray.tMax = floatMax;
     // Trace near fog from the scattering point, preserving openings smaller
     // than a projected shadow texel and the absorption of thick glass.
-    return volumeGeometryVisibility(ray);
+    uint medium = SURFACE_INDEX_INVALID;
+    return volumePathVisibility<true>(ray, ray.tMax, medium);
 #else
-    return projectedVisibility(args, light, position);
+    return projectedVisibility(args, light, position) * fogTransmission;
 #endif
   }
 

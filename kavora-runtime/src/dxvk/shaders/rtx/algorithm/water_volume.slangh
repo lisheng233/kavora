@@ -44,7 +44,8 @@ float4 sampleWaterInscatter(Ray ray, uint medium, float3 extinction, float u, Sa
       shadow.origin = position;
       shadow.direction = celestial.directionToLight;
       shadow.tMax = floatMax;
-      const float3 visible = volumeGeometryVisibility(shadow, medium);
+      uint shadowMedium = medium;
+      const float3 visible = volumePathVisibility<true>(shadow, shadow.tMax, shadowMedium);
       if (any(visible > 0))
       {
         const float cloud = SceneAirVisibility.cloudTransmission(light, position, shadow.direction);
