@@ -234,8 +234,7 @@ VolumeNrcObservation volumeNrcTraceTarget(float3 position, Texture2D<float4> sky
       // supplies the non-celestial tail at later medium collisions.
       if (vertex.scattered && allowBootstrap && RAB_GetNextRandom(random) < 0.75f)
       {
-        const float2 support = fogRadianceInterval(cb.volumeArgs, vertex.position, vertex.direction);
-        if (support.x == 0 && support.y > 0)
+        if (fogRadianceContains(cb.volumeArgs, vertex.position))
         {
           const SphericalHarmonic incident = volumeNrcIncident(weights, encoding, cb.volumeArgs, vertex.position);
           const float3 value = incident.evaluateHenyeyGreenstein(vertex.direction, cb.volumeArgs.volumetricFogAnisotropy);

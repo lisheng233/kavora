@@ -248,7 +248,7 @@ struct AtmosphereDirectProposal
 };
 
 public float3 sampleFogDirectLight<Fog : IAtmosphereFog, Visibility : IAirLightVisibility>(
-  VolumeArgs args, AirTables airTables, AtmosphereRay ray, float3 position)
+  VolumeArgs args, AirTables airTables, float3 direction, float3 position)
 {
   float3 result = 0;
   [unroll]
@@ -270,7 +270,7 @@ public float3 sampleFogDirectLight<Fog : IAtmosphereFog, Visibility : IAirLightV
       const float cloud = Visibility.cloudTransmission(light, position, celestial.directionToLight);
       if (cloud > 0)
       {
-        const float phase = fogPhase(args.volumetricFogAnisotropy, dot(ray.direction, celestial.directionToLight));
+        const float phase = fogPhase(args.volumetricFogAnisotropy, dot(direction, celestial.directionToLight));
         result += (phase * cloud) * visible * irradiance
           * Fog.transmittance(args, position, celestial.directionToLight, floatMax);
       }
@@ -306,7 +306,7 @@ public void prepareDirectFog<Fog : IAtmosphereFog, Visibility : IAirLightVisibil
       const float3 scattering = Fog.sampleMedium(args, position, position, 0).scattering;
       if (any(scattering > 0))
       {
-        const float3 incident = sampleFogDirectLight<Fog, Visibility>(args, airTables, ray, position);
+        const float3 incident = sampleFogDirectLight<Fog, Visibility>(args, airTables, ray.direction, position);
         ray.directLighting[i] = float4((inverseCount / pdf) * scattering * incident, distance);
       }
     }
