@@ -287,10 +287,13 @@ void geometryPSRResolverVertex(
     if (waterPath)
     {
       const WaterOpticalSeed waterSeed = loadWaterOpticalSeed(pixel, geometryPSRResolverState.isTransmissionPSR);
+      const bool sampledLobe = waterSeed.roughness > 0.0f;
       float2 motion = 0;
       WaterOpticalEndpoint endpoint = { ray.direction, ray.direction, kWaterSkyEndpoint };
       float depth = cb.clearColorDepth;
-      if (segment.cloudMoments.y >= 0.5f)
+      // A rough lobe can see both a cloud and the sky behind it. A single
+      // visibility sample cannot select a finite depth for that signal.
+      if (!sampledLobe && segment.cloudMoments.y >= 0.5f)
       {
         const CloudArgs clouds = cb.volumeArgs.clouds;
         const float3 moments = segment.cloudMoments;
@@ -303,7 +306,7 @@ void geometryPSRResolverVertex(
       }
       const bool matched = geometryPSRResolverState.isFirstBounce() &&
         solveWaterOpticalMotion(pixel, ray.direction, endpoint, geometryPSRResolverState.isTransmissionPSR,
-          geometryPSRResolverState.refractionScale, waterSeed.roughness > 0.0f, motion);
+          geometryPSRResolverState.refractionScale, sampledLobe, motion);
       const CloudArgs clouds = cb.volumeArgs.clouds;
       float3 sky = 0;
       if (clouds.enable && !geometryPSRResolverState.isTransmissionPSR)
@@ -314,8 +317,8 @@ void geometryPSRResolverVertex(
         const float2 uv = cloudSkyUv(clouds, skyDirection);
         sky = rrStableSkyAlbedo(CloudSkySampler.SampleLevel(float3(uv, kCloudSkyIrradianceLayer), 0).rgb);
       }
-      const float guideThroughput = lerp(geometryPSRResolverState.opticalGuideThroughput, incomingGuideThroughput,
-        saturate(segment.cloudMoments.y));
+      const float guideThroughput = sampledLobe ? incomingGuideThroughput
+        : lerp(geometryPSRResolverState.opticalGuideThroughput, incomingGuideThroughput, saturate(segment.cloudMoments.y));
       resolveWaterReflectionGuide(pixel, geometryPSRResolverState.isTransmissionPSR,
         guideThroughput, depth, motion, matched,
         float3(0), sqrt(waterSeed.roughness), sky, true);
