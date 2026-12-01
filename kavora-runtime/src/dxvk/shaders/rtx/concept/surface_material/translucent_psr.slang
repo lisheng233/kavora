@@ -28,6 +28,7 @@ import "rtx/concept/surface_material/translucent_bsdf.slang";
 import "rtx/utility/material_optics.slang";
 import "rtx/utility/quaternion.slang";
 import "rtx/utility/ggx_sampling.slang";
+import "rtx/utility/math_constants.slang";
 import "rtx/utility/orthonormal_basis.slang";
 
 #include "rtx/utility/shared_constants.h"
@@ -38,6 +39,13 @@ public struct TranslucentPsrHistory
   public bool invalidateAnimatedWater;
   public float reflectionNormalDetailThreshold;
   public float transmissionNormalDetailThreshold;
+};
+
+public struct WaterLobeProposal
+{
+  public float3 direction;
+  public float solidAngleOverTwoPi;
+  public float probability;
 };
 
 public bool translucentPsrUsesWaterLobe(TranslucentSurfaceMaterialInteraction material, TranslucentInterface boundary,
@@ -55,14 +63,60 @@ float waterSmithLambda(float cosine, float roughness)
     max(cosineSquared, 1e-10f)) - 1.0f);
 }
 
-void maskWaterPsrSample(float3 hemisphere, float viewLambda, float roughness, inout SurfaceMaterialInteractionPSRSample sample)
+float3 sampleWaterFacet(float3 localView, float roughness, float2 u, WaterLobeProposal proposal, out float weight)
+{
+  weight = 1.0f;
+  if (proposal.probability == 0.0f)
+  {
+    return calcGGXVisibleNormalDistributionSphericalCapSample(roughness.xx, localView, u);
+  }
+
+  float3 facet;
+  if (u.x < proposal.probability)
+  {
+    const float cosTheta = 1.0f - u.x / proposal.probability * proposal.solidAngleOverTwoPi;
+    const float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
+    const float phi = u.y * float(twoPi);
+    float3 tangent, bitangent;
+    orthonormalBasis(proposal.direction, tangent, bitangent);
+    const float3 light = proposal.direction * cosTheta + (tangent * cos(phi) + bitangent * sin(phi)) * sinTheta;
+    const float3 halfway = localView + light;
+    facet = dot(halfway, halfway) > 1e-12f ? normalize(halfway) : float3(0);
+  }
+  else
+  {
+    u.x = (u.x - proposal.probability) / (1.0f - proposal.probability);
+    facet = calcGGXVisibleNormalDistributionSphericalCapSample(roughness.xx, localView, u);
+  }
+
+  if (facet.z <= 0.0f || dot(localView, facet) <= 0.0f)
+  {
+    weight = 0.0f;
+    return float3(0, 0, 1);
+  }
+
+  // Both proposals use the solid angle of the reflected direction. The
+  // half-vector Jacobian cancels from the ratio for both optical lobes.
+  const float3 direction = reflect(-localView, facet);
+  const float insideCone = dot(direction, proposal.direction) >= 1.0f - proposal.solidAngleOverTwoPi ? 1.0f : 0.0f;
+  const float conePdf = insideCone / (float(twoPi) * proposal.solidAngleOverTwoPi);
+  const float alpha2 = roughness * roughness;
+  const float d = dot(facet.xy, facet.xy) + alpha2 * facet.z * facet.z;
+  const float ggx = alpha2 / (float(pi) * d * d);
+  const float ggxPdf = ggx / (4.0f * localView.z * (1.0f + waterSmithLambda(localView.z, roughness)));
+  weight = ggxPdf / lerp(ggxPdf, conePdf, proposal.probability);
+  return facet;
+}
+
+void weightWaterPsrSample(float3 hemisphere, float viewLambda, float roughness, float weight,
+  inout SurfaceMaterialInteractionPSRSample sample)
 {
   if (sample.performPSR)
   {
     const float cosine = dot(hemisphere, sample.inputDirection);
     // The visible-normal PDF cancels D and the incident Smith term.
     sample.attenuation *= cosine > 0.0f
-      ? (1.0f + viewLambda) / (1.0f + viewLambda + waterSmithLambda(cosine, roughness)) : 0.0f;
+      ? weight * (1.0f + viewLambda) / (1.0f + viewLambda + waterSmithLambda(cosine, roughness)) : 0.0f;
   }
 }
 
@@ -426,7 +480,7 @@ SurfaceMaterialInteractionPSRSample translucentSurfaceMaterialInteractionCalcPSR
 [ForceInline]
 public void translucentSurfaceMaterialInteractionCalcPSRSample(
   TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteraction,
-  float random, bool sampleWaterLobe, float2 waterSample,
+  float random, bool sampleWaterLobe, float2 waterSample, WaterLobeProposal waterProposal,
   float3 viewDirection,
   TranslucentInterface boundary, uint waterMediumMaterialIndex, TranslucentLobeSampling sampling, TranslucentPsrHistory history,
   inout SurfaceMaterialInteractionPSRSample surfaceMaterialInteractionReflectionPSRSample,
@@ -441,12 +495,15 @@ public void translucentSurfaceMaterialInteractionCalcPSRSample(
   // The slope statistic is twice the per-axis standard deviation, expressed
   // as a reflection angle. Match the median radius of its Gaussian slopes.
   const float waterRoughness = 0.588705011f * translucentSurfaceMaterialInteraction.waterReflectionFootprint;
+  float waterWeight = 1.0f;
   if (sampleWaterLobe && dot(meanNormal, view) > 0.0f)
   {
     float3 tangent, bitangent;
     orthonormalBasis(meanNormal, tangent, bitangent);
     const float3 localView = float3(dot(view, tangent), dot(view, bitangent), dot(view, meanNormal));
-    const float3 facet = calcGGXVisibleNormalDistributionSphericalCapSample(waterRoughness.xx, localView, waterSample);
+    waterProposal.direction = float3(dot(waterProposal.direction, tangent),
+      dot(waterProposal.direction, bitangent), dot(waterProposal.direction, meanNormal));
+    const float3 facet = sampleWaterFacet(localView, waterRoughness, waterSample, waterProposal, waterWeight);
     translucentSurfaceMaterialInteraction.shadingNormal = tangent * facet.x + bitangent * facet.y + meanNormal * facet.z;
   }
 
@@ -481,8 +538,8 @@ public void translucentSurfaceMaterialInteractionCalcPSRSample(
   if (sampleWaterLobe)
   {
     const float viewLambda = waterSmithLambda(dot(meanNormal, view), waterRoughness);
-    maskWaterPsrSample(meanNormal, viewLambda, waterRoughness, surfaceMaterialInteractionReflectionPSRSample);
-    maskWaterPsrSample(-meanNormal, viewLambda, waterRoughness, surfaceMaterialInteractionTransmissionPSRSample);
+    weightWaterPsrSample(meanNormal, viewLambda, waterRoughness, waterWeight, surfaceMaterialInteractionReflectionPSRSample);
+    weightWaterPsrSample(-meanNormal, viewLambda, waterRoughness, waterWeight, surfaceMaterialInteractionTransmissionPSRSample);
   }
 
   // Determine which PSR surface should be selected for integration and the probability of this choice

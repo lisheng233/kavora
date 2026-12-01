@@ -106,7 +106,9 @@ namespace dxvk {
       autoExposure.enabled());
 
     const bool useRayReconstructionGuides = ctx.m_currentUpscaler == RtxContext::InternalUpscaler::DLSS_RR;
-    if (dlssNr.dispatch(&ctx, ctx.m_execBarriers, DlssNeuralRenderingFrame(rtOutput), ctx.m_resetHistory, useRayReconstructionGuides)) {
+    const bool useOpticalGuides = useRayReconstructionGuides && rtOutput.m_raytraceArgs.waterOpticsMode;
+    if (dlssNr.dispatch(&ctx, ctx.m_execBarriers, DlssNeuralRenderingFrame(rtOutput), ctx.m_resetHistory,
+        useRayReconstructionGuides, useOpticalGuides)) {
       toneMapper.dispatchInverseToneMapping(
         &ctx,
         autoExposure.getExposureTexture().view,

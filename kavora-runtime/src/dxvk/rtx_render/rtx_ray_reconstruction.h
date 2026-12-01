@@ -57,6 +57,7 @@ namespace dxvk {
       uint32_t debugView;
       vec4 debugKnob;
       uint32_t frameIdx;
+      bool useOpticalGuides;
       const SparseRenderingArgs& sparseRenderingArgs;
     };
 
