@@ -609,7 +609,7 @@ namespace dxvk {
 
   void DxvkPathtracerGbuffer::dispatch(
     RtxContext* ctx, DispatchResources frame) {
-    ScopedGpuProfileZone(ctx, "Gbuffer Raytracing");
+    ScopedGpuCommandStreamZone(ctx, "Gbuffer Raytracing");
     ctx->setFramePassStage(RtxFramePassStage::GBufferPrimaryRays);
     const auto& args = frame.get<&RaytracingFrame::m_raytraceArgs>();
 
