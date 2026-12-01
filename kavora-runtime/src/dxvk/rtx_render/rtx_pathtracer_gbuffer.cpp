@@ -1085,8 +1085,9 @@ namespace dxvk {
       ctx->bindResourceBuffer(GBUFFER_BINDING_PATH_STORAGE, DxvkBufferSlice(m_pathStorage, 0, m_pathStorage->info().size));
       if (volume.enable || volume.waterScatters) {
         const VkDeviceSize pixels = VkDeviceSize(rayDims.width) * rayDims.height;
+        // A zero total invalidates the payload. Unselected paths never read it.
         ctx->clearBuffer(m_pathStorage, pixels * GBUFFER_PSR_STATE_WORDS * sizeof(uint32_t),
-          pixels * GBUFFER_PSR_FOG_QUERY_WORDS * sizeof(uint32_t), 0);
+          pixels * sizeof(uint32_t), 0);
       }
 
       const auto argsShader = GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, GbufferRayGenShader, gbuffer_psr_queue_args);

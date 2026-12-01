@@ -15,21 +15,27 @@ struct PsrFogQuery
   bool water;
 };
 
-uint psrFogQueryOffset(uint pixel)
+uint psrFogTotalsBase()
 {
   const uint pixels = cb.camera.resolution.x * cb.camera.resolution.y;
-  return pixels * GBUFFER_PSR_STATE_WORDS + pixel * GBUFFER_PSR_FOG_QUERY_WORDS;
+  return pixels * GBUFFER_PSR_STATE_WORDS;
+}
+
+uint psrFogPayloadOffset(uint pixel)
+{
+  const uint pixels = cb.camera.resolution.x * cb.camera.resolution.y;
+  return psrFogTotalsBase() + pixels + pixel * (GBUFFER_PSR_FOG_QUERY_WORDS - 1);
 }
 
 PsrFogQuery loadPsrFogQuery(uint pixel)
 {
-  const uint offset = psrFogQueryOffset(pixel);
   PsrFogQuery result = {};
-  const uint packed = PathStorage[offset + 7];
+  const uint packed = PathStorage[psrFogTotalsBase() + pixel];
   result.water = (packed >> 31) != 0;
   result.total = asfloat(packed & 0x7fffffffu);
   if (result.total > 0)
   {
+    const uint offset = psrFogPayloadOffset(pixel);
     result.position = asfloat(uint3(PathStorage[offset], PathStorage[offset + 1], PathStorage[offset + 2]));
     result.direction = PathStorage[offset + 3];
     result.weight = asfloat(uint3(PathStorage[offset + 4], PathStorage[offset + 5], PathStorage[offset + 6]));
@@ -49,6 +55,11 @@ void collectPsrFogSample(float3 origin, float3 direction, FogScatterSample sampl
   const float key = max(weight.x, max(weight.y, weight.z));
   if (key > 0)
   {
+    if (!psrFogChanged)
+    {
+      const uint2 pixel = getDispatchRaysIndex().xy;
+      psrFogQuery = loadPsrFogQuery(pixel.y * cb.camera.resolution.x + pixel.x);
+    }
     psrFogQuery.total += key;
     if (nextOpticalRandom(psrFogRng) * psrFogQuery.total < key)
     {
@@ -63,7 +74,7 @@ void collectPsrFogSample(float3 origin, float3 direction, FogScatterSample sampl
 
 void storePsrFogQuery(uint pixel, PsrFogQuery query)
 {
-  const uint offset = psrFogQueryOffset(pixel);
+  const uint offset = psrFogPayloadOffset(pixel);
   PathStorage[offset] = asuint(query.position.x);
   PathStorage[offset + 1] = asuint(query.position.y);
   PathStorage[offset + 2] = asuint(query.position.z);
@@ -71,6 +82,6 @@ void storePsrFogQuery(uint pixel, PsrFogQuery query)
   PathStorage[offset + 4] = asuint(query.weight.x);
   PathStorage[offset + 5] = asuint(query.weight.y);
   PathStorage[offset + 6] = asuint(query.weight.z);
-  PathStorage[offset + 7] = asuint(query.total) | (uint(query.water) << 31);
+  PathStorage[psrFogTotalsBase() + pixel] = asuint(query.total) | (uint(query.water) << 31);
 }
 #endif
