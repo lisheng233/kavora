@@ -230,17 +230,15 @@ VolumeNrcObservation volumeNrcTraceTarget(float3 position, Texture2D<float4> sky
       {
         break;
       }
-      // Keep explicit paths in the training mixture. The previous network
-      // supplies the non-celestial tail at later medium collisions.
-      if (vertex.scattered && allowBootstrap && RAB_GetNextRandom(random) < 0.75f)
+      // In the trained domain the previous network supplies the full
+      // non-celestial continuation. The next light proposal adds the beam
+      // that the cache excludes at each query point.
+      if (vertex.scattered && allowBootstrap && fogRadianceContains(cb.volumeArgs, vertex.position))
       {
-        if (fogRadianceContains(cb.volumeArgs, vertex.position))
-        {
-          const SphericalHarmonic incident = volumeNrcIncident(weights, encoding, cb.volumeArgs, vertex.position);
-          const float3 value = incident.evaluateHenyeyGreenstein(vertex.direction, cb.volumeArgs.volumetricFogAnisotropy);
-          radiance.addRadiance(vertex.throughput * value, vertex.direction);
-          learnedVolumeTail = true;
-        }
+        const SphericalHarmonic incident = volumeNrcIncident(weights, encoding, cb.volumeArgs, vertex.position);
+        const float3 value = incident.evaluateHenyeyGreenstein(vertex.direction, cb.volumeArgs.volumetricFogAnisotropy);
+        radiance.addRadiance(vertex.throughput * value, vertex.direction);
+        learnedVolumeTail = true;
       }
     }
     const bool sky = (proposal & 1) != 0;
