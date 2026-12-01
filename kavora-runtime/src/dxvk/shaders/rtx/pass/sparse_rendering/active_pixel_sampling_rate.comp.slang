@@ -35,16 +35,34 @@ float relativeDepthDiscontinuity(float center, float adjacent)
 
 // Differences of rounded prefix offsets spend exactly the original quantized
 // budget across valid lanes, even when the last workgroup is partial.
-uint allocateDepthEdgeRate(uint score, uint level, uint range)
+uint allocateDepthEdgeRate(uint score, uint level, uint range, bool inBounds)
 {
-  const int count = int(WaveActiveCountBits(true));
-  const int lane = int(WavePrefixCountBits(true));
+  const int count = int(WaveActiveCountBits(inBounds));
+  const int lane = int(WavePrefixCountBits(inBounds));
   const int total = int(WaveActiveSum(score));
   const int before = count * int(WavePrefixSum(score)) - lane * total;
   const int after = before + count * int(score) - total;
   const float scale = float(range) / float(16 * count);
   const int adjustment = int(floor(float(after) * scale + 0.5f)) - int(floor(float(before) * scale + 0.5f));
   return uint(int(level) + adjustment);
+}
+
+// The low three Morton bits belong to one 4x2 active-mask block.
+uint2 samplingTilePixel(uint morton)
+{
+  return uint2((morton & 1u) | ((morton >> 1) & 2u) | ((morton >> 2) & 4u),
+    ((morton >> 1) & 1u) | ((morton >> 2) & 2u));
+}
+
+bool selectStratifiedPixel(uint2 tileOrigin, uint2 extent, uint baseLevel, uint pixelLevel)
+{
+  const uint rows = min(ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT, extent.y - tileOrigin.y);
+  const uint precedingPixels = tileOrigin.y * extent.x + tileOrigin.x * rows;
+  const uint phase = uintHash(cb.frameIdx ^ 0x6a1208ebu) % 255u;
+  const uint before = (precedingPixels % 255u) * baseLevel + WavePrefixSum(pixelLevel) + phase;
+  // All tiles share the same systematic grid. The total will be either the
+  // floor or ceiling of the same frame budget, and each interval has its encoded probability.
+  return before % 255u + pixelLevel >= 255u;
 }
 
 // Input-Outputs
@@ -57,52 +75,73 @@ RWTexture2D<uint> RadianceCacheUpdateQueryReservoir;
 layout(r8, binding = ACTIVE_PIXEL_MASK_BINDING_PIXEL_SAMPLING_RATE_OUTPUT)
 RWTexture2D<float> PixelSamplingRate;
 
+layout(r8ui, binding = ACTIVE_PIXEL_MASK_BINDING_ACTIVE_PIXEL_MASK_OUTPUT)
+RWTexture2D<uint> ActivePixelMask;
+
 [shader("compute")]
 [numthreads(ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH, ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT, 1)]
-void main(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupThreadId : SV_GroupThreadID)
+void main(uint3 groupId : SV_GroupID)
 {
-  const uvec2 pixelCoordinate = dispatchThreadId.xy;
   const SparseRenderingArgs args = cb.sparseRenderingArgs;
   const bool adaptive = args.mode == SparseRenderingMode::ContentAdaptive;
+  const uint lane = WaveGetLaneIndex();
+  const uint2 tileOrigin = groupId.xy * uint2(ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH, ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT);
+  // The frame's blue-noise layer decorrelates each tile's Morton ordering.
+  const uint scramble = adaptive ? quantizeSamplingRate(BlueNoise.Load(int4(groupId.xy & 127u, cb.frameIdx & 63u, 0)).r) >> 3u : 0u;
+  const uint2 local = samplingTilePixel(lane ^ scramble);
+  const uint2 pixelCoordinate = tileOrigin + local;
+  const bool inBounds = all(pixelCoordinate < cb.camera.resolution);
+  const uint baseLevel = quantizeSamplingRate(args.pixelSamplingRate);
+  uint level = inBounds ? baseLevel : 0;
   if (adaptive)
   {
-    const RayHitInfo hit = loadPrimaryIntersection(min(pixelCoordinate, cb.camera.resolution - 1));
-    HitDistances[groupThreadId.y][groupThreadId.x] = hit.hasHit ? hit.hitDistance : 0.0f;
+    bool materialChanged;
+    HitDistances[local.y][local.x] = loadPrimaryIntersectionDepth(min(pixelCoordinate, cb.camera.resolution - 1), materialChanged);
     GroupMemoryBarrierWithGroupSync();
+
+    const float depth = HitDistances[local.y][local.x];
+    const float left = HitDistances[local.y][max(1u, local.x) - 1u];
+    const float right = HitDistances[local.y][min(local.x + 1u, ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH - 1u)];
+    const float top = HitDistances[max(1u, local.y) - 1u][local.x];
+    const float bottom = HitDistances[min(local.y + 1u, ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT - 1u)][local.x];
+    const float dx = max(relativeDepthDiscontinuity(depth, left), relativeDepthDiscontinuity(depth, right));
+    const float dy = max(relativeDepthDiscontinuity(depth, top), relativeDepthDiscontinuity(depth, bottom));
+    const float risk = materialChanged ? 1.0f : smoothstep(0.02f, 0.15f, max(dx, dy));
+    const uint score = inBounds ? uint(round(16.0f * risk)) : 0u;
+    const uint range = min(baseLevel / 2u, 255u - baseLevel);
+    const uint allocated = allocateDepthEdgeRate(score, baseLevel, range, inBounds);
+    level = inBounds ? allocated : 0u;
   }
-  if (any(pixelCoordinate >= cb.camera.resolution))
+
+  // Use the same quantized level for the mask and for the R8 radiance compensation input.
+  const float quantizedRate = dequantizeSamplingRate(level);
+  const bool active = adaptive ? selectStratifiedPixel(tileOrigin, cb.camera.resolution, baseLevel, level)
+    : inBounds && isActivePixelFromSamplingRate(pixelCoordinate, quantizedRate, args, cb.frameIdx);
+  const uint ballot = WaveActiveBallot(active).x;
+  if (lane < 4u)
+  {
+    const uint2 block = activePixelMaskCoordinate(tileOrigin) + uint2(lane >> 1, lane & 1u);
+    if (all(block < args.activePixelMaskExtent))
+    {
+      const uint bits = (ballot >> (8u * (lane ^ (scramble >> 3)))) & 255u;
+      uint mask = 0;
+      [unroll]
+      for (uint i = 0; i < 8; ++i)
+      {
+        const uint2 pixel = samplingTilePixel(i);
+        mask |= ((bits >> (i ^ (scramble & 7u))) & 1u) << (pixel.x + ACTIVE_PIXEL_MASK_BLOCK_WIDTH * pixel.y);
+      }
+      ActivePixelMask[block] = mask;
+    }
+  }
+  if (!inBounds)
   {
     return;
   }
-
-  uint level = args.mode == SparseRenderingMode::Off ? 255u : quantizeSamplingRate(args.pixelSamplingRate);
-  uint trainingLevel = level;
-  if (adaptive)
-  {
-    const uint2 local = groupThreadId.xy;
-    const float depth = HitDistances[local.y][local.x];
-    const float dx = relativeDepthDiscontinuity(depth, HitDistances[local.y][local.x ^ 1u]);
-    const float dy = relativeDepthDiscontinuity(depth, HitDistances[local.y ^ 1u][local.x]);
-    const uint score = uint(round(16.0f * smoothstep(0.02f, 0.15f, max(dx, dy))));
-    const uint range = min(level / 2, 255u - level);
-    // Cache paths compete at the minimum sampling probability using the same draw.
-    // Every training candidate is active and each pixel has the same chance to compete.
-    trainingLevel = level - range;
-    level = allocateDepthEdgeRate(score, level, range);
-  }
-
-  // The rate is stored in an R8_UNORM texture (8-bit / 256 levels). Hardware UNORM
-  // rounding is implementation-defined, so explicitly round-to-nearest here. This ensures the
-  // value seen by every consumer is as intended, keeping the per-pixel sampling rate used for sample
-  // drawing in sync with the scale used for radiance reconstruction.
-  // Store the dequantized value so the mask pass reads back exactly what the activity test here used.
-  const float quantizedRate = dequantizeSamplingRate(level);
   PixelSamplingRate[pixelCoordinate] = quantizedRate;
 
-  // Enter uniformly eligible active pixels into their training cells' reservoirs.
-  const float trainingRate = dequantizeSamplingRate(trainingLevel);
-  const bool isCacheUpdateCandidate = isActivePixelFromSamplingRate(pixelCoordinate, trainingRate, args, cb.frameIdx);
-  if (cb.sparseRenderingArgs.resampledNrcTrainingPaths && isCacheUpdateCandidate)
+  // All active pixels compete, with inverse-rate weights in the training reservoirs.
+  if (cb.sparseRenderingArgs.resampledNrcTrainingPaths && active)
   {
     const uvec2 trainingPixelCoordinate = Nrc::calculateTrainingPixelCoordinate(pixelCoordinate, cb.nrcArgs);
     if (all(trainingPixelCoordinate < uvec2(cb.nrcArgs.activeTrainingDimensions)))
@@ -115,7 +154,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupThreadId : SV
       // path to a different pixel, which may not even be active this frame.
       if (Nrc::isNrcTrainingQueryPixelOffsetRepresentable(queryPixelOffsetInCell))
       {
-        const uint key = calculateNrcTrainingQueryKey(pixelCoordinate, cb.frameIdx, trainingRate);
+        const uint key = calculateNrcTrainingQueryKey(pixelCoordinate, cb.frameIdx, quantizedRate);
 
         InterlockedMax(RadianceCacheUpdateQueryReservoir[trainingPixelCoordinate],
           Nrc::packNrcTrainingQueryReservoirEntry(key, queryPixelOffsetInCell));
@@ -123,7 +162,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupThreadId : SV
     }
   }
 
-  if (cb.sparseRenderingArgs.resampledSharcUpdatePaths && isCacheUpdateCandidate)
+  if (cb.sparseRenderingArgs.resampledSharcUpdatePaths && active)
   {
     const uvec2 updatePixelCoordinate = Sharc::calculateUpdatePixelCoordinate(pixelCoordinate, cb.sharcArgs);
     if (all(updatePixelCoordinate < uvec2(cb.sharcArgs.activeUpdateDimensions)))
@@ -134,7 +173,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupThreadId : SV
       // Being unsigned, the offset also fails this when the separately rounded scales put the cell origin past the pixel.
       if (isCacheUpdateQueryPixelOffsetRepresentable(queryPixelOffsetInCell))
       {
-        const uint key = calculateNrcTrainingQueryKey(pixelCoordinate, cb.frameIdx, trainingRate);
+        const uint key = calculateNrcTrainingQueryKey(pixelCoordinate, cb.frameIdx, quantizedRate);
         InterlockedMax(RadianceCacheUpdateQueryReservoir[updatePixelCoordinate],
           packCacheUpdateQueryReservoirEntry(key, queryPixelOffsetInCell));
       }

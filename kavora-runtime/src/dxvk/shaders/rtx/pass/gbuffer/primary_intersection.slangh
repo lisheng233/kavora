@@ -46,14 +46,19 @@ uint primaryIntersectionOffset(uint2 pixel)
   return primaryIntersectionBase(pixel.y * cb.camera.resolution.x + pixel.x);
 }
 
-void storePrimaryIntersection(uint2 pixel, RayHitInfo hit)
+static const uint kPrimaryIntersectionHit = 1u << 25;
+static const uint kPrimaryIntersectionMaterialChanged = 1u << 26;
+
+void storePrimaryIntersection(uint2 pixel, RayHitInfo hit, bool materialChanged)
 {
   const uint offset = primaryIntersectionOffset(pixel);
   PathStorage[offset] = asuint(hit.hitDistance);
   PathStorage[offset + 1] = hit.barycentricCoordinates;
   PathStorage[offset + 2] = hit.primitiveIndex;
   // Vulkan instance custom indices occupy 24 bits. The geometry index stays full width.
-  PathStorage[offset + 3] = hit.customIndex | (uint(hit.frontHit) << 24) | (uint(hit.hasHit) << 25);
+  PathStorage[offset + 3] = hit.customIndex | (uint(hit.frontHit) << 24)
+    | (hit.hasHit ? kPrimaryIntersectionHit : 0u)
+    | (materialChanged ? kPrimaryIntersectionMaterialChanged : 0u);
   PathStorage[offset + 4] = hit.geometryIndex;
 }
 
@@ -67,7 +72,15 @@ RayHitInfo loadPrimaryIntersection(uint2 pixel)
   const uint packedIndex = PathStorage[offset + 3];
   hit.customIndex = packedIndex & 0xffffffu;
   hit.frontHit = (packedIndex & (1u << 24)) != 0;
-  hit.hasHit = (packedIndex & (1u << 25)) != 0;
+  hit.hasHit = (packedIndex & kPrimaryIntersectionHit) != 0;
   hit.geometryIndex = PathStorage[offset + 4];
   return hit;
+}
+
+float loadPrimaryIntersectionDepth(uint2 pixel, out bool materialChanged)
+{
+  const uint offset = primaryIntersectionOffset(pixel);
+  const uint flags = PathStorage[offset + 3];
+  materialChanged = (flags & kPrimaryIntersectionMaterialChanged) != 0;
+  return (flags & kPrimaryIntersectionHit) != 0 ? asfloat(PathStorage[offset]) : 0.0f;
 }

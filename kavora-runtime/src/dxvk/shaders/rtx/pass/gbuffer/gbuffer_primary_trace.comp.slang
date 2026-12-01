@@ -30,20 +30,12 @@
 #include "rtx/algorithm/view_distance.slangh"
 #include "rtx/pass/gbuffer/primary_atmosphere.slangh"
 
-float primaryAtmosphereDistance(Ray ray, RayHitInfo hit)
+float primaryAtmosphereDistance(Ray ray, RayInteraction interaction, Surface surface)
 {
-  if (hit.hasHit)
-  {
-    const RayInteraction interaction = rayInteractionCreate(ray, hit);
-    const Surface surface = surfaces[uint(interaction.surfaceIndex)];
-    const SurfaceInteraction point = surfaceInteractionCreate<SurfaceGenerateTangents>(surface, interaction, ray);
-    const bool clipped = isSurfaceClipped(surface, point) && 1 < cb.primaryRayMaxInteractions;
-    if (clipped || evalViewDistance(cb.viewDistanceArgs, cb.isZUp, cb.camera, point.position))
-    {
-      return hit.hitDistance;
-    }
-  }
-  return floatMax;
+  const SurfaceInteraction point = surfaceInteractionCreate<SurfaceGenerateTangents>(surface, interaction, ray);
+  const bool clipped = isSurfaceClipped(surface, point) && 1 < cb.primaryRayMaxInteractions;
+  return clipped || evalViewDistance(cb.viewDistanceArgs, cb.isZUp, cb.camera, point.position)
+    ? interaction.hitDistance : floatMax;
 }
 
 [shader("compute")]
@@ -63,9 +55,23 @@ void main(uint2 pixel : SV_DispatchThreadID)
   ray.TMax = cameraRay.tMax;
   const RayHitInfo hit = traceOrderedIntersection(ray, primaryRayFlags(), primaryRayMask(),
     cameraRay.coneRadius, cameraRay.spreadAngle);
-  storePrimaryIntersection(pixel, hit);
-  if (cb.volumeArgs.enable || cb.volumeArgs.clouds.enable || cb.volumeArgs.air.enable)
+  const bool atmosphere = cb.volumeArgs.enable || cb.volumeArgs.clouds.enable || cb.volumeArgs.air.enable;
+  const bool contentAdaptive = cb.sparseRenderingArgs.mode == SparseRenderingMode::ContentAdaptive;
+  bool materialChanged = false;
+  float endpoint = floatMax;
+  if (hit.hasHit && (atmosphere || contentAdaptive))
   {
-    storeAtmosphereEndpoint(pixel, primaryAtmosphereDistance(cameraRay, hit));
+    const RayInteraction interaction = rayInteractionCreate(cameraRay, hit);
+    const Surface surface = surfaces[uint(interaction.surfaceIndex)];
+    materialChanged = contentAdaptive && surface.hasMaterialChanged;
+    if (atmosphere)
+    {
+      endpoint = primaryAtmosphereDistance(cameraRay, interaction, surface);
+    }
+  }
+  storePrimaryIntersection(pixel, hit, materialChanged);
+  if (atmosphere)
+  {
+    storeAtmosphereEndpoint(pixel, endpoint);
   }
 }

@@ -43,7 +43,7 @@ namespace dxvk {
             args.environment = "RTX_SPARSE_RENDERING_ENABLE");
 
       RTX_OPTION_ENV("rtx.sparseRendering", PerPixelRateNoiseSource, perPixelRateNoiseSource, PerPixelRateNoiseSource::BlueNoise128x128x64x8, "RTX_SPARSE_RENDERING_PER_PIXEL_RATE_NOISE_SOURCE",
-        "Selects the noise source used by uniform sparse rendering. Content-adaptive rendering uses independent pixel draws.\n"
+        "Selects the noise source used by uniform sparse rendering.\n"
         "WhiteNoise (0): wangHash ~ white-noise.\n"
         "BlueNoise128x128x64x8 (1): 8 bit 128x128 blue-noise 64 frame length.");
 
@@ -63,8 +63,10 @@ namespace dxvk {
 
       RTX_OPTION("rtx.sparseRendering", bool, enableAdaptiveSamplingRate, true,
         "Picks the sampling rate automatically for the current resolution. Use the quality option to further tune the balance of performance and quality.\n"
-        "Redistributes the budget around primary depth discontinuities.\n"
         "When disabled, samplingRate is used as is at every resolution.");
+
+      RTX_OPTION("rtx.sparseRendering", bool, enableContentAdaptiveSampling, false,
+        "Redistributes the sparse lighting budget at primary depth discontinuities and changed materials using stratified pixel selection.");
 
       RTX_OPTION_ARGS("rtx.sparseRendering", float, samplingRateResolutionExponent, 0.69f,
         "Scales samplingRate by the reference internal resolution's pixel count divided by the current internal resolution's pixel count, raised to this exponent.\n"
@@ -186,10 +188,9 @@ namespace dxvk {
 
     // Returns samplingRate scaled for a raytracing resolution with this many pixels.
     static float calculateSamplingRate(uint32_t pixelCount);
-    static float calculateCapacityRate(uint32_t pixelCount);
+    static uint32_t calculateCompactedCapacity(uint32_t pixelCount);
 
     void dispatchActivePixelSamplingRate(RtxContext& ctx, DispatchResources frame);
-    void dispatchActivePixelMask(RtxContext& ctx, DispatchResources frame);
     void dispatchCompactActivePixels(RtxContext& ctx, DispatchResources frame);
     bool checkCompactActivePixelsRequirements() const;
     bool checkCompactedLaunchLimits(uint32_t maxLaunchPixels) const;
