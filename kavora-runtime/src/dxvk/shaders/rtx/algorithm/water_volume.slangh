@@ -1,21 +1,12 @@
 /* SPDX-License-Identifier: MIT */
 #pragma once
 
-import "rtx/algorithm/volume_optical_sampling.slang";
-
 #include "rtx/algorithm/volume_lighting.slangh"
-#include "rtx/algorithm/volume_visibility.slangh"
 #include "rtx/algorithm/scene_air.slangh"
 
-// Sample a homogeneous water segment in optical depth. The profile controls
-// scattering, while the material adds its own absorption to the same segment.
-AtmosphereSegment integrateWaterSegment(float3 origin, float3 direction, float distance, uint medium,
-  float u, SamplerState airSampler)
+float3 waterIncidentRadiance(float3 position, float3 direction, SamplerState airSampler)
 {
   const VolumeArgs volume = cb.volumeArgs;
-  const float3 extinction = materialMediumExtinction(medium);
-  const OpticalSample sample = sampleWaterScattering(extinction, volume.waterScattering, distance, u);
-  const float3 position = origin + direction * sample.distance;
   float3 incident = phaseWeightedVolumeRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg,
     volume, position, direction, volume.waterAnisotropy);
   if (volume.air.enable)
@@ -23,5 +14,5 @@ AtmosphereSegment integrateWaterSegment(float3 origin, float3 direction, float d
     incident += sampleFogDirectLight<SceneAtmosphereFog, SceneAirVisibility>(volume,
       sceneAirTables(volume.air, airSampler), direction, position, true);
   }
-  return {sample.weight * incident, volumeTransmittance(extinction, distance), float3(0)};
+  return incident;
 }

@@ -32,13 +32,19 @@ public CloudDensityArgs cloudDensityParameters(CloudArgs args)
   return density;
 }
 
+// |P - centre|² - radius², expanded about ground level.
+float cloudShellEquation(float horizontalSquared, float h, float radius, float altitude)
+{
+  return horizontalSquared + (h - altitude) * (2.0f * radius + h + altitude);
+}
+
 public float2 cloudSphereRoots(CloudArgs args, float3 origin, float3 direction, float altitude)
 {
   const float3 p = origin - args.groundReference;
   const float h = dot(p, args.up);
   const float3 horizontal = p - h * args.up;
   const float b = dot(horizontal, direction) + (args.planetRadius + h) * dot(direction, args.up);
-  const float c = dot(horizontal, horizontal) + (h - altitude) * (2.0f * args.planetRadius + h + altitude);
+  const float c = cloudShellEquation(dot(horizontal, horizontal), h, args.planetRadius, altitude);
   const float discriminant = b * b - c;
   if (discriminant < 0)
   {
@@ -83,6 +89,26 @@ public float cloudLayerMaxDistance(CloudArgs args, uint layer)
 public float cloudMaxViewDistance(CloudArgs args)
 {
   return max(args.maxDistance, args.highMaxDistance);
+}
+
+float cloudShellEquation(CloudArgs args, float3 position, float height)
+{
+  const float3 p = position - args.groundReference;
+  const float h = dot(p, args.up);
+  const float3 horizontal = p - h * args.up;
+  return cloudShellEquation(dot(horizontal, horizontal), h, args.planetRadius, height);
+}
+
+public bool segmentCanReachClouds(CloudArgs args, float3 origin, float3 direction, float distance)
+{
+  const bool low = cloudLayerEnabled(args, 0), high = cloudLayerEnabled(args, 1);
+  if (!low && !high) return false;
+  if (distance >= cloudMaxViewDistance(args)) return true;
+  const float base = min(low ? args.baseHeight : kFloatMax, high ? args.highBaseHeight : kFloatMax);
+  // The interior of a sphere is convex. Two endpoints below the lowest shell
+  // exclude the entire segment, even when the ray passes its tangent point.
+  return max(cloudShellEquation(args, origin, base),
+    cloudShellEquation(args, origin + direction * distance, base)) >= 0;
 }
 
 // Keep background rays on the observer's side of the planet even when air is disabled.

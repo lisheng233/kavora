@@ -177,17 +177,19 @@ public AtmosphereRay createAtmosphereRay<Fog : IAtmosphereFog>(VolumeArgs args,
   float2 fog;
   const bool hasFog = Fog.interval(args, origin, direction, floatMax, fog);
   ray.airInterval = airInterval(args.air, origin, direction);
-  const float cloudEnd = min(cloudHemisphereEnd(args.clouds, origin, direction),
-    args.air.enable != 0 ? ray.airInterval.y : floatMax);
-  ray.hasCloud = false;
-  [unroll]
-  for (uint layer = 0; layer < 2; layer++)
+  if (segmentCanReachClouds(args.clouds, origin, direction, endpoint))
   {
-    // Retain the full shell span for the sampling grid when only a prefix is visible.
-    const float4 clouds = cloudLayerIntervals(args.clouds, origin, direction, cloudEnd, layer);
-    ray.cloudIntervals[layer * 2] = clouds.xy;
-    ray.cloudIntervals[layer * 2 + 1] = clouds.zw;
-    ray.hasCloud = ray.hasCloud || min(clouds.y, endpoint) > clouds.x || min(clouds.w, endpoint) > clouds.z;
+    const float cloudEnd = min(cloudHemisphereEnd(args.clouds, origin, direction),
+      args.air.enable != 0 ? ray.airInterval.y : floatMax);
+    [unroll]
+    for (uint layer = 0; layer < 2; layer++)
+    {
+      // Retain the full shell span for the sampling grid when only a prefix is visible.
+      const float4 clouds = cloudLayerIntervals(args.clouds, origin, direction, cloudEnd, layer);
+      ray.cloudIntervals[layer * 2] = clouds.xy;
+      ray.cloudIntervals[layer * 2 + 1] = clouds.zw;
+      ray.hasCloud = ray.hasCloud || min(clouds.y, endpoint) > clouds.x || min(clouds.w, endpoint) > clouds.z;
+    }
   }
   if (!hasFog)
   {
