@@ -6,12 +6,5 @@
 float cloudScatteringQuantile(uint2 pixel, uint frame)
 {
   RNG rng = createRNGStream(pixel, frame, RNGStream::CloudScattering);
-  const float value = getNextBlueNoiseValue(rng);
-#if WHITE_NOISE_OVERRIDE
-  return value;
-#else
-  // Jitter inside the rank's bin without changing its blue-noise ordering.
-  const float subBin = whiteNoise(rng.pixelIdx, rng.temporalIdx, rng.seed);
-  return min((round(255.0f * value) + subBin) / 256.0f, 0.99999994f);
-#endif
+  return getNextBlueNoiseQuantile(rng);
 }

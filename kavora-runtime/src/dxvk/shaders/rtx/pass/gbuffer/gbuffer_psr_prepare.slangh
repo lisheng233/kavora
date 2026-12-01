@@ -97,7 +97,7 @@ void geometryPSRPreparePass(ivec2 pixelCoordinate) {
     }
   }
 
-  RNG randomState = createRNG(pixelCoordinate, cb.frameIdx);
+  RNG randomState = createRNGStream(pixelCoordinate, cb.frameIdx, RNGStream::OpticalSurface);
   SurfaceMaterialInteractionPSRSample reflectionPSRSample;
   SurfaceMaterialInteractionPSRSample transmissionPSRSample;
   vec3 diffuseLayerWeight = vec3(0.0f);

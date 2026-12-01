@@ -313,7 +313,7 @@ void geometryResolverVertex(
   }
 
   // Construct RNG
-  RNG randomState = createRNG(geometryResolverState.pixelCoordinate, cb.frameIdx);
+  RNG randomState = createRNGStream(geometryResolverState.pixelCoordinate, cb.frameIdx, RNGStream::OpticalSurface);
 
   // Get PSR related flags and early out of PSR sampling
 
