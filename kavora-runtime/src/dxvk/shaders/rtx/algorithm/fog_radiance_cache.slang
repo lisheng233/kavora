@@ -61,3 +61,31 @@ public float4 projectFogPhase(float anisotropy, float3 direction)
   SphericalHarmonic phase;
   return float4(anisotropy.xxx, 1.0f) * phase.evalShBasis(direction);
 }
+
+public float2 fogRadianceInterval(VolumeArgs args, float3 origin, float3 direction)
+{
+  const VolumeNrcGrid grid = VolumeNrcGrid(VOLUME_NRC_LEVELS - 1, args.fogSceneOrigin, args.fogCacheCamera);
+  const float3 low = grid.sceneBase - origin;
+  const float3 high = low + float3(volumeNrcBrickCount) * grid.brickSize;
+  float2 interval = float2(0.0f, 3.402823466e+38f);
+  [unroll]
+  for (uint axis = 0; axis < 3; axis++)
+  {
+    if (direction[axis] == 0.0f)
+    {
+      if (low[axis] > 0.0f || high[axis] < 0.0f)
+      {
+        return 0;
+      }
+    }
+    else
+    {
+      const float inverse = rcp(direction[axis]);
+      const float a = low[axis] * inverse;
+      const float b = high[axis] * inverse;
+      interval.x = max(interval.x, min(a, b));
+      interval.y = min(interval.y, max(a, b));
+    }
+  }
+  return interval;
+}

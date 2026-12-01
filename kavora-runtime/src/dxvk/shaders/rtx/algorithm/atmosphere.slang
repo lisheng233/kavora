@@ -73,6 +73,8 @@ public struct ClearAtmosphereFog : IAtmosphereFog
 
 public interface IAtmosphereFogRadiance
 {
+  float2 support(VolumeArgs args, float3 origin, float3 direction);
+  float3 ambient(VolumeArgs args);
   float3 incident(VolumeArgs args, float3 position, float3 direction, uint volumeHint);
 };
 
@@ -90,12 +92,22 @@ public struct NeuralFogRadiance : IAtmosphereFogRadiance
   public float3 incident(VolumeArgs args, float3 position, float3 direction, uint volumeHint)
   {
     return fogIncidentRadiance(args, radianceY, radianceCoCg, position)
-      .evaluate(projectFogPhase(args.volumetricFogAnisotropy, direction)) + args.ambientRadiance;
+      .evaluate(projectFogPhase(args.volumetricFogAnisotropy, direction));
   }
+
+  public float2 support(VolumeArgs args, float3 origin, float3 direction)
+  {
+    return fogRadianceInterval(args, origin, direction);
+  }
+
+  public float3 ambient(VolumeArgs args) { return args.ambientRadiance; }
 }
 
 public struct ClearFogRadiance : IAtmosphereFogRadiance
 {
+  public float2 support(VolumeArgs args, float3 origin, float3 direction) { return 0; }
+  public float3 ambient(VolumeArgs args) { return 0; }
+
   public float3 incident(VolumeArgs args, float3 position, float3 direction, uint volumeHint)
   {
     return 0;
@@ -387,6 +399,8 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
   FogScatterEstimate fogEstimate = {};
   uint fogRng = asuint(ray.lightingSampleOffset) ^ asuint(rangeBegin);
   const float2 fog = ray.fogInterval;
+  const float2 cache = fog.y > fog.x ? fogRadiance.support(args, origin, direction) : float2(0);
+  const float3 fogAmbient = fogRadiance.ambient(args);
   const FogTransportGrid fogGrid = FogTransportGrid(fog, args.air.worldToKilometers);
   const AirRayGrid airGrid = { ray.airInterval };
   const float limit = min(rangeEnd, max(fog.y, airGrid.interval.y));
@@ -481,7 +495,23 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
       float3 incoming = airMedium.diffuseSource * airDensityCorrection * integral;
       if (scatteringFog)
       {
-        fogEstimate.add(float2(previous, next), extinction, result.transmittance * fogMedium.scattering, integral, fogRng);
+        incoming += fogMedium.scattering * integral * fogAmbient;
+        const float2 supported = float2(max(previous, cache.x), min(next, cache.y));
+        if (supported.y > supported.x)
+        {
+          const float span = supported.y - supported.x;
+          const float3 atStart = supported.x == previous ? result.transmittance
+            : result.transmittance * volumeTransmittance(extinction, supported.x - previous);
+          float3 supportedIntegral = integral;
+          if (span != length)
+          {
+            const float3 transmittance = volumeTransmittance(extinction, span);
+            supportedIntegral = float3(volumeSourceIntegral(extinction.x, span, transmittance.x),
+              volumeSourceIntegral(extinction.y, span, transmittance.y),
+              volumeSourceIntegral(extinction.z, span, transmittance.z));
+          }
+          fogEstimate.add(supported, extinction, atStart * fogMedium.scattering, supportedIntegral, fogRng);
+        }
       }
       if (ray.sampleDirectFog)
       {
