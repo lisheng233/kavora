@@ -75,18 +75,7 @@ void integrateWaterColumn(uint2 column, Ray ray, uint medium, float2 scene, bool
   ray.tMax = sky ? floatMax : scene.y;
   const float3 extinction = materialMediumExtinction(medium);
   const float4 sample = sampleWaterInscatter(ray, medium, extinction, u, LinearWrapSampler);
-  const float scale = rcp(max(dot(extinction, float3(0.2126f, 0.7152f, 0.0722f)), 1e-6f));
-  float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS] = {
-    scene.x, scene.y, scale * 0.25f, scale * 0.5f, scale, scale * 2.0f, scale * 4.0f, ray.tMax
-  };
-  sortHazeDepths(depths, ray.tMax);
-  const uint base = hazeColumnOffset(column);
-  [unroll]
-  for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS; ++i)
-  {
-    storeHazePrefix(base + i * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS, depths[i],
-      waterTransfer(depths[i], extinction, sample));
-  }
+  storeHazeScatterQuery(hazeColumnOffset(column, true), { sample.xyz, sample.w });
 }
 
 void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky, VolumeArgs volume)
@@ -119,7 +108,7 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
       const AtmosphereSegment interval = haze.collect(volume, ray, previous, next, airTables, prefix.transmittance, estimate);
       prefix = composeAtmosphereSegments(prefix, interval);
     }
-    storeHazePrefix(base + i * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS, next, prefix);
+    storeHazePrefix(base + GBUFFER_HAZE_QUERY_WORDS + i * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS, next, prefix);
     previous = next;
   }
   storeHazeScatterQuery(base, estimate.sample());

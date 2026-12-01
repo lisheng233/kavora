@@ -42,7 +42,7 @@ void main(uint2 invocation : SV_DispatchThreadID)
     AtmosphereSegment transfer = emptyAtmosphereSegment();
     if (isWaterMedium(medium, cb.waterMediumMaterialIndex) && any(cb.volumeArgs.waterScattering > 0))
     {
-      transfer.radiance = haze.prefix(endpoint, extinction).radiance;
+      transfer.radiance = haze.prefix<true>(endpoint).radiance;
     }
     transfer.transmittance = volumeTransmittance(extinction, endpoint);
     storePrimaryAtmosphere(pixel, transfer);

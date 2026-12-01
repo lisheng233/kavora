@@ -31,10 +31,11 @@ AtmosphereSegment interpolateAtmospherePrefix(AtmosphereSegment from, Atmosphere
   return transfer;
 }
 
-uint hazeColumnOffset(uint2 column)
+uint hazeColumnOffset(uint2 column, bool water = false)
 {
   const uint2 haze = columnExtent(hazeColumnStride());
-  return primaryTailBase(0) + (column.y * haze.x + column.x) * GBUFFER_HAZE_COLUMN_WORDS;
+  const uint words = water ? GBUFFER_HAZE_QUERY_WORDS : GBUFFER_HAZE_COLUMN_WORDS;
+  return primaryTailBase(0) + (column.y * haze.x + column.x) * words;
 }
 
 Ray hazeColumnCameraRay(uint2 column, uint stride)
@@ -45,18 +46,16 @@ Ray hazeColumnCameraRay(uint2 column, uint stride)
   return rayCreatePrimary(cb.camera, center / float2(cb.camera.resolution), cb.screenSpacePixelSpreadHalfAngle, true);
 }
 
-void storeHazeScatterQuery(uint base, FogScatterSample sample)
+void storeHazeScatterQuery(uint offset, FogScatterSample sample)
 {
-  const uint offset = base + GBUFFER_HAZE_COLUMN_WORDS - GBUFFER_HAZE_QUERY_WORDS;
   PathStorage[offset] = asuint(sample.weight.x);
   PathStorage[offset + 1] = asuint(sample.weight.y);
   PathStorage[offset + 2] = asuint(sample.weight.z);
   PathStorage[offset + 3] = asuint(sample.distance);
 }
 
-FogScatterSample loadHazeScatterQuery(uint base)
+FogScatterSample loadHazeScatterQuery(uint offset)
 {
-  const uint offset = base + GBUFFER_HAZE_COLUMN_WORDS - GBUFFER_HAZE_QUERY_WORDS;
   return { asfloat(uint3(PathStorage[offset], PathStorage[offset + 1], PathStorage[offset + 2])),
     asfloat(PathStorage[offset + 3]) };
 }
@@ -81,7 +80,7 @@ AtmosphereSegment loadHazePrefix(uint offset)
   return prefix;
 }
 
-AtmosphereSegment sampleHazePrefix(uint offset, float distance, float3 mediumExtinction)
+AtmosphereSegment sampleHazePrefix(uint offset, float distance)
 {
   uint lo = 0;
   uint hi = GBUFFER_HAZE_COLUMN_ENDPOINTS - 1;
@@ -99,7 +98,6 @@ AtmosphereSegment sampleHazePrefix(uint offset, float distance, float3 mediumExt
   AtmosphereSegment to = loadHazePrefix(endOffset);
   if (distance >= end)
   {
-    to.transmittance *= volumeTransmittance(mediumExtinction, distance - end);
     return to;
   }
   const uint beginOffset = endOffset - GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS;
@@ -122,10 +120,9 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
     fraction = frac(index);
   }
 
-  AtmosphereSegment prefix(float distance, float3 mediumExtinction)
+  AtmosphereSegment prefix<let Water : bool>(float distance)
   {
     AtmosphereSegment result = {};
-    const bool hasFogSample = cb.volumeArgs.enable && cb.startInMediumMaterialIndex == SURFACE_INDEX_INVALID;
     [unroll]
     for (uint tap = 0; tap < 4; ++tap)
     {
@@ -134,9 +131,13 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
       const float weight = weights.x * weights.y;
       if (weight > 0)
       {
-        const uint offset = hazeColumnOffset(min(baseColumn + delta, lastColumn));
-        AtmosphereSegment sample = sampleHazePrefix(offset, distance, mediumExtinction);
-        if (hasFogSample)
+        const uint offset = hazeColumnOffset(min(baseColumn + delta, lastColumn), Water);
+        AtmosphereSegment sample = emptyAtmosphereSegment();
+        if (!Water)
+        {
+          sample = sampleHazePrefix(offset + GBUFFER_HAZE_QUERY_WORDS, distance);
+        }
+        if (Water || cb.volumeArgs.enable)
         {
           // The random contribution belongs to an exact depth. Interpolating it
           // between prefix anchors would move scattering in front of that depth.
@@ -157,10 +158,10 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
     out FogScatterSample sample)
   {
     sample = {};
-    AtmosphereSegment result = prefix(end, float3(0));
+    AtmosphereSegment result = prefix<false>(end);
     if (begin > 0)
     {
-      const AtmosphereSegment start = prefix(begin, float3(0));
+      const AtmosphereSegment start = prefix<false>(begin);
       const float3 invT = rcp(max(start.transmittance, 1e-30f));
       result.radiance = max(result.radiance - start.radiance, 0.0f) * invT;
       result.transmittance = saturate(result.transmittance * invT);
