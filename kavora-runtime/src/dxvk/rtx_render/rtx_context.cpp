@@ -55,6 +55,7 @@
 #include "rtx/pass/raytrace_args.h"
 #include "raytrace_layout_asserts.h"
 #include "rtx/pass/volume_args.h"
+#include "rtx/utility/procedural_noise.h"
 #include "rtx/utility/debug_view_indices.h"
 #include "rtx/utility/gpu_printing.h"
 #include "rtx_nrd_settings.h"
@@ -1332,6 +1333,15 @@ namespace dxvk {
     RtxGlobalVolumetrics& globalVolumetrics = getCommonObjects()->metaGlobalVolumetrics();
     constants.volumeArgs = globalVolumetrics.getVolumeArgs(cameraManager, getSceneManager().getFogState());
     constants.volumeArgs.fogSceneOrigin = int2(sceneOrigin.x, sceneOrigin.y);
+    if (constants.volumeArgs.groundMistExtinction > 0.0f) {
+      const double invSize = 1.0 / constants.volumeArgs.groundMistRegionSize;
+      const auto phase = [&](int32_t origin, double frequency) {
+        return float(std::remainder(double(origin) * invSize * frequency, double(VALUE_NOISE_RESOLUTION)));
+      };
+      const int32_t z = RtxOptions::zUp() ? 0 : sceneOrigin.y;
+      constants.volumeArgs.groundMistNoisePhase = Vector4(phase(sceneOrigin.x, 1), phase(z, 1),
+        phase(sceneOrigin.x, kGroundMistDetailFrequency), phase(z, kGroundMistDetailFrequency));
+    }
     constants.volumeArgs.fogCacheCamera = cameraManager.getCamera(CameraType::Main).getPosition();
     constants.volumeArgs.hasTranslucentGeometry = getSceneManager().hasTranslucentSurfaces();
     constants.startInMediumMaterialIndex = getSceneManager().getStartInMediumMaterialIndex();

@@ -64,8 +64,9 @@ float groundMistSegmentDensity(VolumeArgs args, Sampler3D<float4> noise, float3 
     float3 b = lerp(fromWorld, toWorld, float(i + 1) / float(steps));
     float3 p = (a + b) * (0.5f / args.groundMistRegionSize);
     p -= args.sceneUpDirection * dot(p, args.sceneUpDirection);
-    float broad = sampleLinearValueNoise(noise, p + float3(11.3f, 7.1f, 23.9f)).x * 0.5f + 0.5f;
-    float detail = sampleLinearValueNoise(noise, p * 3.1f + 31.7f).y * 0.5f + 0.5f;
+    const float4 phase = args.groundMistNoisePhase;
+    float broad = sampleLinearValueNoise(noise, p + float3(phase.x, 0, phase.y) + float3(11.3f, 7.1f, 23.9f)).x * 0.5f + 0.5f;
+    float detail = sampleLinearValueNoise(noise, p * kGroundMistDetailFrequency + float3(phase.z, 0, phase.w) + 31.7f).y * 0.5f + 0.5f;
     float patch = smoothstep(0.3f, 0.65f, broad * 0.7f + detail * 0.3f);
     sum += patch * heightFogSegmentDensity(dot(a, args.sceneUpDirection), dot(b, args.sceneUpDirection),
       args.groundMistBaseHeight, args.groundMistFalloff);

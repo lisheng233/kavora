@@ -33,6 +33,8 @@ import "rtx/pass/air_parameters.slang";
 #define VOLUME_PARAMETER public
 #endif
 
+VOLUME_PARAMETER static const float kGroundMistDetailFrequency = 3.1f;
+
 // Shared optical parameters and world frame of the volume radiance field.
 VOLUME_PARAMETER struct VolumeArgs {
   VOLUME_PARAMETER CloudArgs clouds;
@@ -82,6 +84,7 @@ VOLUME_PARAMETER struct VolumeArgs {
   VOLUME_PARAMETER float groundMistBaseHeight;
   VOLUME_PARAMETER float groundMistFalloff;
   VOLUME_PARAMETER float groundMistRegionSize;
+  VOLUME_PARAMETER vec4 groundMistNoisePhase;
 
   VOLUME_PARAMETER vec3 waterExtinction;
   VOLUME_PARAMETER float waterAnisotropy;
