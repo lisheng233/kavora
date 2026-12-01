@@ -24,8 +24,6 @@ import "rtx/pass/cloud_parameters.slang";
 import "rtx/algorithm/air_medium.slang";
 import "rtx/algorithm/cloud_sky.slang";
 #include "rtx/pass/composite/composite_bindings.slangh"
-#include "rtx/algorithm/scene_cloud_lighting.slangh"
-#include "rtx/algorithm/scene_air_shadow.slangh"
 
 #include "rtx/pass/composite/composite_args.h"
 #include "rtx/pass/composite/composite.slangh"
@@ -53,15 +51,6 @@ import "rtx/utility/lat_long_projection.slang";
 #include "rtx/algorithm/accumulate.slangh"
 #include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
-
-float3 sampleCloudAmbientRadiance()
-{
-  if (!cb.volumeArgs.clouds.enable)
-  {
-    return 0;
-  }
-  return CloudAmbientInput.Load(int3(0, 0, 0)).rgb;
-}
 
 void preCompositeDebugView(uint2 pixelCoordinate, uint2 compactedCoordinate, bool pixelIsActive)
 {
@@ -366,8 +355,6 @@ void loadInputRadiance(
 
 void applyAlphaBlendForeground(
   uint2 pixelCoordinate,
-  CameraDirections primaryRayDirections,
-  vec3 sharedRadiance,
   out vec3 alphaBlendOutput,
   out float backgroundAlpha)
 {
@@ -379,7 +366,6 @@ void applyAlphaBlendForeground(
   if (cb.enableStochasticAlphaBlend)
   {    
     AlphaBlendSurface surface = AlphaBlendSurface.createFromPacked(AlphaBlendGBuffer[pixelCoordinate], cb.alphaBlendSurfacePackMult);
-    vec3 cameraPosition = cameraGetWorldPosition(cb.camera);
 
     // composite_alpha_blend only writes the radiance where the surface is valid.
     vec4 centerLight = vec4(0.0f);
@@ -392,7 +378,6 @@ void applyAlphaBlendForeground(
 
     if (!discardPixel && surface.isValid())
     {
-      vec3 particleNormal = surface.normal;
       backgroundAlpha = surface.backgroundTransparency;
 
       vec4 totalLight = vec4(centerLight.xyz, 1);
@@ -414,9 +399,6 @@ void applyAlphaBlendForeground(
           AlphaBlendSurface neighborSurface = AlphaBlendSurface.createFromPacked(AlphaBlendGBuffer[neighborPixel], cb.alphaBlendSurfacePackMult);
           if (neighborSurface.isValid())
           {
-            const CameraDirections neighborRayDirections = cameraPixelCoordinateToDirection(cb.camera, neighborPixel.xy);
-            vec3 neighborPosition = cameraPosition + neighborSurface.hitT * neighborRayDirections.worldDirection;
-
             const float transparencyBandwidth = 0.05;
             const float distanceWeight = 0.5;
             float weight = exp(
@@ -440,26 +422,15 @@ void applyAlphaBlendForeground(
       }
       alphaBlendOutput = totalLight.xyz;
 
-      if (cb.volumeArgs.enable || cb.volumeArgs.clouds.enable || cb.volumeArgs.air.enable)
-      {
-        AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(cb.volumeArgs, CloudPhaseSampler,
-          cameraPosition, primaryRayDirections.worldDirection, surface.hitT,
-          0, 0, volumeLightingSampleOffset(pixelCoordinate, cb.frameIdx));
-        const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance() : float3(0);
-        const float3 exterior = cb.volumeArgs.air.enable ? CloudAmbientInput.Load(int3(kExteriorAmbientTexel, 0, 0)).rgb : float3(0);
-        const AirTables air = { AirTransmittanceInput, AirScatteringInput, AirLinearSampler, exterior };
-        prepareDirectFog<SceneAtmosphereFog, SceneAirVisibility>(cb.volumeArgs, air, ray, surface.hitT, false);
-        AtmosphereSegment atmosphere = integrateAtmosphereRange<SceneAtmosphereFog, SceneAirVisibility>(cb.volumeArgs, VolumeFilteredRadianceY,
-          VolumeFilteredRadianceCoCg,
-          CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, sceneCloudLightingCache(), ray, 0, surface.hitT, ambient, air);
-        alphaBlendOutput = (alphaBlendOutput * atmosphere.transmittance + atmosphere.radiance) * (1 - backgroundAlpha);
-      }
-      else
+      if (!cb.volumeArgs.enable && !cb.volumeArgs.clouds.enable && !cb.volumeArgs.air.enable)
       {
         const vec4 fogColor = calculateFog(surface.hitT);
         alphaBlendOutput = alphaBlendOutput * (1.0f - fogColor.a) + fogColor.rgb * fogColor.a;
-        alphaBlendOutput *= (1 - backgroundAlpha);
       }
+      const uint2 prefix = AlphaBlendTransport[pixelCoordinate];
+      const float3 scattered = unpackSceneAttenuation(prefix.x, true);
+      const float3 transmitted = unpackSceneAttenuation(prefix.y, cb.enableRaytracedRenderTarget);
+      alphaBlendOutput = (scattered + transmitted * alphaBlendOutput) * (1.0f - backgroundAlpha);
 
       // No sparse compensation scaling: alphaBlendOutput is already a dense per-pixel signal.
       // composite_alpha_blend writes AlphaBlendRadiance at every valid surface,
@@ -467,10 +438,6 @@ void applyAlphaBlendForeground(
       // Applying radianceScale here would over-count active pixels and amplify surfaces seen
       // through alpha-blended particles.
 
-      if (surface.hasEmissive)
-      {
-        alphaBlendOutput += sharedRadiance;
-      }
     }
 
     updateAlphaBlendDebugView(pixelCoordinate, surface);
@@ -626,7 +593,7 @@ vec4 compositeResult(
     break;
   }
 
-  applyAlphaBlendForeground(pixelCoordinate, primaryRayDirections, sharedRadiance, alphaBlendOutput, backgroundAlpha);
+  applyAlphaBlendForeground(pixelCoordinate, alphaBlendOutput, backgroundAlpha);
   radianceOutput = remodulatedTotalSecondaryRadiance;
 
   // Calculate final combined radiance output

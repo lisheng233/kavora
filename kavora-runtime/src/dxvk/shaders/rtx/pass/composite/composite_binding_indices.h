@@ -66,20 +66,9 @@
 
 #define COMPOSITE_PIXEL_SAMPLING_RATE_INPUT                         31
 #define COMPOSITE_PRIMARY_SURFACE_FLAGS_INPUT                       32
-#define COMPOSITE_CLOUD_BASE_SAMPLER                               34
-#define COMPOSITE_CLOUD_DETAIL_SAMPLER                               35
-#define COMPOSITE_CLOUD_AMBIENT_INPUT                                36
-#define COMPOSITE_CLOUD_WEATHER_SAMPLER                              37
-#define COMPOSITE_CLOUD_PHASE_SAMPLER                                38
 #define COMPOSITE_RR_PRIMARY_MOTION_INPUT                            39
-#define COMPOSITE_AIR_TRANSMITTANCE_INPUT                            42
-#define COMPOSITE_AIR_SCATTERING_INPUT                               43
-#define COMPOSITE_AIR_LINEAR_SAMPLER                                 44
-#define COMPOSITE_CLOUD_LOCAL_LIGHT_INPUT                           47
-#define COMPOSITE_CLOUD_NEURAL_LIGHT_INPUT                          48
-#define COMPOSITE_CLOUD_SHADOW_SAMPLER                               49
-#define COMPOSITE_AIR_SHADOW_DEPTH_INPUT                           50
 #define COMPOSITE_CLOUD_SKY_INPUT                                   58
+#define COMPOSITE_ALPHA_BLEND_TRANSPORT_INPUT                       60
 
 // Inputs/Outputs
 

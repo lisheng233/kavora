@@ -219,13 +219,16 @@ void geometryResolverVertex(
   if (GBUFFER_FEATURE_STOCHASTIC_ALPHA && cb.enableStochasticAlphaBlend && stochasticAlpha)
   {
     vec4 alphaBlendColor = AlphaBlendSurface::getAlphaBlendSurface(material);
-    bool hasEmissive = any(geometryResolverState.radiance > 0);
-
     AlphaBlendSurface alphaBlendSurface =
       geometryResolverLoadAlphaBlendSurface(geometryResolverState.pixelCoordinate, geometryResolverState.alphaBlendSurfaceStored);
-    alphaBlendSurface.update(
+    if (alphaBlendSurface.update(
       alphaBlendColor, material.shadingNormal, geometryResolverState.accumulatedHitDistance,
-      surface.hashPacked, hasEmissive, surface.isSelfLit);
+      surface.hashPacked, surface.isSelfLit))
+    {
+      AlphaBlendTransport[geometryResolverState.pixelCoordinate] = uint2(
+        packSceneAttenuation(geometryResolverState.radiance, true),
+        packSceneAttenuation(geometryResolverState.attenuation, cb.enableRaytracedRenderTarget));
+    }
     AlphaBlendGBuffer[geometryResolverState.pixelCoordinate] = alphaBlendSurface.pack(cb.alphaBlendSurfacePackMult);
     geometryResolverState.alphaBlendSurfaceStored = true;
 

@@ -365,6 +365,7 @@ namespace dxvk
       AliasedResource m_secondaryWorldPositionWorldTriangleNormal;
       AliasedResource m_secondaryPositionError;
       Resource m_alphaBlendGBuffer;
+      Resource m_alphaBlendTransport;
       AliasedResource m_alphaBlendRadiance;
 
       // Resource containing 1spp radiance from indirect pass - with each pixel containing {diffuse | specular} for a {primary | secondary} surface

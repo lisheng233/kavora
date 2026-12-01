@@ -101,6 +101,7 @@ namespace dxvk {
       &RaytracingFrame::m_secondaryPositionError,
       &RaytracingFrame::m_secondaryWorldPositionWorldTriangleNormal,
       &RaytracingFrame::m_alphaBlendGBuffer,
+      &RaytracingFrame::m_alphaBlendTransport,
       &RaytracingFrame::m_gbufferPSRData,
       &RaytracingFrame::getCurrentPrimaryWorldPositionWorldTriangleNormal,
       &RaytracingFrame::m_gbufferPSRData1Dense,

@@ -144,9 +144,6 @@ public struct AtmosphereRay
   public AirRayPhase airPhase;
   public CloudRayPhase cloudPhase;
   public bool hasCloud;
-  bool sampleDirectFog;
-  // RGB weighted source and ray distance. All checkpoints reuse both taps.
-  float4 directLighting[2];
 };
 
 public AtmosphereSegment emptyAtmosphereSegment()
@@ -218,35 +215,6 @@ float fogPhase(float g, float cosine)
   return 0.0795774715f * (1.0f - g * g) * inverseRoot / denominator;
 }
 
-struct AtmosphereDirectProposal
-{
-  float2 range;
-  float scale;
-  float logSpan;
-
-  __init(float2 range, float scale)
-  {
-    this.range = range;
-    this.scale = scale;
-    logSpan = log(1.0f + max(0.0f, range.y - range.x) / scale);
-  }
-
-  bool contains(float distance)
-  {
-    return distance >= range.x && distance < range.y;
-  }
-
-  float sample(float u)
-  {
-    return range.x + scale * (exp(logSpan * u) - 1.0f);
-  }
-
-  float pdf(float distance)
-  {
-    return contains(distance) ? rcp((scale + distance - range.x) * max(1e-10f, logSpan)) : 0.0f;
-  }
-};
-
 public float3 sampleFogDirectLight<Fog : IAtmosphereFog, Visibility : IAirLightVisibility>(
   VolumeArgs args, AirTables airTables, float3 direction, float3 position, bool water = false)
 {
@@ -278,40 +246,6 @@ public float3 sampleFogDirectLight<Fog : IAtmosphereFog, Visibility : IAirLightV
     }
   }
   return result;
-}
-
-// One optically weighted sample is sufficient for camera radiance with RR.
-// Other consumers use two strata of the same whole-ray proposal.
-public void prepareDirectFog<Fog : IAtmosphereFog, Visibility : IAirLightVisibility>(
-  VolumeArgs args, AirTables airTables, inout AtmosphereRay ray, float endpoint, bool reconstructCameraRadiance)
-{
-  ray.sampleDirectFog = true;
-  const float fogScale = max(0.25f, 0.125f / max(max(args.attenuationCoefficient.x,
-    max(args.attenuationCoefficient.y, args.attenuationCoefficient.z)) + args.groundMistExtinction, 1e-6f));
-  let fog = AtmosphereDirectProposal(float2(ray.fogInterval.x, min(endpoint, ray.fogInterval.y)), fogScale);
-  if (fog.logSpan <= 0)
-  {
-    return;
-  }
-  const uint count = reconstructCameraRadiance ? 1u : 2u;
-  const float inverseCount = rcp(float(count));
-  [loop]
-  for (uint i = 0; i < count; i++)
-  {
-    const float u = inverseCount * (float(i) + ray.lightingSampleOffset);
-    const float distance = fog.sample(u);
-    const float pdf = fog.pdf(distance);
-    if (pdf > 0)
-    {
-      const float3 position = ray.origin + ray.direction * distance;
-      const float3 scattering = Fog.sampleMedium(args, position, position, 0).scattering;
-      if (any(scattering > 0))
-      {
-        const float3 incident = sampleFogDirectLight<Fog, Visibility>(args, airTables, ray.direction, position);
-        ray.directLighting[i] = float4((inverseCount / pdf) * scattering * incident, distance);
-      }
-    }
-  }
 }
 
 // The density range owns the quadrature. Checkpoints and cloud composition
@@ -621,18 +555,6 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
           fogEstimate.add(supported, extinction, prefixTransmission * atStart * fogMedium.scattering, supportedIntegral);
         }
       }
-      if (!CollectFogLighting && ray.sampleDirectFog)
-      {
-        [unroll]
-        for (uint i = 0; i < 2; i++)
-        {
-          const float4 tap = ray.directLighting[i];
-          if (tap.w >= previous && tap.w < next)
-          {
-            incoming += tap.xyz * volumeTransmittance(extinction, tap.w - previous);
-          }
-        }
-      }
       if (airActive && length > 0)
       {
         [unroll]
@@ -640,7 +562,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
         {
           const AirLight celestial = args.air.lights[light];
           const float3 directAir = airMedium.directSource[light] * airDensityCorrection;
-          const bool deterministicFog = !CollectFogLighting && scatteringFog && !ray.sampleDirectFog;
+          const bool deterministicFog = !CollectFogLighting && scatteringFog;
           if (!any(directAir > 0.0f) && !(deterministicFog && any(celestial.irradiance > 0.0f)))
           {
             continue;

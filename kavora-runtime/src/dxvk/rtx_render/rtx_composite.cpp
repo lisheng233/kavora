@@ -80,10 +80,6 @@ namespace dxvk {
         TEXTURE2D(COMPOSITE_PIXEL_SAMPLING_RATE_INPUT)
         TEXTURE2DARRAY(COMPOSITE_BLUE_NOISE_TEXTURE)
         SAMPLER3D(COMPOSITE_VALUE_NOISE_SAMPLER)
-        SAMPLER3D(COMPOSITE_CLOUD_BASE_SAMPLER)
-        SAMPLER3D(COMPOSITE_CLOUD_DETAIL_SAMPLER)
-        SAMPLER2DARRAY(COMPOSITE_CLOUD_WEATHER_SAMPLER)
-
         RW_TEXTURE2D(COMPOSITE_PRIMARY_ALBEDO_INPUT_OUTPUT)
         RW_TEXTURE2D(COMPOSITE_ACCUMULATED_FINAL_OUTPUT_INPUT_OUTPUT)
 
@@ -130,19 +126,8 @@ namespace dxvk {
         TEXTURE2D(COMPOSITE_RR_PRIMARY_MOTION_INPUT)
         TEXTURE2DARRAY(COMPOSITE_BLUE_NOISE_TEXTURE)
         SAMPLER3D(COMPOSITE_VALUE_NOISE_SAMPLER)
-        SAMPLER3D(COMPOSITE_CLOUD_BASE_SAMPLER)
-        SAMPLER3D(COMPOSITE_CLOUD_DETAIL_SAMPLER)
-        SAMPLER2DARRAY(COMPOSITE_CLOUD_WEATHER_SAMPLER)
-        TEXTURE2D(COMPOSITE_CLOUD_AMBIENT_INPUT)
-        TEXTURE2D(COMPOSITE_AIR_TRANSMITTANCE_INPUT)
-        TEXTURE2D(COMPOSITE_AIR_SCATTERING_INPUT)
-        SAMPLER(COMPOSITE_AIR_LINEAR_SAMPLER)
-        TEXTURE2DARRAY(COMPOSITE_AIR_SHADOW_DEPTH_INPUT)
-        SAMPLER2DARRAY(COMPOSITE_CLOUD_SHADOW_SAMPLER)
-        SAMPLER3D(COMPOSITE_CLOUD_LOCAL_LIGHT_INPUT)
-        SAMPLER3D(COMPOSITE_CLOUD_NEURAL_LIGHT_INPUT)
-        SAMPLER2D(COMPOSITE_CLOUD_PHASE_SAMPLER)
         SAMPLER2DARRAY(COMPOSITE_CLOUD_SKY_INPUT)
+        TEXTURE2D(COMPOSITE_ALPHA_BLEND_TRANSPORT_INPUT)
 
         RW_TEXTURE2D(COMPOSITE_PRIMARY_ALBEDO_INPUT_OUTPUT)
         RW_TEXTURE2D(COMPOSITE_ACCUMULATED_FINAL_OUTPUT_INPUT_OUTPUT)
@@ -370,6 +355,7 @@ namespace dxvk {
     ctx->bindResourceView(COMPOSITE_BSDF_FACTOR2_INPUT, restirGI.getBsdfFactor2().view, nullptr);
     ctx->bindResourceView(COMPOSITE_PIXEL_SAMPLING_RATE_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingPixelSamplingRate>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_ALPHA_GBUFFER_INPUT, resources.get<&RaytracingFrame::m_alphaBlendGBuffer>().view, nullptr);
+    ctx->bindResourceView(COMPOSITE_ALPHA_BLEND_TRANSPORT_INPUT, resources.get<&RaytracingFrame::m_alphaBlendTransport>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_ACTIVE_PIXEL_MASK_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingActivePixelMask>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_ACTIVE_LOCAL_PIXEL_COORDS_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingActiveLocalPixelCoords>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_COMPACTED_PIXEL_INDICES_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingCompactedPixelIndices>().view, nullptr);
@@ -379,13 +365,7 @@ namespace dxvk {
     // Note: Clamp to edge used to avoid interpolation to black on the edges of the view.
     Rc<DxvkSampler> linearSampler = ctx->getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 
-    const LightManager& lightManager = sceneManager.getLightManager();
-    ctx->bindResourceView(COMPOSITE_AIR_TRANSMITTANCE_INPUT, lightManager.getAirTransmittanceLut(), nullptr);
-    ctx->bindResourceView(COMPOSITE_AIR_SCATTERING_INPUT, lightManager.getAirScatteringLut(), nullptr);
-    ctx->bindResourceSampler(COMPOSITE_AIR_LINEAR_SAMPLER, linearSampler);
-
     const RtxGlobalVolumetrics& globalVolumetrics = ctx->getCommonObjects()->metaGlobalVolumetrics();
-    ctx->bindResourceView(COMPOSITE_AIR_SHADOW_DEPTH_INPUT, globalVolumetrics.getAirShadowDepth(), nullptr);
     ctx->bindResourceView(COMPOSITE_VOLUME_FILTERED_RADIANCE_Y_INPUT, globalVolumetrics.getFilteredRadianceY().view, nullptr);
     ctx->bindResourceSampler(COMPOSITE_VOLUME_FILTERED_RADIANCE_Y_INPUT, linearSampler);
     ctx->bindResourceView(COMPOSITE_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT, globalVolumetrics.getFilteredRadianceCoCg().view, nullptr);
@@ -407,12 +387,6 @@ namespace dxvk {
     ctx->bindResourceView(COMPOSITE_VALUE_NOISE_SAMPLER, ctx->getResourceManager().getValueNoiseLut(ctx), nullptr);
     Rc<DxvkSampler> valueNoiseSampler = ctx->getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT);
     ctx->bindResourceSampler(COMPOSITE_VALUE_NOISE_SAMPLER, valueNoiseSampler);
-    ctx->bindResourceView(COMPOSITE_CLOUD_BASE_SAMPLER, ctx->getResourceManager().getCloudBaseLut(), nullptr);
-    ctx->bindResourceSampler(COMPOSITE_CLOUD_BASE_SAMPLER, valueNoiseSampler);
-    ctx->bindResourceView(COMPOSITE_CLOUD_DETAIL_SAMPLER, ctx->getResourceManager().getCloudDetailLut(), nullptr);
-    ctx->bindResourceSampler(COMPOSITE_CLOUD_DETAIL_SAMPLER, valueNoiseSampler);
-    ctx->bindResourceView(COMPOSITE_CLOUD_WEATHER_SAMPLER, ctx->getResourceManager().getCloudWeatherLut(), nullptr);
-    ctx->bindResourceSampler(COMPOSITE_CLOUD_WEATHER_SAMPLER, valueNoiseSampler);
 
     DebugView& debugView = ctx->getDevice()->getCommon()->metaDebugView();
     ctx->bindResourceView(COMPOSITE_DEBUG_VIEW_OUTPUT, debugView.getDebugOutput(), nullptr);
@@ -420,19 +394,7 @@ namespace dxvk {
       ctx->useRayReconstruction() ? resources.get<&RaytracingFrame::m_primaryScreenSpaceMotionVector>().view : nullptr, nullptr);
     ctx->bindResourceView(COMPOSITE_RR_SPECULAR_MOTION_INPUT_OUTPUT, resources.get<&RaytracingFrame::m_rayReconstructionSpecularMotion>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_DLSS_NR_CONTROL_MASK_OUTPUT, resources.get<&RaytracingFrame::m_controlMask>().view, nullptr);
-    ctx->bindResourceView(COMPOSITE_CLOUD_AMBIENT_INPUT, ctx->getCommonObjects()->metaGlobalVolumetrics().getCloudAmbient(), nullptr);
-    const auto cloudDepthSampler = ctx->getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST,
-      VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-    const auto& cloudVolumes = ctx->getCommonObjects()->metaGlobalVolumetrics();
-    ctx->bindResourceView(COMPOSITE_CLOUD_SHADOW_SAMPLER, cloudVolumes.getCloudShadow(), nullptr);
-    ctx->bindResourceSampler(COMPOSITE_CLOUD_SHADOW_SAMPLER, cloudDepthSampler);
-    ctx->bindResourceView(COMPOSITE_CLOUD_LOCAL_LIGHT_INPUT, cloudVolumes.getCloudLocalLight(), nullptr);
-    ctx->bindResourceSampler(COMPOSITE_CLOUD_LOCAL_LIGHT_INPUT, valueNoiseSampler);
-    ctx->bindResourceView(COMPOSITE_CLOUD_NEURAL_LIGHT_INPUT, cloudVolumes.getCloudNeuralLight(), nullptr);
-    ctx->bindResourceSampler(COMPOSITE_CLOUD_NEURAL_LIGHT_INPUT, cloudDepthSampler);
-    ctx->bindResourceView(COMPOSITE_CLOUD_PHASE_SAMPLER, ctx->getResourceManager().getCloudPhaseLut(), nullptr);
-    ctx->bindResourceSampler(COMPOSITE_CLOUD_PHASE_SAMPLER, cloudDepthSampler);
-    ctx->bindResourceView(COMPOSITE_CLOUD_SKY_INPUT, cloudVolumes.getCloudSky(), nullptr);
+    ctx->bindResourceView(COMPOSITE_CLOUD_SKY_INPUT, globalVolumetrics.getCloudSky(), nullptr);
     ctx->bindResourceSampler(COMPOSITE_CLOUD_SKY_INPUT, valueNoiseSampler);
 
     compositeArgs.camera = sceneManager.getCamera().getShaderConstants();

@@ -35,7 +35,6 @@ struct AlphaBlendSurface
   float randomThreshold;
   uint16_t geometryHash;
   float hitT;
-  bool hasEmissive;
   bool isSelfLit;
 
   // NOTE: 'hitTFloat16PackingMultiplier' is used to scale down 'hitT' (Float32)
@@ -56,7 +55,7 @@ struct AlphaBlendSurface
     // Background transparency is nonnegative, leaving its half-float sign bit available.
     data.y |= isSelfLit ? 0x80000000u : 0u;
     data.z = sphereDirectionToSnorm2x16(normal);
-    data.w = (uint32_t(float16BitsToUint16(float16_t(randomThreshold))) << 16) | (uint32_t(geometryHash) & 0xfffe) | (hasEmissive ? 0x1 : 0x0);
+    data.w = (uint32_t(float16BitsToUint16(float16_t(randomThreshold))) << 16) | uint32_t(geometryHash);
     return data;
   }
 
@@ -72,8 +71,7 @@ struct AlphaBlendSurface
     isSelfLit = (data.y & 0x80000000u) != 0u;
     hitT = uint16BitsToF32(data.y & 0xffff) * hitTFloat16PackingMultiplier;
     randomThreshold = uint16BitsToF32(data.w >> 16);
-    geometryHash = (data.w & 0xfffe);
-    hasEmissive = (data.w & 0x1) > 0 ? true : false;
+    geometryHash = uint16_t(data.w);
 
     normal = snorm2x16ToSphereDirection(data.z);
   }
@@ -87,7 +85,6 @@ struct AlphaBlendSurface
     surface.normal = vec3(0.0);
     surface.randomThreshold = 0.0;
     surface.geometryHash = 0;
-    surface.hasEmissive = false;
     surface.isSelfLit = false;
     return surface;
   }
@@ -132,7 +129,7 @@ struct AlphaBlendSurface
     return vec4(0,0,0,0);
   }
 
-  [mutating] void update(vec4 newColor, vec3 newNormal, float newHitT, uint16_t newHash, bool newHasEmissive,
+  [mutating] bool update(vec4 newColor, vec3 newNormal, float newHitT, uint16_t newHash,
     bool newIsSelfLit)
   {
     // Suppose we have 3 alpha blend surfaces, from front to back, with color C1, C2, C3, alpha a1, a2, a3,
@@ -147,6 +144,7 @@ struct AlphaBlendSurface
     //     C2 has (1 - a1) * a2 probability to be chosen, so its alpha becomes 1
     //     C3 has (1 - a1) * (1 - a2) probability to be chosen, so its alpha is still a3
     //     CB is a separate layer and will not be recorded
+    bool selected = false;
     if (!isOpaque())
     {
       if (randomThreshold >= 1.0 - backgroundTransparency)
@@ -155,7 +153,7 @@ struct AlphaBlendSurface
         hitT = newHitT;
         normal = newNormal;
         geometryHash = newHash;
-        hasEmissive = newHasEmissive;
+        selected = true;
         isSelfLit = newIsSelfLit;
       }
       else
@@ -164,6 +162,7 @@ struct AlphaBlendSurface
       }
     }
     backgroundTransparency *= saturate(1.0f - float(newColor.a));
+    return selected;
   }
 
   [mutating] void finalize(uint16_t newHash)

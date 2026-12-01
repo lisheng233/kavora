@@ -83,29 +83,14 @@ Sampler3D<float2> VolumeFilteredRadianceCoCg;
 
 layout(rgba32ui, binding = COMPOSITE_ALPHA_GBUFFER_INPUT)
 Texture2D<uint4> AlphaBlendGBuffer;
+layout(rg32ui, binding = COMPOSITE_ALPHA_BLEND_TRANSPORT_INPUT)
+Texture2D<uint2> AlphaBlendTransport;
 
 layout(binding = COMPOSITE_BLUE_NOISE_TEXTURE)
 Texture2DArray BlueNoise;
 
 layout(binding = COMPOSITE_VALUE_NOISE_SAMPLER)
 Sampler3D<float4> ValueNoiseSampler;
-
-layout(binding = COMPOSITE_CLOUD_BASE_SAMPLER)
-Sampler3D<float4> CloudBaseSampler;
-
-layout(binding = COMPOSITE_CLOUD_DETAIL_SAMPLER)
-Sampler3D<float4> CloudDetailSampler;
-layout(binding = COMPOSITE_CLOUD_SHADOW_SAMPLER)
-Sampler2DArray<float> CloudShadowSampler;
-layout(binding = COMPOSITE_AIR_SHADOW_DEPTH_INPUT)
-Texture2DArray<float> AirShadowDepth;
-
-
-layout(binding = COMPOSITE_CLOUD_WEATHER_SAMPLER)
-Sampler2DArray<float4> CloudWeatherSampler;
-layout(binding = COMPOSITE_CLOUD_PHASE_SAMPLER)
-Sampler2D<float> CloudPhaseSampler;
-
 
 layout(r8ui, binding = COMPOSITE_ACTIVE_PIXEL_MASK_INPUT)
 Texture2D<uint> SparseRenderingActivePixelMask;
@@ -121,21 +106,6 @@ Texture2D<uint2> TileActiveCounts;
 
 layout(r8ui, binding = COMPOSITE_PRIMARY_SURFACE_FLAGS_INPUT)
 Texture2D<uint> PrimarySurfaceFlags;
-
-layout(binding = COMPOSITE_CLOUD_AMBIENT_INPUT)
-Texture2D<float4> CloudAmbientInput;
-
-layout(binding = COMPOSITE_AIR_TRANSMITTANCE_INPUT)
-Texture2D<float4> AirTransmittanceInput;
-layout(binding = COMPOSITE_AIR_SCATTERING_INPUT)
-Texture2D<float4> AirScatteringInput;
-layout(binding = COMPOSITE_AIR_LINEAR_SAMPLER)
-SamplerState AirLinearSampler;
-
-layout(binding = COMPOSITE_CLOUD_LOCAL_LIGHT_INPUT)
-Sampler3D<float2> CloudLocalLightSampler;
-layout(binding = COMPOSITE_CLOUD_NEURAL_LIGHT_INPUT)
-Sampler3D<float4> CloudNeuralLightSampler;
 
 // Inputs/Outputs
 layout(binding = COMPOSITE_PRIMARY_ALBEDO_INPUT_OUTPUT)

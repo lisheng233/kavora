@@ -553,10 +553,13 @@ namespace dxvk {
 
   void Resources::updateAlphaBlendResources(Rc<DxvkContext>& ctx) {
     Resource& gbuffer = m_raytracingOutput.m_alphaBlendGBuffer;
+    Resource& transport = m_raytracingOutput.m_alphaBlendTransport;
     if (!CompositePass::enableStochasticAlphaBlend()) {
       gbuffer.reset();
+      transport.reset();
     } else if (!gbuffer.isValid() || gbuffer.image->info().extent != m_downscaledExtent) {
       gbuffer = createImageResource(ctx, "alpha blend gbuffer", m_downscaledExtent, VK_FORMAT_R32G32B32A32_UINT);
+      transport = createImageResource(ctx, "alpha blend camera transport", m_downscaledExtent, VK_FORMAT_R32G32_UINT);
     }
   }
 
