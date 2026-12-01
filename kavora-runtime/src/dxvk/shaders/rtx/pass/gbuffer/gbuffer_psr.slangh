@@ -153,14 +153,14 @@ struct PsrUnorderedResolve : IGBufferUnorderedResolve<GeometryPSRResolverState, 
 };
 
 [ForceInline]
-void outputPsrMiss(__ref GeometryPSRResolverState state)
+void outputPsrMiss(__ref GeometryPSRResolverState state, bool combineOpticalGuides)
 {
   if (state.selectedIntegrationSurface) {
     updateNrcOnGBufferMiss(state.pixelCoordinate, state.compactedCoordinate);
   }
   storeGBufferRadiance(state.pixelCoordinate, state.radiance);
   geometryResolverOutputMissDynamic(state.primarySurface, state.selectedIntegrationSurface,
-    state.pixelCoordinate, state.compactedCoordinate);
+    state.pixelCoordinate, state.compactedCoordinate, combineOpticalGuides);
 }
 
 [ForceInline]
@@ -278,12 +278,12 @@ void geometryPSRResolverVertex(
 
   if (!hasHit)
   {
-    outputPsrMiss(geometryPSRResolverState);
     const uvec2 pixel = geometryPSRResolverState.pixelCoordinate;
 
     const bool waterPath = (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0 &&
       WaterOpticsCurrent[pixel].y != 0 && !geometryPSRResolverState.renderTargetPath &&
       !geometryPSRResolverState.viewModelOpticalPath;
+    outputPsrMiss(geometryPSRResolverState, !waterPath);
     if (waterPath)
     {
       const WaterOpticalSeed waterSeed = loadWaterOpticalSeed(pixel, geometryPSRResolverState.isTransmissionPSR);
@@ -312,8 +312,7 @@ void geometryPSRResolverVertex(
         const float3 meanNormal = snorm2x16ToSphereDirection(WaterOpticsCurrent[pixel].x);
         const float3 skyDirection = geometryPSRResolverState.isFirstBounce() ? reflect(view, meanNormal) : ray.direction;
         const float2 uv = cloudSkyUv(clouds, skyDirection);
-        sky = max(0.0f, CloudSkySampler.SampleLevel(float3(uv, kCloudSkyIrradianceLayer), 0).rgb);
-        sky = sqrt(sky / (1.0f + max(sky.x, max(sky.y, sky.z))));
+        sky = rrStableSkyAlbedo(CloudSkySampler.SampleLevel(float3(uv, kCloudSkyIrradianceLayer), 0).rgb);
       }
       const float guideThroughput = lerp(geometryPSRResolverState.opticalGuideThroughput, incomingGuideThroughput,
         saturate(segment.cloudMoments.y));
@@ -322,6 +321,7 @@ void geometryPSRResolverVertex(
         float3(0), sqrt(waterSeed.roughness), sky, true);
       if (geometryPSRResolverState.primarySurface)
       {
+        PrimaryDepthDLSSRR[pixel] = depth;
         if (matched) PrimaryScreenSpaceMotionVector[pixel] = motion;
         else PrimaryDisocclusionThresholdMix[pixel] = cb.setLogValueForDisocclusionMaskForDLSSRR ? 9.21034037f : 10000.0f;
       }

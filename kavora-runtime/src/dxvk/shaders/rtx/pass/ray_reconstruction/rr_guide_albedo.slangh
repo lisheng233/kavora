@@ -2,6 +2,13 @@
 #pragma once
 import "rtx/utility/quaternion.slang";
 
+vec3 rrStableSkyAlbedo(vec3 radiance)
+{
+  const vec3 sky = max(0.0f, radiance);
+  const float peak = max(sky.x, max(sky.y, sky.z));
+  return sqrt(sky / (1.0f + peak));
+}
+
 // Path throughput supplies the guide's tint. The input color already carries its magnitude.
 vec3 rrPathTint(vec3 throughput)
 {

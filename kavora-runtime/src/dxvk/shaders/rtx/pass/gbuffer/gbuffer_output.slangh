@@ -47,7 +47,7 @@ void resolveRRSpecularMotion(uvec2 pixel, bool primarySurface, vec2 motion)
   }
 }
 
-void writeRRSurfaceGuide<let Primary : bool>(uvec2 pixel, vec4 guide, vec3 throughput)
+void writeRRSurfaceGuide<let Primary : bool>(uvec2 pixel, vec4 guide, vec3 throughput, bool combineOpticalGuides)
 {
 #ifdef GBUFFER_PSR
   const float weight = saturate(calcBt709Luminance(throughput));
@@ -55,7 +55,7 @@ void writeRRSurfaceGuide<let Primary : bool>(uvec2 pixel, vec4 guide, vec3 throu
   {
     guide.xyz *= weight;
   }
-  else if (push.psrTransmission)
+  else if (push.psrTransmission && combineOpticalGuides)
   {
     guide = rrCombineSurfaceGuides(PrimaryWorldShadingNormalDLSSRR[pixel], guide, weight);
   }
@@ -78,7 +78,8 @@ void geometryResolverOutputRawAovs(uvec2 pixelCoordinate, vec4 worldPosition, ve
 void geometryResolverOutputMiss<
   let PRIMARY_SURFACE : bool,
   let SELECTED_INTEGRATION_SURFACE : bool>(
-  uvec2 pixelCoordinate, uvec2 compactedCoordinate, bool alphaBlendSurfaceStored = true, float3 cloudMoments = float3(0))
+  uvec2 pixelCoordinate, uvec2 compactedCoordinate, bool alphaBlendSurfaceStored = true,
+  float3 cloudMoments = float3(0), bool combineOpticalGuides = true)
 {
   // Every pixel writes its per-pixel outputs. Only a pixel with a slot also stores a GBuffer.
   const bool storesGBuffer = hasGBufferSlot(compactedCoordinate);
@@ -134,7 +135,7 @@ void geometryResolverOutputMiss<
     {
       PrimaryPerceptualRoughness[pixelCoordinate] = 0.f;
       PrimaryDepthDLSSRR[pixelCoordinate] = depth;
-      writeRRSurfaceGuide<true>(pixelCoordinate, vec4(0.0f), vec3(0.0f));
+      writeRRSurfaceGuide<true>(pixelCoordinate, vec4(0.0f), vec3(0.0f), combineOpticalGuides);
     }
 
     if (storesGBuffer)
@@ -194,17 +195,18 @@ void geometryResolverOutputMiss<
 }
 
 void geometryResolverOutputMissDynamic(
-  bool primarySurface, bool selectedIntegrationSurface, uvec2 pixelCoordinate, uvec2 compactedCoordinate)
+  bool primarySurface, bool selectedIntegrationSurface, uvec2 pixelCoordinate, uvec2 compactedCoordinate,
+  bool combineOpticalGuides)
 {
   if (primarySurface)
   {
     if (selectedIntegrationSurface)
     {
-      geometryResolverOutputMiss<true, true>(pixelCoordinate, compactedCoordinate);
+      geometryResolverOutputMiss<true, true>(pixelCoordinate, compactedCoordinate, true, float3(0), combineOpticalGuides);
     }
     else
     {
-      geometryResolverOutputMiss<true, false>(pixelCoordinate, compactedCoordinate);
+      geometryResolverOutputMiss<true, false>(pixelCoordinate, compactedCoordinate, true, float3(0), combineOpticalGuides);
     }
   }
   else
@@ -249,8 +251,8 @@ void geometryResolverOutputSurface<
   vec3 radiance, vec3 attenuation, vec4 accumulatedRotation,
   uint mediumState, float virtualHitDistance, bool directionAltered,
   vec3 virtualMotion, VirtualHitProjection projection,
-  bool useAlternateDisocclusionThreshold, bool isViewModel, bool decalCandidateSeen = true,
-  bool alphaBlendSurfaceStored = true)
+  bool useAlternateDisocclusionThreshold, bool isViewModel, bool combineOpticalGuides = true,
+  bool decalCandidateSeen = true, bool alphaBlendSurfaceStored = true)
 {
   // Every pixel writes its per-pixel outputs. Only a pixel with a slot also stores a GBuffer.
   const bool storesGBuffer = hasGBufferSlot(compactedCoordinate);
@@ -323,7 +325,8 @@ void geometryResolverOutputSurface<
       gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
     const vec3 rrNormal = rrVirtualNormal(vec3(rrMaterial.worldShadingNormal), accumulatedRotation,
       directionAltered && cb.enableCalculateVirtualShadingNormals);
-    writeRRSurfaceGuide<PRIMARY_SURFACE>(pixelCoordinate, vec4(rrNormal, rrMaterial.perceptualRoughness), attenuation);
+    writeRRSurfaceGuide<PRIMARY_SURFACE>(pixelCoordinate, vec4(rrNormal, rrMaterial.perceptualRoughness),
+      attenuation, combineOpticalGuides);
   }
 
   // Output Motion Vector (Primary/secondary surface coherent)
@@ -579,7 +582,7 @@ void geometryResolverOutputSurfaceDynamic(
         polymorphicSurfaceMaterialInteraction, radiance, attenuation, accumulatedRotation,
         mediumState, virtualHitDistance, directionAltered,
         virtualMotion, projection,
-        useAlternateDisocclusionThreshold, isViewModel);
+        useAlternateDisocclusionThreshold, isViewModel, !waterOpticalPath);
     }
     else
     {
@@ -588,7 +591,7 @@ void geometryResolverOutputSurfaceDynamic(
         polymorphicSurfaceMaterialInteraction, radiance, attenuation, accumulatedRotation,
         mediumState, virtualHitDistance, directionAltered,
         virtualMotion, projection,
-        useAlternateDisocclusionThreshold, isViewModel);
+        useAlternateDisocclusionThreshold, isViewModel, !waterOpticalPath);
     }
   }
   else

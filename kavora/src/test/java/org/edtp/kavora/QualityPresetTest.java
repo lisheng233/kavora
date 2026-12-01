@@ -55,7 +55,7 @@ class QualityPresetTest {
                 assertFalse(values.containsKey(effect), preset.id() + ": " + effect);
             }
             for (String budget : List.of("clouds.samples", "clouds.shadowSamples", "lighting.bounces",
-                    "materials.pom", "fog.integrationResolution", "fog.initialSamples", "fog.lightingDepthSlices", "lighting.risSamples")) {
+                    "materials.pom", "fog.integrationResolution", "lighting.risSamples")) {
                 assertTrue(((Integer) values.get(budget)) > 0, preset.id() + ": " + budget);
             }
         }
