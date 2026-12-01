@@ -515,6 +515,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
     float previous = begin;
     AirMedium airMedium = {};
     float3 lightPosition = 0;
+    float2 projectedVisibility = -1.0f;
     float3 fogDirect[2] = { float3(0), float3(0) };
     bool airSampleValid = false;
     uint fogLightsEvaluated = 0;
@@ -594,7 +595,12 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
           {
             continue;
           }
-          const float visible = Visibility.projectedVisibility(args.air, light, lightPosition);
+          // All fog subdivisions of this air sample share its world-space shadow projection.
+          if (projectedVisibility[light] < 0.0f)
+          {
+            projectedVisibility[light] = Visibility.projectedVisibility(args.air, light, lightPosition);
+          }
+          const float visible = projectedVisibility[light];
           if (visible <= 0.0f)
           {
             continue;
@@ -632,6 +638,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
       {
         nextAir = airGrid.boundary(++airCell + 1);
         airSampleValid = false;
+        projectedVisibility = -1.0f;
         fogLightsEvaluated = 0;
         fogDirect[0] = 0;
         fogDirect[1] = 0;
