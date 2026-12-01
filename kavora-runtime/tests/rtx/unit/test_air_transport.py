@@ -128,7 +128,7 @@ class Probe:
         if entry not in self.kernels:
             program = self.device.load_program("air_transport_contracts.comp.slang", [entry])
             self.kernels[entry] = self.device.create_compute_kernel(program)
-        transport = entry in ("integrate", "underRoof")
+        transport = entry in ("integrate", "underRoof", "crossedShadow")
         stride = 5 if transport else 1
         output = self.device.create_buffer(element_count=len(origins) * stride, struct_size=16,
                                           usage=spy.BufferUsage.unordered_access)
@@ -198,6 +198,19 @@ def main():
     dark = probe.run("underRoof", parameters(), origins, rays)
     np.testing.assert_array_equal(dark[0, 0, :3], 0)
     print("PASS terrain shadow gates single scattering within the visible segment and preserves diffuse sky and extinction")
+    lengths = np.array([1, 2, 3, 5, 6, 8, 10, 13, 16])
+    sigma = np.array([.004, .007, .013])
+    args = parameters(rayleighHeight=1e20, mieHeight=1e20, mieExtinction=0, rayleighExtinction=list(sigma * 1000))
+    origins = [[0, 80, 0, end] for end in lengths]
+    shadow = probe.run("crossedShadow", args, origins, [[1, 0, 0, .37]] * len(origins))
+    expected = np.zeros((len(lengths), 3))
+    for start, stop, light in ((0, 2, 1), (2, 6, .25), (6, 10, .75), (10, 16, 1)):
+        depth = np.clip(lengths - start, 0, stop - start)[:, None]
+        expected += light * np.exp(-sigma * start) * -np.expm1(-sigma * depth)
+    expected *= (3 / (16 * np.pi)) * np.array([1, 2, 3])
+    for signal in (0, 2):
+        np.testing.assert_allclose(shadow[:, signal, :3], expected, rtol=4e-5, atol=2e-7)
+    print("PASS Beer-weighted two-stratum cloud shadows across clipped and split air segments")
     intervals = np.array([[13292.854, 51125.395], [4645.4365, 30093.865], [0, 51125.395]], np.float32)
     inputs = np.pad(intervals, ((0, 0), (0, 2)))
     boundaries = probe.run("airGridEndpoints", parameters(), inputs, np.zeros_like(inputs))[:, 0]

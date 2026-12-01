@@ -161,3 +161,18 @@ struct Roof : IAirLightVisibility
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void underRoof(uint index : SV_DispatchThreadID) { probeTransport<Roof>(index); }
+
+// A slab with two distinct shadow strata in the first air cell.
+struct ShadowBand : IAirLightVisibility
+{
+  static float projectedVisibility(AirArgs args, uint light, float3 position) { return 1; }
+  static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end) { return float2(2, 10); }
+  static float cloudTransmission(uint light, float3 position, float3 direction) { return position.x < 6 ? 0.25f : 0.75f; }
+  static float3 directFogTransmission(AirArgs args, uint light, float3 position, float3 transmission, bool water)
+  { return transmission; }
+  static float3 diffuseIncident(float3 exterior, float3 position) { return exterior; }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void crossedShadow(uint index : SV_DispatchThreadID) { probeTransport<ShadowBand>(index); }

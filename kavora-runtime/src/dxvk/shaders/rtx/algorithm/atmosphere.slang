@@ -396,24 +396,45 @@ float3 sourcePrefix(float distance, float length, float3 extinction, float3 inte
     volumeSourceIntegral(extinction.y, distance, t.y), volumeSourceIntegral(extinction.z, distance, t.z));
 }
 
-// A cloud shadow attenuates only the portion of a view cell from which the
-// celestial beam can reach the cloud deck. Anchor the two quadrature nodes
-// to that cell, so slicing the view ray never moves a shadow sample.
-struct AirCloudShadowCell
+// One ray owns these four quadrature values (two strata per celestial light).
+// A fog, cloud or transparent-surface boundary can split a cell repeatedly.
+// Only overlapping strata need illumination, and their nodes never move.
+struct AirCloudShadowQuadrature
 {
-  float2 range;
-  float2 transmission;
+  uint cell;
+  uint valid;
+  float4 transmission;
 
-  float3 integral(float begin, float end, float3 extinction, float3 full)
+  [mutating] float3 integrate<Visibility : IAirLightVisibility>(uint airCell, uint light, float2 support,
+    AtmosphereRay ray, float3 toLight, float begin, float end, float3 extinction, float3 full)
   {
-    const float middle = 0.5f * (range.x + range.y);
-    if (end <= middle && begin >= range.x) return transmission.x * full;
-    if (begin >= middle && end <= range.y) return transmission.y * full;
+    if (cell != airCell)
+    {
+      cell = airCell;
+      valid = 0;
+    }
+    const float middle = 0.5f * (support.x + support.y);
     const float length = end - begin;
-    const float3 a = sourcePrefix(range.x - begin, length, extinction, full);
-    const float3 b = sourcePrefix(middle - begin, length, extinction, full);
-    const float3 c = sourcePrefix(range.y - begin, length, extinction, full);
-    return a + (b - a) * transmission.x + (c - b) * transmission.y + (full - c);
+    float3 illuminated = full;
+    [unroll]
+    for (uint stratumIndex = 0; stratumIndex < 2; stratumIndex++)
+    {
+      const float2 stratum = stratumIndex == 0 ? float2(support.x, middle) : float2(middle, support.y);
+      if (begin >= stratum.y || end <= stratum.x) continue;
+      const uint index = 2 * light + stratumIndex;
+      const uint bit = 1u << index;
+      if ((valid & bit) == 0)
+      {
+        const float node = 0.5f * (stratum.x + stratum.y);
+        transmission[index] = Visibility.cloudTransmission(light, ray.origin + ray.direction * node, toLight);
+        valid |= bit;
+      }
+      if (begin >= stratum.x && end <= stratum.y) return transmission[index] * full;
+      const float3 before = sourcePrefix(stratum.x - begin, length, extinction, full);
+      const float3 after = sourcePrefix(stratum.y - begin, length, extinction, full);
+      illuminated -= (1.0f - transmission[index]) * (after - before);
+    }
+    return max(illuminated, 0.0f);
   }
 };
 
@@ -437,11 +458,11 @@ float3 exteriorFogIntegral(float2 localBounds, float begin, float end, float3 ex
   return max(0.0f, fullIntegral - volumeTransmittance(extinction, near - begin) * inside);
 }
 
-// Air and fog share the view transmittance. The celestial geometry integral
-// resolves shadow boundaries independently from the smooth lighting samples.
+// Air and fog share the view transmittance. Cloud shadow queries are anchored
+// to air cells; scene depth visibility is evaluated within the visible range.
 AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLightVisibility, let CollectFogLighting : bool>(VolumeArgs args,
   HazeRayGrid grid, AtmosphereRay ray, float rangeBegin, float rangeEnd, AirTables airTables,
-  float3 prefixTransmission, inout FogScatterEstimate fogEstimate)
+  float3 prefixTransmission, inout FogScatterEstimate fogEstimate, inout AirCloudShadowQuadrature cloudShadow)
 {
   AtmosphereSegment result = emptyAtmosphereSegment();
   const float3 origin = ray.origin;
@@ -492,8 +513,6 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
     float previous = begin;
     AirMedium airMedium = {};
     float3 lightPosition = 0;
-    AirCloudShadowCell cloudShadow[2];
-    uint shadowSamplesValid = 0;
     float3 fogDirect[2] = { float3(0), float3(0) };
     bool airSampleValid = false;
     uint fogLightsEvaluated = 0;
@@ -583,20 +602,9 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
           const float2 support = grid.cloudShadowRange[light];
           if (next > support.x && previous < support.y)
           {
-            if ((shadowSamplesValid & lightMask) == 0)
-            {
-              const float2 span = float2(max(airGrid.boundary(airCell), support.x), min(nextAir, support.y));
-              cloudShadow[light].range = span;
-              [unroll]
-              for (uint tap = 0; tap < 2; tap++)
-              {
-                const float depth = lerp(span.x, span.y, 0.25f + 0.5f * float(tap));
-                cloudShadow[light].transmission[tap] = Visibility.cloudTransmission(light,
-                  origin + direction * depth, celestial.directionToLight);
-              }
-              shadowSamplesValid |= lightMask;
-            }
-            illuminated = cloudShadow[light].integral(previous, next, extinction, integral);
+            const float2 span = float2(max(airGrid.boundary(airCell), support.x), min(nextAir, support.y));
+            illuminated = cloudShadow.integrate<Visibility>(airCell, light, span, ray,
+              celestial.directionToLight, previous, next, extinction, integral);
           }
           if (deterministicFog && (fogLightsEvaluated & lightMask) == 0)
           {
@@ -623,7 +631,6 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
         nextAir = airGrid.boundary(++airCell + 1);
         airSampleValid = false;
         fogLightsEvaluated = 0;
-        shadowSamplesValid = 0;
         fogDirect[0] = 0;
         fogDirect[1] = 0;
       }
@@ -639,7 +646,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
 
 public interface IAtmosphereHaze
 {
-  AtmosphereSegment range(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,
+  [mutating] AtmosphereSegment range(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,
     out FogScatterSample sample);
 };
 
@@ -648,11 +655,13 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
 {
   FogRadiance fogRadiance;
   HazeRayGrid grid;
+  AirCloudShadowQuadrature cloudShadow;
 
   public __init(FogRadiance fogRadiance, VolumeArgs args, AtmosphereRay ray, float endpoint, AirTables airTables,
     float3 exteriorFog = float3(0))
   {
     this.fogRadiance = fogRadiance;
+    cloudShadow = {};
     grid.fog = FogTransportGrid(ray.fogInterval, args.air.worldToKilometers);
     grid.air = { ray.airInterval };
     [unroll]
@@ -676,14 +685,14 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
     }
   }
 
-  public AtmosphereSegment collect(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,
+  [mutating] public AtmosphereSegment collect(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,
     float3 prefixTransmission, inout FogScatterEstimate estimate)
   {
     return integrateHazeRange<Fog, Visibility, CollectFogLighting>(args, grid, ray, begin, end, airTables,
-      prefixTransmission, estimate);
+      prefixTransmission, estimate, cloudShadow);
   }
 
-  public AtmosphereSegment range(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,
+  [mutating] public AtmosphereSegment range(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,
     out FogScatterSample sample)
   {
     uint rng = asuint(ray.lightingSampleOffset) ^ asuint(begin);

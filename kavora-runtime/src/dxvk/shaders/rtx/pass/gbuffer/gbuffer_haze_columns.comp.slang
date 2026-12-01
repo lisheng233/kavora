@@ -81,7 +81,7 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
   sortHazeDepths(depths, end);
   const float4 phase = projectFogPhase(volume.volumetricFogAnisotropy, ray.direction);
   const float3 exteriorFog = fog.y > fog.x ? evaluateFogSky(phase) : float3(0);
-  let haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, ClearFogRadiance, SceneAirVisibility, true>(
+  var haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, ClearFogRadiance, SceneAirVisibility, true>(
     {}, volume, ray, end, airTables, exteriorFog);
   const uint base = hazeColumnOffset(column);
   FogScatterEstimate estimate = FogScatterEstimate(ray.lightingSampleOffset);
