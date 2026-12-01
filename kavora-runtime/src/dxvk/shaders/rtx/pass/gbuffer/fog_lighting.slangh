@@ -28,11 +28,11 @@ float3 resolveFogLighting(float3 position, float3 direction)
   {
     const SphericalHarmonic indirect = volumeNrcIncident(FogWeights, FogEncoding, volume, position);
     incident += coverage * indirect.evaluateHenyeyGreenstein(phase);
-  }
-  if (coverage < 1.0f)
-  {
-    // The sky bank includes cloud transport and excludes the celestial disk.
-    incident += (1.0f - coverage) * evaluateFogSky(phase);
+    if (coverage < 1.0f)
+    {
+      // Beyond the cache this sky term is already integrated in the transfer.
+      incident += (1.0f - coverage) * evaluateFogSky(phase);
+    }
   }
   return incident;
 }

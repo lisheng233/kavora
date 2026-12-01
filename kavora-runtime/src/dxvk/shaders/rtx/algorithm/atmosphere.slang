@@ -441,7 +441,29 @@ struct HazeRayGrid
   AirOpticalDepthRay airOpticalDepth;
   float2 fogRadianceSupport;
   float3 fogAmbient;
+  float2 localFogBounds;
+  float3 exteriorFog;
 };
+
+float3 exteriorFogIntegral(float2 localBounds, float begin, float end, float3 extinction, float3 fullIntegral)
+{
+  const float near = max(begin, localBounds.x);
+  const float far = min(end, localBounds.y);
+  if (far <= near)
+  {
+    return fullIntegral;
+  }
+  if (near == begin && far == end)
+  {
+    return 0;
+  }
+  const float length = far - near;
+  const float3 transmittance = volumeTransmittance(extinction, length);
+  const float3 inside = float3(volumeSourceIntegral(extinction.x, length, transmittance.x),
+    volumeSourceIntegral(extinction.y, length, transmittance.y),
+    volumeSourceIntegral(extinction.z, length, transmittance.z));
+  return max(0.0f, fullIntegral - volumeTransmittance(extinction, near - begin) * inside);
+}
 
 // Air and fog share the view transmittance. The celestial geometry integral
 // resolves shadow boundaries independently from the smooth lighting samples.
@@ -542,6 +564,13 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
       if (scatteringFog)
       {
         incoming += fogMedium.scattering * integral * grid.fogAmbient;
+        if (CollectFogLighting && any(grid.exteriorFog > 0.0f))
+        {
+          // In open air beyond the learned domain, the sky source is constant
+          // along this ray. Integrate it with the existing extinction cells.
+          const float3 exterior = exteriorFogIntegral(grid.localFogBounds, previous, next, extinction, integral);
+          incoming += fogMedium.scattering * exterior * grid.exteriorFog;
+        }
         const float2 supported = float2(max(previous, cache.x), min(next, cache.y));
         if (supported.y > supported.x)
         {
@@ -649,7 +678,8 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
   FogRadiance fogRadiance;
   HazeRayGrid grid;
 
-  public __init(FogRadiance fogRadiance, VolumeArgs args, AtmosphereRay ray, float endpoint, AirTables airTables)
+  public __init(FogRadiance fogRadiance, VolumeArgs args, AtmosphereRay ray, float endpoint, AirTables airTables,
+    float3 exteriorFog = float3(0))
   {
     this.fogRadiance = fogRadiance;
     grid.fog = FogTransportGrid(ray.fogInterval, args.air.worldToKilometers);
@@ -657,6 +687,8 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
     grid.fogRadianceSupport = CollectFogLighting ? ray.fogInterval :
       (ray.fogInterval.y > ray.fogInterval.x ? fogRadiance.support(args, ray.origin, ray.direction) : float2(0));
     grid.fogAmbient = CollectFogLighting ? args.ambientRadiance : fogRadiance.ambient(args);
+    grid.exteriorFog = exteriorFog;
+    grid.localFogBounds = any(exteriorFog > 0.0f) ? fogRadianceInterval(args, ray.origin, ray.direction) : float2(0);
     const float airEnd = min(endpoint, ray.airInterval.y);
     grid.airOpticalDepth = {};
     if (airEnd > ray.airInterval.x)

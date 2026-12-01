@@ -23,6 +23,7 @@ layout(binding = GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT)
 Sampler3D<float2> VolumeFilteredRadianceCoCg;
 
 #include "rtx/pass/gbuffer/primary_haze_cache.slangh"
+#include "rtx/pass/gbuffer/fog_sky.slangh"
 #include "rtx/algorithm/water_volume.slangh"
 
 float2 hazeSceneDepths(uint2 begin, uint2 end, out bool sky)
@@ -102,8 +103,10 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
   float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS] = { finiteNear, finiteFar, fog.x, fog.y,
     lerp(air.x, air.y, 0.03125f), lerp(air.x, air.y, 0.125f), lerp(air.x, air.y, 0.5f), end };
   sortHazeDepths(depths, end);
+  const float4 phase = projectFogPhase(volume.volumetricFogAnisotropy, ray.direction);
+  const float3 exteriorFog = fog.y > fog.x ? evaluateFogSky(phase) : float3(0);
   let haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, ClearFogRadiance, SceneAirVisibility, true>(
-    {}, volume, ray, end, airTables);
+    {}, volume, ray, end, airTables, exteriorFog);
   const uint base = hazeColumnOffset(column);
   FogScatterEstimate estimate = FogScatterEstimate(ray.lightingSampleOffset);
   AtmosphereSegment prefix = emptyAtmosphereSegment();

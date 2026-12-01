@@ -104,7 +104,10 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
   const float scatteringQuantile = sampled && ray.hasCloud ? cloudScatteringQuantile(cameraPixel, cb.frameIdx) : 0.0f;
   const NeuralFogRadiance fog = NeuralFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg);
   typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true>;
-  AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, CameraRadiance>(volume, Haze(fog, volume, ray, end, air), cloudViewSampleOffset(direction),
+  const float4 fogPhase = projectFogPhase(volume.volumetricFogAnisotropy, direction);
+  const float3 exteriorFog = ray.fogInterval.y > ray.fogInterval.x ? evaluateFogSky(fogPhase) : float3(0);
+  AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, CameraRadiance>(volume,
+    Haze(fog, volume, ray, end, air, exteriorFog), cloudViewSampleOffset(direction),
     CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, end, ambient, air,
     fogScattering, sampled, scatteringQuantile);
   if (!DeferFog && any(fogScattering.weight > 0))
@@ -117,11 +120,7 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
     if (coverage > 0.0f)
     {
       transfer.radiance += fogScattering.weight * fog.incident(volume, position, direction, volumeHint);
-    }
-    if (coverage < 1.0f)
-    {
-      const float4 phase = projectFogPhase(volume.volumetricFogAnisotropy, direction);
-      transfer.radiance += fogScattering.weight * (1.0f - coverage) * evaluateFogSky(phase);
+      transfer.radiance += fogScattering.weight * (1.0f - coverage) * exteriorFog;
     }
     fogScattering = {};
   }
