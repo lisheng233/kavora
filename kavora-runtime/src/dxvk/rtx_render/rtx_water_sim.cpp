@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 GBwater
 // SPDX-License-Identifier: MIT
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <random>
 
@@ -200,7 +201,6 @@ namespace dxvk {
       prepareWind(ctx, float(double(timeUs % periodUs) / kMicrosecondsPerSecond), windScale);
       m_shaderArgs.effects |= WATER_EFFECT_WIND;
     } else if (m_windSeed != nullptr) {
-      m_windBaseLevel = nullptr;
       m_wind = {};
       m_windSeed = nullptr;
       m_windScratch = nullptr;
@@ -266,6 +266,30 @@ namespace dxvk {
     m_activity = std::max(0.0f, m_activity - delta);
   }
 
+  void RtxWaterSimulation::WaveTexture::create(RtxContext* ctx, const char* name,
+      uint32_t resolution, VkFormat format, uint32_t layers) {
+    Rc<DxvkContext> owner(ctx);
+    const VkImageViewType type = layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    static_cast<Resources::Resource&>(*this) = Resources::createImageResource(owner, name,
+      VkExtent3D{ resolution, resolution, 1 }, format, layers, VK_IMAGE_TYPE_2D, type,
+      0, VK_IMAGE_USAGE_STORAGE_BIT, {}, std::bit_width(resolution));
+    baseLevel = Resources::createImageView(owner, image, format, layers, type);
+  }
+
+  void RtxWaterSimulation::WaveTexture::filter(RtxContext* ctx) const {
+    const auto& desc = image->info();
+    int32_t size = desc.extent.width;
+    for (uint32_t level = 1; level < desc.mipLevels; ++level) {
+      VkImageBlit region = {};
+      region.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, desc.numLayers };
+      region.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, 0, desc.numLayers };
+      region.srcOffsets[1] = { size, size, 1 };
+      size /= 2;
+      region.dstOffsets[1] = { size, size, 1 };
+      ctx->blitImage(image, {}, image, {}, region, VK_FILTER_LINEAR);
+    }
+  }
+
   void RtxWaterSimulation::prepareRipples(RtxContext* ctx, ivec2 origin, float delta, float strength) {
     m_accumulatedTime += delta;
     const uint32_t steps = std::min(4u, uint32_t(m_accumulatedTime / kTimeStep));
@@ -274,10 +298,8 @@ namespace dxvk {
     if (steps != 0) {
       ScopedGpuProfileZone(ctx, "Water Simulation");
       if (m_state[0].view == nullptr) {
-        Rc<DxvkContext> owner(ctx);
         for (auto& state : m_state) {
-          state = Resources::createImageResource(owner, "Water ripple clipmap",
-            VkExtent3D{ kWaterSimResolution, kWaterSimResolution, 1 }, VK_FORMAT_R16G16B16A16_SFLOAT);
+          state.create(ctx, "Water ripple clipmap", kWaterSimResolution, VK_FORMAT_R16G16B16A16_SFLOAT);
         }
       }
       ctx->bindResourceBuffer(WATER_SIM_BINDING_IMPULSES, DxvkBufferSlice(m_impulseBuffer));
@@ -292,8 +314,8 @@ namespace dxvk {
         args.timeStep = kTimeStep;
         args.impulseCount = m_count;
         args.reset = m_reset;
-        ctx->bindResourceView(WATER_SIM_BINDING_PREVIOUS, m_state[m_current].view, nullptr);
-        ctx->bindResourceView(WATER_SIM_BINDING_CURRENT, m_state[m_current ^ 1u].view, nullptr);
+        ctx->bindResourceView(WATER_SIM_BINDING_PREVIOUS, m_state[m_current].baseLevel, nullptr);
+        ctx->bindResourceView(WATER_SIM_BINDING_CURRENT, m_state[m_current ^ 1u].baseLevel, nullptr);
         ctx->pushConstants(0, sizeof(args), &args);
         ctx->dispatch(kWaterSimResolution / 8, kWaterSimResolution / 8, 1);
         m_current ^= 1u;
@@ -302,6 +324,7 @@ namespace dxvk {
         m_count = 0;
         m_reset = false;
       }
+      m_state[m_current].filter(ctx);
     }
     if (!m_reset && m_state[m_current].view != nullptr) {
       m_shaderArgs.simulationClip = vec4(float(m_originX) * kCellSize, float(m_originZ) * kCellSize,
@@ -313,15 +336,7 @@ namespace dxvk {
   void RtxWaterSimulation::prepareWind(RtxContext* ctx, float time, float strength) {
     ScopedGpuProfileZone(ctx, "Water Wind FFT");
     if (m_windSeed == nullptr) {
-      Rc<DxvkContext> owner(ctx);
-      constexpr uint32_t levels = 7;
-      static_assert(kWaterWindResolution == (1 << (levels - 1)));
-      m_wind = Resources::createImageResource(owner, "Water wind cascades",
-        VkExtent3D{ kWaterWindResolution, kWaterWindResolution, 1 }, VK_FORMAT_R16G16B16A16_SFLOAT,
-        kWaterWindCascades, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY,
-        0, VK_IMAGE_USAGE_STORAGE_BIT, {}, levels);
-      m_windBaseLevel = Resources::createImageView(owner, m_wind.image, VK_FORMAT_R16G16B16A16_SFLOAT,
-        kWaterWindCascades, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
+      m_wind.create(ctx, "Water wind cascades", kWaterWindResolution, VK_FORMAT_R16G16_SFLOAT, kWaterWindCascades);
       const auto spectrum = createWindSpectrum();
       m_windSeed = createWaterBuffer(ctx, sizeof(spectrum), "Water wind spectrum");
       m_windScratch = createWaterBuffer(ctx, sizeof(spectrum), "Water wind FFT scratch");
@@ -335,42 +350,30 @@ namespace dxvk {
     ctx->dispatch(kWaterWindResolution, kWaterWindCascades, 1);
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, WaterWindColumns::getShader());
     ctx->bindResourceBuffer(WATER_DETAIL_BINDING_INPUT, DxvkBufferSlice(m_windScratch));
-    ctx->bindResourceView(WATER_DETAIL_BINDING_OUTPUT, m_windBaseLevel, nullptr);
+    ctx->bindResourceView(WATER_DETAIL_BINDING_OUTPUT, m_wind.baseLevel, nullptr);
     ctx->dispatch(kWaterWindResolution, kWaterWindCascades, 1);
 
-    int32_t size = kWaterWindResolution;
-    for (uint32_t level = 1; level < m_wind.image->info().mipLevels; ++level) {
-      VkImageBlit region = {};
-      region.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, kWaterWindCascades };
-      region.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, 0, kWaterWindCascades };
-      region.srcOffsets[1] = { size, size, 1 };
-      size /= 2;
-      region.dstOffsets[1] = { size, size, 1 };
-      ctx->blitImage(m_wind.image, {}, m_wind.image, {}, region, VK_FILTER_LINEAR);
-    }
+    m_wind.filter(ctx);
   }
 
   void RtxWaterSimulation::prepareRings(RtxContext* ctx, float time, float strength) {
     ScopedGpuProfileZone(ctx, "Water Droplet Rings");
     if (m_rings.view == nullptr) {
-      Rc<DxvkContext> owner(ctx);
-      m_rings = Resources::createImageResource(owner, "Water droplet rings",
-        VkExtent3D{ kWaterRingResolution, kWaterRingResolution, 1 }, VK_FORMAT_R16G16_SFLOAT);
+      m_rings.create(ctx, "Water droplet rings", kWaterRingResolution, VK_FORMAT_R16G16_SFLOAT);
     }
     const WaterDetailStep args{ time, strength };
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, WaterDropletRings::getShader());
-    ctx->bindResourceView(WATER_DETAIL_BINDING_OUTPUT, m_rings.view, nullptr);
+    ctx->bindResourceView(WATER_DETAIL_BINDING_OUTPUT, m_rings.baseLevel, nullptr);
     ctx->pushConstants(0, sizeof(args), &args);
     ctx->dispatch(kWaterRingResolution / 8, kWaterRingResolution / 8, 1);
+    m_rings.filter(ctx);
   }
 
   void RtxWaterSimulation::prepareImpacts(RtxContext* ctx, ivec2 origin, float delta, uint32_t effects) {
     ScopedGpuProfileZone(ctx, "Water Impact Effects");
     if (m_impacts[0].view == nullptr) {
-      Rc<DxvkContext> owner(ctx);
       for (auto& state : m_impacts) {
-        state = Resources::createImageResource(owner, "Water impact clipmap",
-          VkExtent3D{ kWaterSimResolution, kWaterSimResolution, 1 }, VK_FORMAT_R16G16_SFLOAT);
+        state.create(ctx, "Water impact clipmap", kWaterSimResolution, VK_FORMAT_R16G16_SFLOAT);
       }
     }
     const vec2 worldOrigin(float(origin.x) * kCellSize, float(origin.y) * kCellSize);
@@ -378,11 +381,14 @@ namespace dxvk {
       m_appliedImpactImpulses, m_count, effects, m_resetImpacts };
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, WaterImpactEffects::getShader());
     ctx->bindResourceBuffer(WATER_SIM_BINDING_IMPULSES, DxvkBufferSlice(m_impulseBuffer));
-    ctx->bindResourceView(WATER_SIM_BINDING_PREVIOUS, m_impacts[m_currentImpact].view, nullptr);
-    ctx->bindResourceView(WATER_SIM_BINDING_CURRENT, m_impacts[m_currentImpact ^ 1u].view, nullptr);
+    ctx->bindResourceView(WATER_SIM_BINDING_PREVIOUS, m_impacts[m_currentImpact].baseLevel, nullptr);
+    ctx->bindResourceView(WATER_SIM_BINDING_CURRENT, m_impacts[m_currentImpact ^ 1u].baseLevel, nullptr);
     ctx->pushConstants(0, sizeof(args), &args);
     ctx->dispatch(kWaterSimResolution / 8, kWaterSimResolution / 8, 1);
     m_currentImpact ^= 1u;
+    if (effects & WATER_EFFECT_RINGS) {
+      m_impacts[m_currentImpact].filter(ctx);
+    }
     m_impactOrigin = origin;
     m_resetImpacts = false;
     m_appliedImpactImpulses = m_count;

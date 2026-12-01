@@ -52,13 +52,12 @@ void storePSRState(uint pixel, GeometryPSRResolverState state, uint seed)
   PathStorage[b + 9] = packGBufferHalf2(state._accumulatedRotation.zw);
   PathStorage[b + 10] = asuint(state.accumulatedHitDistance);
   PathStorage[b + 11] = state.mediumState;
-  PathStorage[b + 12] = packGBufferHalf2(state._direction.xy);
-  PathStorage[b + 13] = f32tof16(state._direction.z) | (uint(state._rayMask) << 16) | (uint(state.bounceIteration) << 24);
+  PathStorage[b + 12] = sphereDirectionToSnorm2x16(state._direction);
+  PathStorage[b + 13] = uint(state._rayMask) | (uint(state.bounceIteration) << 8);
   PathStorage[b + 14] = packGBufferHalf2(state.attenuation.xy);
   PathStorage[b + 15] = f32tof16(state.attenuation.z) | (uint(state._compactedCoordinate.x) << 16);
   PathStorage[b + 16] = uint(state._compactedCoordinate.y) | (f32tof16(state.refractionScale) << 16);
   PathStorage[b + 17] = seed;
-  PathStorage[b + 18] = asuint(state.opticalGuideThroughput);
 }
 
 GeometryPSRResolverState loadPSRState(uint pixel)
@@ -67,16 +66,16 @@ GeometryPSRResolverState loadPSRState(uint pixel)
   GeometryPSRResolverState state;
   state._origin = asfloat(uint3(PathStorage[b], PathStorage[b + 1], PathStorage[b + 2]));
   state._coneRadius = float16_t(f16tof32(PathStorage[b + 3] & 0xffff));
-  state.opticalGuideThroughput = asfloat(PathStorage[b + 18]);
   state._encodedFlags = uint16_t(PathStorage[b + 3] >> 16);
   state.radiance = asfloat(uint3(PathStorage[b + 4], PathStorage[b + 5], PathStorage[b + 6]));
   state._segmentHitDistance = 0.0f;
   state._accumulatedRotation = f16vec4(unpackGBufferHalf2(PathStorage[b + 8]), unpackGBufferHalf2(PathStorage[b + 9]));
   state.accumulatedHitDistance = asfloat(PathStorage[b + 10]);
   state.mediumState = PathStorage[b + 11];
-  state._direction = f16vec3(unpackGBufferHalf2(PathStorage[b + 12]), f16tof32(PathStorage[b + 13] & 0xffff));
-  state._rayMask = uint8_t(PathStorage[b + 13] >> 16);
-  state.bounceIteration = uint8_t(PathStorage[b + 13] >> 24);
+  state._direction = snorm2x16ToSphereDirection(PathStorage[b + 12]);
+  const uint rayFlags = PathStorage[b + 13];
+  state._rayMask = uint8_t(rayFlags);
+  state.bounceIteration = uint8_t(rayFlags >> 8);
   state.attenuation = f16vec3(unpackGBufferHalf2(PathStorage[b + 14]), f16tof32(PathStorage[b + 15] & 0xffff));
   const uint refractionAndCoordinate = PathStorage[b + 16];
   state._compactedCoordinate = u16vec2(PathStorage[b + 15] >> 16, uint16_t(refractionAndCoordinate));

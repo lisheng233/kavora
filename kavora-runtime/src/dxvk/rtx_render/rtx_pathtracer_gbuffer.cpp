@@ -83,9 +83,14 @@ namespace dxvk {
         GBUFFER_WATER_IMAGES(GBUFFER_WATER_LAYOUT)
         RW_TEXTURE2D(GBUFFER_BINDING_WATER_OPTICS_CURRENT)
         TEXTURE2D(GBUFFER_BINDING_WATER_OPTICS_PREVIOUS)
+        RW_TEXTURE2D(GBUFFER_BINDING_WATER_ENDPOINT_CURRENT)
+        TEXTURE2D(GBUFFER_BINDING_WATER_ENDPOINT_PREVIOUS)
+        RW_TEXTURE2D(GBUFFER_BINDING_WATER_SURFACE_ID)
+        SAMPLER(GBUFFER_BINDING_SKY_BACKGROUND_SAMPLER)
         RW_TEXTURE2D(GBUFFER_BINDING_RR_REFLECTION_GUIDE)
 #undef GBUFFER_WATER_LAYOUT
         SAMPLER(GBUFFER_BINDING_WATER_TILE_SAMPLER)
+        SAMPLER(GBUFFER_BINDING_WATER_CLIP_SAMPLER)
         STRUCTURED_BUFFER(GBUFFER_BINDING_RAIN_GROUND_COLUMNS)
 
         SAMPLER3D(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_Y_INPUT)
@@ -593,7 +598,7 @@ namespace dxvk {
     static_assert(GBUFFER_PRIMARY_INTERSECTION_WORDS == 5);
     static_assert(GBUFFER_PRIMARY_ATMOSPHERE_WORDS == 7);
     static_assert(GBUFFER_PRIMARY_TAIL_WORDS == 7);
-    static_assert(GBUFFER_PSR_STATE_WORDS == 19);
+    static_assert(GBUFFER_PSR_STATE_WORDS == 18);
     static_assert(GBUFFER_PSR_QUEUE_ROW_WIDTH % 128 == 0);
     const VkDeviceSize pixels = VkDeviceSize(rayDims.width) * rayDims.height;
     const auto& limits = device()->properties().core.properties.limits;
@@ -662,25 +667,48 @@ namespace dxvk {
       VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 
     ctx->bindResourceSampler(GBUFFER_BINDING_LINEAR_WRAP_SAMPLER, linearWrapSampler);
+    ctx->bindResourceSampler(GBUFFER_BINDING_SKY_BACKGROUND_SAMPLER, ctx->getResourceManager().getSampler(
+      VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT,
+      VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, {}, 0.0f, true));
     const auto& water = ctx->getCommonObjects()->waterSimulation();
-    const bool recordWater = (args.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0;
+    const bool recordInterface = (args.waterOpticsMode & GBUFFER_WATER_OPTICS_INTERFACE) != 0;
+    const bool recordHistory = (args.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0;
     const uint32_t frameId = ctx->getDevice()->getCurrentFrameId();
-    if (recordWater) {
+    const uint32_t currentWater = recordHistory ? frameId & 1u : 0u;
+    if (recordInterface) {
       const auto& extent = frame.get<&RaytracingFrame::m_compositeOutputExtent>();
-      for (auto& history : m_waterOptics) {
-        if (!history.isValid() || history.image->info().extent.width != extent.width ||
-            history.image->info().extent.height != extent.height) {
-          Rc<DxvkContext> owner = ctx;
-          history = Resources::createImageResource(owner, "Rendered water optical history",
-            extent, VK_FORMAT_R32G32B32A32_UINT);
+      Rc<DxvkContext> owner = ctx;
+      const auto ensure = [&](Resources::Resource& image, VkFormat format, const char* name) {
+        if (!image.isValid() || image.image->info().extent.width != extent.width ||
+            image.image->info().extent.height != extent.height) {
+          image = Resources::createImageResource(owner, name, extent, format);
         }
+      };
+      ensure(m_waterSurfaceId, VK_FORMAT_R32_UINT, "Water optical surface identity");
+      ensure(m_waterOptics[currentWater].surface, VK_FORMAT_R32G32_UINT, "Water optical interface");
+      if (recordHistory) {
+        ensure(m_waterOptics[currentWater ^ 1u].surface, VK_FORMAT_R32G32_UINT, "Water optical interface");
+        for (auto& history : m_waterOptics) {
+          ensure(history.endpoints, VK_FORMAT_R32G32_UINT, "Water optical endpoints");
+        }
+      } else {
+        m_waterOptics[1] = {};
+        m_waterOptics[0].endpoints = {};
       }
-      m_waterOpticsFrame = frameId;
+    } else {
+      m_waterOptics = {};
+      m_waterSurfaceId = {};
     }
+    m_waterOpticsFrame = recordHistory ? frameId : ~0u;
     ctx->bindResourceView(GBUFFER_BINDING_WATER_OPTICS_CURRENT,
-      recordWater ? m_waterOptics[frameId & 1].view : nullptr, nullptr);
+      recordInterface ? m_waterOptics[currentWater].surface.view : nullptr, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_WATER_OPTICS_PREVIOUS,
-      recordWater ? m_waterOptics[(frameId & 1) ^ 1].view : nullptr, nullptr);
+      recordHistory ? m_waterOptics[currentWater ^ 1u].surface.view : nullptr, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_WATER_SURFACE_ID, m_waterSurfaceId.view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_WATER_ENDPOINT_CURRENT,
+      recordHistory ? m_waterOptics[currentWater].endpoints.view : nullptr, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_WATER_ENDPOINT_PREVIOUS,
+      recordHistory ? m_waterOptics[currentWater ^ 1u].endpoints.view : nullptr, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_RR_REFLECTION_GUIDE, frame.get<&RaytracingFrame::m_rayReconstructionReflectionGuide>().view, nullptr);
 #define GBUFFER_BIND_WATER_IMAGE(binding, descriptor, type, name, view) ctx->bindResourceView(binding, water.view(), nullptr);
     GBUFFER_WATER_IMAGES(GBUFFER_BIND_WATER_IMAGE)
@@ -688,6 +716,11 @@ namespace dxvk {
     if ((water.effects() & WATER_EFFECT_WIND) || water.ringView() != nullptr) {
       ctx->bindResourceSampler(GBUFFER_BINDING_WATER_TILE_SAMPLER, ctx->getResourceManager().getSampler(
         VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, 0.0f, true));
+    }
+
+    if (water.effects() & (WATER_EFFECT_RIPPLES | WATER_EFFECT_IMPACTS)) {
+      ctx->bindResourceSampler(GBUFFER_BINDING_WATER_CLIP_SAMPLER, ctx->getResourceManager().getSampler(
+        VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, 0.0f, true));
     }
 
     const auto& rainGround = ctx->getSceneManager().rainGroundBuffer();

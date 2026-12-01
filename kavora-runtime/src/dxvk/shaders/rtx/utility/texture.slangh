@@ -24,7 +24,8 @@
 #include "rtx/concept/surface/surface.slangh"
 #include "rtx/utility/atlas_mip_bounds.h"
 
-vec4 textureRead(uint16_t textureIndex, uint16_t samplerIndex, SurfaceInteraction surfaceInteraction, float lodBias = 0.0)
+vec4 textureReadWithMipBias(uint16_t textureIndex, uint16_t samplerIndex, SurfaceInteraction surfaceInteraction,
+  float lodBias, float samplerMipBias)
 {
   const float gradBias = exp2(lodBias);
 
@@ -40,7 +41,7 @@ vec4 textureRead(uint16_t textureIndex, uint16_t samplerIndex, SurfaceInteractio
     const float maximumMip = AtlasSampling::maximumMip(bounds.x, bounds.y, bounds.z, bounds.w, width, height);
     const vec2 dx = gradientX * size;
     const vec2 dy = gradientY * size;
-    const float lod = 0.5f * log2(max(max(dot(dx, dx), dot(dy, dy)), 1.e-20f)) + cb.totalMipBias;
+    const float lod = 0.5f * log2(max(max(dot(dx, dx), dot(dy, dy)), 1.e-20f)) + samplerMipBias;
     const float gradientScale = exp2(min(0.f, maximumMip - lod));
     gradientX *= gradientScale;
     gradientY *= gradientScale;
@@ -57,4 +58,9 @@ vec4 textureRead(uint16_t textureIndex, uint16_t samplerIndex, SurfaceInteractio
     gradientX,
     gradientY
   );
+}
+
+vec4 textureRead(uint16_t textureIndex, uint16_t samplerIndex, SurfaceInteraction surfaceInteraction, float lodBias = 0.0)
+{
+  return textureReadWithMipBias(textureIndex, samplerIndex, surfaceInteraction, lodBias, cb.totalMipBias);
 }

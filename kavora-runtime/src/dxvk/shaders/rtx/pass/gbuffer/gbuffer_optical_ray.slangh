@@ -7,37 +7,16 @@
 #include "rtx/pass/gbuffer/gbuffer_storage.slangh"
 #include "rtx/concept/ray/ray.slangh"
 #include "rtx/algorithm/geometry_resolver_state.slangh"
-#include "rtx/pass/gbuffer/gbuffer_water_optics.slangh"
 
 import "rtx/concept/surface_material/material_scattering.slang";
-import "rtx/concept/surface_material/translucent_psr.slang";
-import "rtx/concept/surface_material/translucent_interface_optics.slang";
-import "rtx/utility/material_optics.slang";
 import "rtx/utility/quaternion.slang";
 
-[ForceInline]
-Ray createGBufferTransmissionRay(MinimalRayInteraction hit, MinimalSurfaceInteraction surface,
-  Ray incident, PolymorphicSurfaceMaterialInteraction material, vec3 direction, vec3 interfaceNormal,
-  bool penetrateSurface, uint8_t rayMask)
-{
-  Ray sampledRay = rayCreateDirection(hit, surface, incident, direction, penetrateSurface);
-#ifdef WATER_SIM_SAMPLE
-  if (penetrateSurface && hasWaterTransmissionOffset(material))
-  {
-    offsetWaterTransmissionRay(sampledRay, incident, surface.position, interfaceNormal, rayMask);
-  }
-#endif
-  return sampledRay;
-}
-
-// The callers supply the interface normal from their own hit representation.
 // Continuation storage aliases first-hit data, so callers decode it before publishing seeds.
 [ForceInline]
 void storeGBufferOpticalSeeds(uvec2 pixel, uint packedFlags, bool viewModel, bool hasReflection, bool hasTransmission, Ray incident,
-  MinimalRayInteraction hit, MinimalSurfaceInteraction surface, vec3 interfaceNormal,
-  PolymorphicSurfaceMaterialInteraction material, vec3 attenuation, vec4 rotation,
+  MinimalRayInteraction hit, MinimalSurfaceInteraction surface, vec3 attenuation, vec4 rotation,
   SurfaceMaterialInteractionPSRSample reflection, SurfaceMaterialInteractionPSRSample transmission,
-  uint incidentMedium, uint transmissionMedium, bool penetrateSurface, uint8_t rayMask, inout bool alternateThreshold,
+  uint incidentMedium, uint transmissionMedium, bool penetrateSurface, inout bool alternateThreshold,
   inout float coneRadius)
 {
   if (hasReflection) {
@@ -58,8 +37,7 @@ void storeGBufferOpticalSeeds(uvec2 pixel, uint packedFlags, bool viewModel, boo
     if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR) {
       PrimaryWorldShadingNormalDLSSRR[pixel] = vec4(0.0f);
     }
-    const Ray refracted = createGBufferTransmissionRay(hit, surface, incident, material,
-      transmission.inputDirection, interfaceNormal, penetrateSurface, rayMask);
+    const Ray refracted = rayCreateDirection(hit, surface, incident, transmission.inputDirection, penetrateSurface);
     storeTransmissionPSRData(packPSRData(refracted, transmissionMedium,
       attenuation * transmission.attenuation, quaternionMultiply(rotation, transmission.vectorTransform, true), packedFlags), pixel);
     coneRadius = refracted.coneRadius;
@@ -69,28 +47,4 @@ void storeGBufferOpticalSeeds(uvec2 pixel, uint packedFlags, bool viewModel, boo
   }
 
   geometryResolverStorePSRProjectionSeed(pixel, hasTransmission ? transmission.relativeRefractiveIndex : 1.0f, viewModel);
-
-  if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) && material.type == surfaceMaterialTypeTranslucent)
-  {
-    uint4 water = WaterOpticsCurrent[pixel];
-    if (water.y != 0)
-    {
-      const TranslucentSurfaceMaterialInteraction waterMaterial = translucentSurfaceMaterialInteractionCreate(material);
-      const TranslucentInterface boundary = translucentInterface(waterMaterial, incidentMedium, cb.waterMediumMaterialIndex, surfaceMaterials);
-      const bool sampled = translucentPsrUsesWaterLobe(waterMaterial, boundary, cb.screenSpacePixelSpreadHalfAngle);
-      float2 guideThroughput = float2(hasReflection ? reflection.attenuation.x : 0.0f,
-        hasTransmission ? transmission.attenuation.x : 0.0f);
-      if (sampled)
-      {
-        const float cosine = dot(snorm2x16ToSphereDirection(water.x), -incident.direction);
-        const float fresnel = evalTranslucentSchlickFresnelTIR(boundary.baseReflectivity, boundary.eta, saturate(cosine));
-        guideThroughput = float2(fresnel, 1.0f - fresnel);
-      }
-      guideThroughput *= calcBt709Luminance(attenuation);
-      guideThroughput = select(bool2(hasReflection, hasTransmission), guideThroughput, float2(0));
-      const uint roughness = f32tof16(sampled ? waterLobeRoughness(waterMaterial.waterReflectionFootprint) : 0.0f);
-      water.zw = (f32tof16(min(guideThroughput, 65504.0f)) & ~kWaterEndpointBit) | (roughness << 16);
-      WaterOpticsCurrent[pixel] = water;
-    }
-  }
 }

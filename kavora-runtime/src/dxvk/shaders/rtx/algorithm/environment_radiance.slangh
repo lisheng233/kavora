@@ -4,6 +4,7 @@
 #include "rtx/concept/light/light_helper.slangh"
 import "rtx/pass/cloud_parameters.slang";
 import "rtx/algorithm/cloud_sky.slang";
+import "rtx/utility/lat_long_projection.slang";
 
 // The clear background and the cloud tail represent the same reflected cone.
 // Integrate both with the same four directions and transition to the native texel.
@@ -83,4 +84,56 @@ float3 sampleClearBackgroundRadiance(float3 direction, SamplerCube<float3> probe
     filtered += sampleEnvironmentRadiance(dome, cb.skyBrightness, probe, sampler, footprint.directionAt(direction, tap));
   }
   return lerp(center, 0.25f * filtered, weight);
+}
+
+float2 latLongGradient(float3 direction, float3 differential, float sinTheta)
+{
+  differential -= direction * dot(differential, direction);
+  return float2(
+    (direction.y * differential.x - direction.x * differential.y) / (twoPi * sinTheta * sinTheta),
+    -differential.z / (pi * sinTheta));
+}
+
+float3 samplePsrBackgroundRadiance(float3 direction, SamplerCube<float3> probe, SamplerState sampler,
+  SamplerState footprintSampler, float angularRadius, bool hasDifferentials, float3 differentialX, float3 differentialY)
+{
+  const DomeLightArgs dome = cb.domeLightArgs;
+  const uint index = cb.volumeArgs.air.enable ? dome.backgroundBoundaryTextureIndex : dome.backgroundTextureIndex;
+  if (!dome.active || index == BINDING_INDEX_INVALID || dome.backgroundTextureIndex == dome.textureIndex)
+  {
+    return sampleClearBackgroundRadiance(direction, probe, sampler, angularRadius);
+  }
+
+  // The visible dome already contains the celestial textures. Filtering that
+  // radiance integrates the same emitter once, with the traced miss's transmittance.
+  const float3x3 worldToDome = float3x3(dome.worldToLightTransform);
+  const float3 local = normalize(mul(worldToDome, direction));
+  const float sinTheta = length(local.xy);
+  float2 dx;
+  float2 dy;
+  if (hasDifferentials)
+  {
+    const float3 localX = mul(worldToDome, differentialX);
+    const float3 localY = mul(worldToDome, differentialY);
+    const float diameter = length(localX.xy) + length(localY.xy);
+    if (diameter > 0.0f && sinTheta <= 0.5f * diameter)
+    {
+      // A footprint that straddles a pole covers all longitudes.
+      dx = float2(1.0f, 0.0f);
+      dy = float2(0.0f, diameter / pi);
+    }
+    else
+    {
+      // The local angular Jacobian is continuous across the wrapped seam.
+      dx = latLongGradient(local, localX, max(sinTheta, 1e-8f));
+      dy = latLongGradient(local, localY, max(sinTheta, 1e-8f));
+    }
+  }
+  else
+  {
+    dx = float2(2.0f * angularRadius / (twoPi * max(sinTheta, angularRadius)), 0);
+    dy = float2(0, 2.0f * angularRadius / pi);
+  }
+  return dome.radiance * textures[nonuniformEXT(index)].SampleGrad(footprintSampler,
+    cartesianDirectionToLatLongSphere(local), dx, dy).rgb;
 }

@@ -25,8 +25,8 @@ interface IGBufferUnorderedResolve<State : IBasePayloadState, MaterialContext : 
 
 [ForceInline]
 float resolveGBufferSegment<State : IBasePayloadState, MaterialContext : IVertexMaterialContext,
-  Unordered : IGBufferUnorderedResolve<State, MaterialContext>, let StochasticAlpha : bool>(
-  RayHitInfo candidate, __ref State state, __ref MaterialContext materialContext,
+  Unordered : IGBufferUnorderedResolve<State, MaterialContext>, Footprint : ISurfaceFootprint, let StochasticAlpha : bool>(
+  RayHitInfo candidate, __ref State state, __ref MaterialContext materialContext, Footprint footprint,
   inout uint medium, float spreadAngle, bool forceFirstHit, bool firstPrimarySegment, bool evaluatePomSilhouette,
   inout bool pomOpaqueSurfaceEncountered, __ref GBufferSegment segment,
   __ref Ray ray, __ref RayInteraction interaction, __ref Surface surface, __ref SurfaceInteraction surfaceInteraction,
@@ -58,7 +58,7 @@ float resolveGBufferSegment<State : IBasePayloadState, MaterialContext : IVertex
   stochasticAlpha = false;
   raytracedRenderTarget = false;
   uint8_t firstRayPortal = invalidRayPortalIndex;
-  const float orderedTransmittance = resolveVertex<State, MaterialContext>(mode, candidate, state, materialContext,
+  const float orderedTransmittance = resolveVertex<State, MaterialContext, Footprint>(mode, candidate, state, materialContext, footprint,
     ray, interaction, surface, surfaceInteraction, material,
     segment.attenuation, segment.emission, segment.cloudMoments, segment.decalMemory, segment.decalEmission,
     spreadAngle, stochasticAlpha, firstRayPortal, pomOpaqueSurfaceEncountered,

@@ -9,7 +9,7 @@
 [[vk::push_constant]] ConstantBuffer<WaterDetailStep> Step;
 [[vk::binding(WATER_DETAIL_BINDING_INPUT)]] StructuredBuffer<float4> Input;
 #ifdef WATER_FFT_COLUMNS
-[[vk::binding(WATER_DETAIL_BINDING_OUTPUT)]] RWTexture2DArray<float4> Output;
+[[vk::binding(WATER_DETAIL_BINDING_OUTPUT)]] RWTexture2DArray<float2> Output;
 #else
 [[vk::binding(WATER_DETAIL_BINDING_OUTPUT)]] RWStructuredBuffer<float4> Output;
 #endif
@@ -71,7 +71,7 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
   }
   value = values[lane];
 #ifdef WATER_FFT_COLUMNS
-  Output[uint3(bin, cascade)] = float4(value.x, value.zw, 0.5f * dot(value.zw, value.zw));
+  Output[uint3(bin, cascade)] = value.zw;
 #else
   Output[spectrumIndex(bin, cascade)] = value * Step.amplitude;
 #endif

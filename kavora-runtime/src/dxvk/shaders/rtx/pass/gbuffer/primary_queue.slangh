@@ -47,8 +47,8 @@ void storePrimaryResolveState(uint pixel, GeometryResolverState state, float rem
   PathStorage[a + 5] = asuint(state.accumulatedHitDistance);
   PathStorage[a + 6] = packCloudMoments(state.cloudMoments);
   PathStorage[t + 0] = asuint(remainingDistance);
-  PathStorage[t + 1] = packGBufferHalf2(state._direction.xy);
-  PathStorage[t + 2] = f32tof16(state._direction.z) | (uint(state._rayMask) << 16);
+  PathStorage[t + 1] = sphereDirectionToSnorm2x16(state._direction);
+  PathStorage[t + 2] = uint(state._rayMask);
   PathStorage[t + 3] = packGBufferHalf2(state.attenuation.xy);
   PathStorage[t + 4] = f32tof16(state.attenuation.z) | (uint(state._compactedCoordinate.x) << 16);
   PathStorage[t + 5] = state._compactedCoordinate.y;
@@ -72,8 +72,8 @@ GeometryResolverState loadPrimaryResolveState(uint pixel, out float remainingDis
   state.accumulatedHitDistance = asfloat(PathStorage[a + 5]);
   state.cloudMoments = unpackCloudMoments(PathStorage[a + 6]);
   remainingDistance = asfloat(PathStorage[t + 0]);
-  state._direction = f16vec3(unpackGBufferHalf2(PathStorage[t + 1]), f16tof32(PathStorage[t + 2] & 0xffff));
-  state._rayMask = uint8_t(PathStorage[t + 2] >> 16);
+  state._direction = snorm2x16ToSphereDirection(PathStorage[t + 1]);
+  state._rayMask = uint8_t(PathStorage[t + 2]);
   state.attenuation = f16vec3(unpackGBufferHalf2(PathStorage[t + 3]), f16tof32(PathStorage[t + 4] & 0xffff));
   state._compactedCoordinate = u16vec2(PathStorage[t + 4] >> 16, PathStorage[t + 5]);
   seed = PathStorage[t + 6];

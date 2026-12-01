@@ -74,7 +74,7 @@ PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionCreat
   polymorphicSurfaceMaterialInteraction.fdata2 = translucentSurfaceMaterialInteraction.thicknessOrMeasurementDistance;
   polymorphicSurfaceMaterialInteraction.fdata3 = translucentSurfaceMaterialInteraction.diffuseOpacity;
   polymorphicSurfaceMaterialInteraction.fdata4 = translucentSurfaceMaterialInteraction.normalDetail;
-  polymorphicSurfaceMaterialInteraction.fdata5 = translucentSurfaceMaterialInteraction.waterReflectionFootprint;
+  polymorphicSurfaceMaterialInteraction.fdata5 = 0.0f;
   polymorphicSurfaceMaterialInteraction.idata0 = translucentSurfaceMaterialInteraction.sourceSurfaceMaterialIndex;
   polymorphicSurfaceMaterialInteraction.idata1 = translucentSurfaceMaterialInteraction.sourcePackedGammaEmissiveColor;
   polymorphicSurfaceMaterialInteraction.dlssControlMask = float4x32ToUnorm4x8(1.0f.rrrr);
@@ -250,36 +250,6 @@ void polymorphicSurfaceMaterialInteractionCalcSample<DiffuseDirections : IOpaque
   }
 }
 
-WaterLobeProposal waterCelestialProposal(TranslucentSurfaceMaterialInteraction material, float3 view)
-{
-  WaterLobeProposal proposal = {};
-  if (cb.volumeArgs.air.enable)
-  {
-    const float3 mirror = reflect(-normalize(view), normalize(float3(material.shadingNormal)));
-    [unroll]
-    for (uint index = 0; index < 2; ++index)
-    {
-      let light = cb.volumeArgs.air.lights[index];
-      if (light.angularRadius > 0.0f && any(light.irradiance > 0.0f))
-      {
-        // Select the proposal by overlap in direction space. The visible
-        // normal proposal continues to cover the rest of the distribution.
-        const float extent = light.angularRadius + 2.0f * material.waterReflectionFootprint;
-        const float3 delta = mirror - light.directionToLight;
-        const float probability = 0.5f * saturate(1.0f - dot(delta, delta) / (extent * extent));
-        if (probability > proposal.probability)
-        {
-          proposal.direction = light.directionToLight;
-          const float sine = sin(light.angularRadius * 0.5f);
-          proposal.solidAngleOverTwoPi = 2.0f * sine * sine;
-          proposal.probability = probability;
-        }
-      }
-    }
-  }
-  return proposal;
-}
-
 void polymorphicSurfaceMaterialInteractionCalcPSRSample(
   PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction,
   inout RNG randomState,
@@ -318,15 +288,8 @@ void polymorphicSurfaceMaterialInteractionCalcPSRSample(
       cb.enableDLSSRR != 0, cb.invalidateHistoryForAnimatedWater != 0,
       cb.psrrNormalDetailThreshold, cb.pstrNormalDetailThreshold
     };
-    const bool sampleWaterLobe = translucentPsrUsesWaterLobe(translucentSurfaceMaterialInteraction,
-      boundary, cb.screenSpacePixelSpreadHalfAngle);
-    const float2 waterSample = sampleWaterLobe ? min(sampleBsdfDirection(randomState, false, 0), 0.99999994f) : float2(0);
-    const WaterLobeProposal waterProposal = sampleWaterLobe
-      ? waterCelestialProposal(translucentSurfaceMaterialInteraction, minimalRayInteraction.viewDirection)
-      : WaterLobeProposal(0.0f, 0.0f, 0.0f);
-
     translucentSurfaceMaterialInteractionCalcPSRSample(
-      translucentSurfaceMaterialInteraction, random, sampleWaterLobe, waterSample, waterProposal, minimalRayInteraction.viewDirection,
+      translucentSurfaceMaterialInteraction, random, minimalRayInteraction.viewDirection,
       boundary, waterMediumIndex, translucentLobeSampling(cb), history,
       surfaceMaterialInteractionReflectionPSRSample, surfaceMaterialInteractionTransmissionPSRSample,
       diffuseLayerWeight, reflectionSelectedIntegrationSurface, selectedIntegrationSurfacePdf,

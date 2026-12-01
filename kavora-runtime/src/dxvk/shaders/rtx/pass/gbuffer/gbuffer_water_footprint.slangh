@@ -1,0 +1,135 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kavora contributors
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "rtx/pass/gbuffer/gbuffer_water_optics.slangh"
+import "rtx/concept/ray/ray_differentials.slang";
+
+struct WaterInterfaceRay
+{
+  uint plane;
+  uint surfaceIndex;
+  float3 incident;
+  float3 outgoing;
+  float distance;
+  float cosine;
+};
+
+struct WaterOpticalFootprint : ISurfaceFootprint
+{
+  uint2 pixel;
+  bool enabled;
+  bool transmission;
+  float eta;
+
+  __init(uint2 pixel, bool enabled, bool transmission, float eta)
+  {
+    this.pixel = pixel;
+    this.enabled = enabled;
+    this.transmission = transmission;
+    this.eta = eta;
+  }
+
+  // The primary pass owns both images until PSR begins. The spatial
+  // identity is only read at pixels with a valid interface record.
+  [ForceInline]
+  bool loadAxis(WaterInterfaceRay center, int2 offset, out RayDifferentialAxis axis)
+  {
+    axis = {};
+    [loop]
+    for (int step = 1; step >= -1; step -= 2)
+    {
+      const int2 neighbor = int2(pixel) + step * offset;
+      if (any(neighbor < 0) || any(neighbor >= int2(cb.camera.resolution)))
+      {
+        continue;
+      }
+      const uint2 water = WaterOpticsCurrent[neighbor];
+      if (water.y != center.plane || WaterSurfaceId[neighbor] != center.surfaceIndex)
+      {
+        continue;
+      }
+
+      const float3 incident = cameraPixelCoordinateToDirection(cb.camera, neighbor).worldDirection;
+      const float cosine = waterOpticalElevation(incident);
+      const float3 normal = snorm2x16ToSphereDirection(water.x);
+      if (abs(cosine) < kRayDifferentialMinCosine || center.cosine * cosine <= 0.0f || dot(incident, normal) >= 0.0f)
+      {
+        continue;
+      }
+      const float3 outgoing = waterOpticalRay(incident, normal, transmission, eta);
+      if (dot(outgoing, center.outgoing) <= 0.0f)
+      {
+        // This also rejects the zero refraction vector across the critical angle.
+        continue;
+      }
+
+      axis.originDelta = coplanarRayOriginDelta(center.incident, incident, center.distance, cosine, cosine - center.cosine);
+      axis.directionDelta = outgoing - center.outgoing;
+      axis.step = float(step);
+      return true;
+    }
+    return false;
+  }
+
+  [ForceInline]
+  bool load(float3 rayOrigin, float3 rayDirection, out RayDifferentials footprint)
+  {
+    footprint = {};
+    if (!enabled)
+    {
+      return false;
+    }
+    const uint2 water = WaterOpticsCurrent[pixel];
+    if (!water.y)
+    {
+      return false;
+    }
+    const uint surfaceIndex = WaterSurfaceId[pixel];
+    if (surfaceIndex == SURFACE_INDEX_INVALID)
+    {
+      return false;
+    }
+
+    const float3 eye = cameraGetWorldPosition(cb.camera);
+    const float3 incident = cameraPixelCoordinateToDirection(cb.camera, pixel).worldDirection;
+    const float cosine = waterOpticalElevation(incident);
+    const float elevation = asfloat(water.y ^ 0x80000000u) - waterOpticalElevation(eye);
+    if (abs(cosine) < kRayDifferentialMinCosine || elevation * cosine <= 0.0f)
+    {
+      return false;
+    }
+    const float3 normal = snorm2x16ToSphereDirection(water.x);
+    const float3 outgoing = waterOpticalRay(incident, normal, transmission, eta);
+    if (!waterOpticalDirectionMatches(outgoing, rayDirection))
+    {
+      return false;
+    }
+
+    const float distance = elevation / cosine;
+    const WaterInterfaceRay center = { water.y, surfaceIndex, incident, outgoing, distance, cosine };
+    // Restore the distance from the optical interface when ordered resolve
+    // moves the origin through straight-through hits. The spawn bias is
+    // common to the neighboring rays and is omitted from the derivative.
+    footprint.distanceToOrigin = dot((rayOrigin - eye) - incident * distance, rayDirection);
+    return loadAxis(center, int2(1, 0), footprint.x) && loadAxis(center, int2(0, 1), footprint.y);
+  }
+
+  [ForceInline]
+  bool project(float3 rayOrigin, float3 rayDirection, float hitDistance, float3 triangleNormal,
+    out float3 offsetX, out float3 offsetY)
+  {
+    offsetX = 0;
+    offsetY = 0;
+    const float cosine = dot(triangleNormal, rayDirection);
+    RayDifferentials footprint;
+    if (abs(cosine) < kRayDifferentialMinCosine || !load(rayOrigin, rayDirection, footprint))
+    {
+      return false;
+    }
+    const float distance = hitDistance + footprint.distanceToOrigin;
+    return distance > 0.0f &&
+      projectRayDifferential(footprint.x, rayDirection, distance, triangleNormal, cosine, offsetX) &&
+      projectRayDifferential(footprint.y, rayDirection, distance, triangleNormal, cosine, offsetY);
+  }
+};

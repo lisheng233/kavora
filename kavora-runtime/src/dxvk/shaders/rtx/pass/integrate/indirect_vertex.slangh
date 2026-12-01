@@ -119,10 +119,10 @@ void integratePathVertex(
 
   VertexMaterialContext materialContext;
   float3 cloudMoments;
-  resolveVertex<PathState, VertexMaterialContext>(
+  resolveVertex<PathState, VertexMaterialContext, RayConeFootprint>(
     resolveMode,
     rayHitInfo, pathState,
-    materialContext,
+    materialContext, RayConeFootprint(),
     ray, rayInteraction,
     surface, surfaceInteraction,
     polymorphicSurfaceMaterialInteraction,

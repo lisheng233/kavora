@@ -27,9 +27,6 @@ import "rtx/concept/surface_material/translucent_interface_optics.slang";
 import "rtx/concept/surface_material/translucent_bsdf.slang";
 import "rtx/utility/material_optics.slang";
 import "rtx/utility/quaternion.slang";
-import "rtx/utility/ggx_sampling.slang";
-import "rtx/utility/math_constants.slang";
-import "rtx/utility/orthonormal_basis.slang";
 
 #include "rtx/utility/shared_constants.h"
 
@@ -40,94 +37,6 @@ public struct TranslucentPsrHistory
   public float reflectionNormalDetailThreshold;
   public float transmissionNormalDetailThreshold;
 };
-
-public struct WaterLobeProposal
-{
-  public float3 direction;
-  public float solidAngleOverTwoPi;
-  public float probability;
-};
-
-public bool translucentPsrUsesWaterLobe(TranslucentSurfaceMaterialInteraction material, TranslucentInterface boundary,
-  float pixelSpread)
-{
-  return (material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER) &&
-    !(material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_USE_DIFFUSE_LAYER) &&
-    !boundary.thin && material.waterReflectionFootprint > pixelSpread;
-}
-
-public float waterLobeRoughness(float reflectionFootprint)
-{
-  // Match the median radius of Gaussian slopes whose standard deviation is
-  // half the reflection footprint.
-  return 0.588705011f * reflectionFootprint;
-}
-
-float waterSmithLambda(float cosine, float roughness)
-{
-  const float cosineSquared = cosine * cosine;
-  return 0.5f * (sqrt(1.0f + roughness * roughness * max(0.0f, 1.0f - cosineSquared) /
-    max(cosineSquared, 1e-10f)) - 1.0f);
-}
-
-float3 sampleWaterReflectionFacet(float3 localView, float roughness, float2 u, WaterLobeProposal proposal, out float weight)
-{
-  const float bound = calcBoundedVNDFLowerBoundScalar(roughness.xx, localView);
-  const float projectedLength = length(float3(roughness * localView.xy, localView.z));
-  const float fullCap = localView.z + projectedLength;
-  const float boundedCap = bound * localView.z + projectedLength;
-  weight = boundedCap / fullCap;
-  if (proposal.probability == 0.0f)
-  {
-    return calcGGXVisibleNormalDistributionSphericalCapSample(roughness.xx, localView, u, bound);
-  }
-
-  float3 facet;
-  if (u.x < proposal.probability)
-  {
-    const float cosTheta = 1.0f - u.x / proposal.probability * proposal.solidAngleOverTwoPi;
-    const float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
-    const float phi = u.y * float(twoPi);
-    float3 tangent, bitangent;
-    orthonormalBasis(proposal.direction, tangent, bitangent);
-    const float3 light = proposal.direction * cosTheta + (tangent * cos(phi) + bitangent * sin(phi)) * sinTheta;
-    const float3 halfway = localView + light;
-    facet = dot(halfway, halfway) > 1e-12f ? normalize(halfway) : float3(0);
-  }
-  else
-  {
-    u.x = (u.x - proposal.probability) / (1.0f - proposal.probability);
-    facet = calcGGXVisibleNormalDistributionSphericalCapSample(roughness.xx, localView, u, bound);
-  }
-
-  if (facet.z <= 0.0f || dot(localView, facet) <= 0.0f)
-  {
-    weight = 0.0f;
-    return float3(0, 0, 1);
-  }
-
-  // Both proposals use the solid angle of the reflected direction.
-  const float3 direction = reflect(-localView, facet);
-  const float insideCone = dot(direction, proposal.direction) >= 1.0f - proposal.solidAngleOverTwoPi ? 1.0f : 0.0f;
-  const float conePdf = insideCone / (float(twoPi) * proposal.solidAngleOverTwoPi);
-  const float alpha2 = roughness * roughness;
-  const float d = dot(facet.xy, facet.xy) + alpha2 * facet.z * facet.z;
-  const float ggx = alpha2 / (float(pi) * d * d);
-  weight = (ggx / (2.0f * fullCap)) / lerp(ggx / (2.0f * boundedCap), conePdf, proposal.probability);
-  return facet;
-}
-
-void weightWaterPsrSample(float3 hemisphere, float viewLambda, float roughness, float weight,
-  inout SurfaceMaterialInteractionPSRSample sample)
-{
-  if (sample.performPSR)
-  {
-    const float cosine = dot(hemisphere, sample.inputDirection);
-    // The visible-normal PDF cancels D and the incident Smith term.
-    sample.attenuation *= cosine > 0.0f
-      ? weight * (1.0f + viewLambda) / (1.0f + viewLambda + waterSmithLambda(cosine, roughness)) : 0.0f;
-  }
-}
 
 [ForceInline]
 bool alternateDisocclusionThreshold(TranslucentSurfaceMaterialInteraction material, TranslucentPsrHistory history,
@@ -489,8 +398,7 @@ SurfaceMaterialInteractionPSRSample translucentSurfaceMaterialInteractionCalcPSR
 [ForceInline]
 public void translucentSurfaceMaterialInteractionCalcPSRSample(
   TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteraction,
-  float random, bool sampleWaterLobe, float2 waterSample, WaterLobeProposal waterProposal,
-  float3 viewDirection,
+  float random, float3 viewDirection,
   TranslucentInterface boundary, uint waterMediumMaterialIndex, TranslucentLobeSampling sampling, TranslucentPsrHistory history,
   inout SurfaceMaterialInteractionPSRSample surfaceMaterialInteractionReflectionPSRSample,
   inout SurfaceMaterialInteractionPSRSample surfaceMaterialInteractionTransmissionPSRSample,
@@ -499,26 +407,6 @@ public void translucentSurfaceMaterialInteractionCalcPSRSample(
   inout float selectedIntegrationSurfacePdf,
   inout uint medium, inout bool penetrateSurface)
 {
-  const float3 meanNormal = normalize(float3(translucentSurfaceMaterialInteraction.shadingNormal));
-  const float3 view = normalize(viewDirection);
-  const float waterRoughness = waterLobeRoughness(translucentSurfaceMaterialInteraction.waterReflectionFootprint);
-  const bool roughWater = sampleWaterLobe && dot(meanNormal, view) > 0.0f;
-  TranslucentSurfaceMaterialInteraction reflectionMaterial = translucentSurfaceMaterialInteraction;
-  TranslucentSurfaceMaterialInteraction transmissionMaterial = translucentSurfaceMaterialInteraction;
-  float reflectionWeight = 1.0f;
-  if (roughWater)
-  {
-    float3 tangent, bitangent;
-    orthonormalBasis(meanNormal, tangent, bitangent);
-    const float3 localView = float3(dot(view, tangent), dot(view, bitangent), dot(view, meanNormal));
-    waterProposal.direction = float3(dot(waterProposal.direction, tangent),
-      dot(waterProposal.direction, bitangent), dot(waterProposal.direction, meanNormal));
-    const float3 reflection = sampleWaterReflectionFacet(localView, waterRoughness, waterSample, waterProposal, reflectionWeight);
-    const float3 transmission = calcGGXVisibleNormalDistributionSphericalCapSample(waterRoughness.xx, localView, waterSample.yx);
-    reflectionMaterial.shadingNormal = tangent * reflection.x + bitangent * reflection.y + meanNormal * reflection.z;
-    transmissionMaterial.shadingNormal = tangent * transmission.x + bitangent * transmission.y + meanNormal * transmission.z;
-  }
-
   // Calculate shared diffuse layer weight contribution
 
   if (!boundary.exiting)
@@ -540,26 +428,12 @@ public void translucentSurfaceMaterialInteractionCalcPSRSample(
   // Sample Reflection PSR
 
   surfaceMaterialInteractionReflectionPSRSample = translucentSurfaceMaterialInteractionCalcPSRReflectionSample(
-    reflectionMaterial, viewDirection, diffuseLayerWeight, boundary, history);
+    translucentSurfaceMaterialInteraction, viewDirection, diffuseLayerWeight, boundary, history);
 
   // Sample Transmission PSR
 
   surfaceMaterialInteractionTransmissionPSRSample = translucentSurfaceMaterialInteractionCalcPSRTransmissionSample(
-    transmissionMaterial, viewDirection, diffuseLayerWeight, boundary, waterMediumMaterialIndex, history, medium, penetrateSurface);
-
-  if (roughWater)
-  {
-    const float viewLambda = waterSmithLambda(dot(meanNormal, view), waterRoughness);
-    weightWaterPsrSample(meanNormal, viewLambda, waterRoughness, reflectionWeight, surfaceMaterialInteractionReflectionPSRSample);
-    weightWaterPsrSample(-meanNormal, viewLambda, waterRoughness, 1.0f, surfaceMaterialInteractionTransmissionPSRSample);
-    if (surfaceMaterialInteractionReflectionPSRSample.performPSR && !any(surfaceMaterialInteractionReflectionPSRSample.attenuation > 0.0f))
-    {
-      // The mean ray can still publish geometry for this reflection lobe.
-      // This sample contributes zero radiance to the estimate.
-      surfaceMaterialInteractionReflectionPSRSample.inputDirection = reflect(-view, meanNormal);
-      surfaceMaterialInteractionReflectionPSRSample.vectorTransform = getReflectionQuaternion(meanNormal);
-    }
-  }
+    translucentSurfaceMaterialInteraction, viewDirection, diffuseLayerWeight, boundary, waterMediumMaterialIndex, history, medium, penetrateSurface);
 
   // Determine which PSR surface should be selected for integration and the probability of this choice
   // Note: TIR is handled here in a good way as reflection PSR should be requested and transmission PSR should not be, meaning
@@ -570,15 +444,6 @@ public void translucentSurfaceMaterialInteractionCalcPSRSample(
     surfaceMaterialInteractionTransmissionPSRSample.performPSR
   )
   {
-    if (roughWater)
-    {
-      const float reflection = surfaceMaterialInteractionReflectionPSRSample.attenuation.x;
-      const float transmission = surfaceMaterialInteractionTransmissionPSRSample.attenuation.x;
-      const float probability = reflection + transmission > 0.0f ? reflection / (reflection + transmission) : 0.5f;
-      reflectionSelectedIntegrationSurface = random < probability || probability == 1.0f;
-      selectedIntegrationSurfacePdf = reflectionSelectedIntegrationSurface ? probability : 1.0f - probability;
-      return;
-    }
     const SurfaceMaterialInteractionLobeSample lobeSample = translucentSurfaceMaterialInteractionCalcLobeSample(
       translucentSurfaceMaterialInteraction,
       random,

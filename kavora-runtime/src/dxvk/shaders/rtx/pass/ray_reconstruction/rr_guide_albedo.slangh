@@ -9,6 +9,9 @@ vec3 rrStableSkyAlbedo(vec3 radiance)
   return sqrt(sky / (1.0f + peak));
 }
 
+// Low bit of the optical guide's signed reflection weight.
+static const uint kOpticalGuideSameLayerBit = 1u;
+
 // Path throughput supplies the guide's tint. The input color already carries its magnitude.
 vec3 rrPathTint(vec3 throughput)
 {

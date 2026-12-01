@@ -37,6 +37,8 @@ static const float surfaceMaterialInteractionSerializationDataFallbackPerceptual
 // Surface Material Interaction Helper Functions
 
 // Note: Forward declared to solve strange issue with function not being defined (likely due to include cycle between Ray and Surface Material)
+vec4 textureReadWithMipBias(uint16_t textureIndex, uint16_t samplerIndex, SurfaceInteraction surfaceInteraction,
+  float lodBias, float samplerMipBias);
 vec4 textureRead(uint16_t textureIndex, uint16_t samplerIndex, SurfaceInteraction surfaceInteraction, float lodBias);
 
 bool surfaceMaterialInteractionTextureReadHelper(

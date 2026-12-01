@@ -4,10 +4,16 @@
 
 import "rtx/concept/camera/camera.slang";
 
-layout(rgba32ui, binding = GBUFFER_BINDING_WATER_OPTICS_CURRENT)
-RWTexture2D<uint4> WaterOpticsCurrent;
+layout(rg32ui, binding = GBUFFER_BINDING_WATER_OPTICS_CURRENT)
+RWTexture2D<uint2> WaterOpticsCurrent;
 layout(binding = GBUFFER_BINDING_WATER_OPTICS_PREVIOUS)
-Texture2D<uint4> WaterOpticsPrevious;
+Texture2D<uint2> WaterOpticsPrevious;
+layout(r32ui, binding = GBUFFER_BINDING_WATER_SURFACE_ID)
+RWTexture2D<uint> WaterSurfaceId;
+layout(rg32ui, binding = GBUFFER_BINDING_WATER_ENDPOINT_CURRENT)
+RWTexture2D<uint2> WaterEndpointCurrent;
+layout(binding = GBUFFER_BINDING_WATER_ENDPOINT_PREVIOUS)
+Texture2D<uint2> WaterEndpointPrevious;
 layout(rgba32ui, binding = GBUFFER_BINDING_RR_REFLECTION_GUIDE)
 RWTexture2D<uint4> RrReflectionGuide;
 
@@ -16,6 +22,8 @@ static const uint kWaterCloudEndpoint = 2;
 static const uint kWaterEndpointDepthBits = 20;
 static const uint kWaterEndpointDepthMask = (1u << kWaterEndpointDepthBits) - 1;
 static const uint kWaterEndpointBit = 1u;
+static const uint kWaterGuideDominantBit = 2u;
+static const uint kWaterEndpointFlags = kWaterEndpointBit | kWaterGuideDominantBit;
 
 struct WaterOpticalEndpoint
 {
@@ -23,25 +31,6 @@ struct WaterOpticalEndpoint
   float3 previousTarget;
   uint key;
 };
-
-struct WaterOpticalSeed
-{
-  float guideThroughput;
-  float roughness;
-};
-
-WaterOpticalSeed loadWaterOpticalSeed(uint2 pixel, bool transmission)
-{
-  const uint4 data = WaterOpticsCurrent[pixel];
-  const uint seed = transmission ? data.w : data.z;
-  return { f16tof32(seed & 0xfffeu), f16tof32(seed >> 16) };
-}
-
-float waterReflectedGuideRoughness(float surfacePerceptualRoughness, float waterRoughness)
-{
-  const float surfaceRoughness = surfacePerceptualRoughness * surfacePerceptualRoughness;
-  return sqrt(length(float2(surfaceRoughness, waterRoughness)));
-}
 
 uint waterSurfaceEndpointKey(Surface surface)
 {
@@ -53,24 +42,32 @@ uint waterSurfaceEndpointKey(Surface surface)
 
 // Both optical lobes resolve at dense pixel coordinates. The transmitted
 // lobe compares its final throughput after the reflected lobe has finished.
-void resolveWaterReflectionGuide(uint2 pixel, bool transmission, float weight, float depth,
-  float2 motion, bool historyValid, float3 normal, float roughness, float3 albedo, bool sky)
+bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, float weight, float depth,
+  float2 motion, bool historyValid, bool dominantHistory, float3 normal, float roughness, float3 albedo, bool sky)
 {
   if (transmission)
   {
-    if (weight >= abs(asfloat(RrReflectionGuide[pixel].x)))
+    const float reflection = abs(asfloat(RrReflectionGuide[pixel].x & ~kOpticalGuideSameLayerBit));
+    if (weight < reflection)
     {
-      RrReflectionGuide[pixel] = uint4(0);
+      return false;
     }
-    return;
+    RrReflectionGuide[pixel] = uint4(0);
+  }
+  else
+  {
+    if (weight > 0.0f)
+    {
+      const uint packedWeight = asuint(sky ? -weight : weight) & ~kOpticalGuideSameLayerBit;
+      RrReflectionGuide[pixel] = uint4(packedWeight | uint(dominantHistory), asuint(depth),
+        sky ? 0u : sphereDirectionToSnorm2x16(normal), float4x32ToUnorm4x8(float4(albedo, roughness)));
+    }
+    RayReconstructionSpecularMotion[pixel] = historyValid ? motion : float2(-2.0f * cb.camera.resolution.x, 0.0f);
   }
 
-  if (weight > 0.0f)
-  {
-    RrReflectionGuide[pixel] = uint4(asuint(sky ? -weight : weight), asuint(depth),
-      sky ? 0u : sphereDirectionToSnorm2x16(normal), float4x32ToUnorm4x8(float4(albedo, roughness)));
-  }
-  RayReconstructionSpecularMotion[pixel] = historyValid ? motion : float2(-2.0f * cb.camera.resolution.x, 0.0f);
+  const uint2 endpoints = WaterEndpointCurrent[pixel] & ~kWaterGuideDominantBit;
+  WaterEndpointCurrent[pixel] = endpoints | (transmission ? uint2(0, kWaterGuideDominantBit) : uint2(kWaterGuideDominantBit, 0));
+  return true;
 }
 
 float waterOpticalElevation(float3 position)
@@ -78,10 +75,10 @@ float waterOpticalElevation(float3 position)
   return cb.isZUp ? position.z : position.y;
 }
 
-void recordWaterOpticalInterface(uint2 pixel, Surface surface, SurfaceInteraction hit,
+void recordWaterOpticalInterface(uint2 pixel, uint surfaceIndex, Surface surface, SurfaceInteraction hit,
   PolymorphicSurfaceMaterialInteraction material, bool cameraSegment)
 {
-  if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) == 0)
+  if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_INTERFACE) == 0)
   {
     return;
   }
@@ -90,8 +87,10 @@ void recordWaterOpticalInterface(uint2 pixel, Surface surface, SurfaceInteractio
   if (cameraSegment && animated && surface.isStatic && abs(waterOpticalElevation(hit.triangleNormal)) > 0.999f)
   {
     const float height = waterOpticalElevation(hit.position);
-    WaterOpticsCurrent[pixel] = uint4(sphereDirectionToSnorm2x16(material.shadingNormal),
-      asuint(height == 0.0f ? 0.0f : height) ^ 0x80000000u, 0, 0);
+    WaterOpticsCurrent[pixel] = uint2(sphereDirectionToSnorm2x16(material.shadingNormal),
+      asuint(height == 0.0f ? 0.0f : height) ^ 0x80000000u);
+    const float2 lateralNormal = cb.isZUp ? hit.triangleNormal.xy : hit.triangleNormal.xz;
+    WaterSurfaceId[pixel] = all(lateralNormal == 0.0f) ? surfaceIndex : SURFACE_INDEX_INVALID;
   }
 }
 
@@ -100,9 +99,14 @@ float3 waterOpticalRay(float3 incident, float3 normal, bool transmission, float 
   return transmission ? refract(incident, normal, eta) : reflect(incident, normal);
 }
 
-bool waterPreviousNormal(float2 center, uint plane, bool transmission, out float3 normal, out uint4 endpoints)
+bool waterOpticalDirectionMatches(float3 predicted, float3 traced)
 {
-  endpoints = 0;
+  // The direction and the interface normal each use 16-bit octahedral encoding.
+  return length(predicted - traced) <= 0.0003f;
+}
+
+bool waterPreviousNormal(float2 center, uint plane, out float3 normal)
+{
   const float2 pixel = center - 0.5f;
   const int2 corner = int2(floor(pixel));
   if (any(corner < 0) || any(corner + 1 >= int2(cb.camera.resolution)))
@@ -111,10 +115,10 @@ bool waterPreviousNormal(float2 center, uint plane, bool transmission, out float
     return false;
   }
   const float2 f = frac(pixel);
-  const uint4 a = WaterOpticsPrevious[corner];
-  const uint4 b = WaterOpticsPrevious[corner + int2(1, 0)];
-  const uint4 c = WaterOpticsPrevious[corner + int2(0, 1)];
-  const uint4 d = WaterOpticsPrevious[corner + 1];
+  const uint2 a = WaterOpticsPrevious[corner];
+  const uint2 b = WaterOpticsPrevious[corner + int2(1, 0)];
+  const uint2 c = WaterOpticsPrevious[corner + int2(0, 1)];
+  const uint2 d = WaterOpticsPrevious[corner + 1];
   const uint4 keys = uint4(a.y, b.y, c.y, d.y);
   const float height = asfloat(plane ^ 0x80000000u);
   const float heightTolerance = max(1e-4f, abs(height) * 4.76837158e-7f);
@@ -125,17 +129,16 @@ bool waterPreviousNormal(float2 center, uint plane, bool transmission, out float
   }
   normal = normalize(lerp(lerp(snorm2x16ToSphereDirection(a.x), snorm2x16ToSphereDirection(b.x), f.x),
     lerp(snorm2x16ToSphereDirection(c.x), snorm2x16ToSphereDirection(d.x), f.x), f.y));
-  endpoints = transmission ? uint4(a.w, b.w, c.w, d.w) : uint4(a.z, b.z, c.z, d.z);
   return true;
 }
 
 bool waterOpticalResidual(float2 center, uint plane, float3 eye, float3 target, bool distant, bool transmission, float eta,
-  out float2 residual, out uint4 endpoints, out float targetDistance)
+  out float2 residual, out float targetDistance)
 {
   residual = 0;
   targetDistance = 0;
   float3 normal;
-  if (!waterPreviousNormal(center, plane, transmission, normal, endpoints))
+  if (!waterPreviousNormal(center, plane, normal))
   {
     return false;
   }
@@ -163,11 +166,11 @@ bool waterOpticalResidual(float2 center, uint plane, float3 eye, float3 target, 
 }
 
 bool solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing, WaterOpticalEndpoint endpoint, bool transmission, float eta,
-  bool sampledLobe,
-  out float2 motion)
+  out float2 motion, out bool dominantHistory)
 {
   motion = 0;
-  uint4 water = WaterOpticsCurrent[pixel];
+  dominantHistory = false;
+  const uint2 water = WaterOpticsCurrent[pixel];
   const Ray view = rayCreatePrimaryFromPixel(cb.camera, pixel);
   const float height = asfloat(water.y ^ 0x80000000u);
   const float up = waterOpticalElevation(view.direction);
@@ -179,29 +182,20 @@ bool solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing, WaterOpticalEn
   const bool distant = endpoint.key == kWaterSkyEndpoint;
   const float distance = distant ? 0.0f : length(endpoint.currentTarget - current);
   const uint packedEndpoint = (endpoint.key << kWaterEndpointDepthBits) | kWaterEndpointBit |
-    ((asuint(distance) >> (31 - kWaterEndpointDepthBits)) & (kWaterEndpointDepthMask & ~kWaterEndpointBit));
-  if (transmission)
-  {
-    water.w = packedEndpoint;
-  }
-  else
-  {
-    water.z = packedEndpoint;
-  }
-  WaterOpticsCurrent[pixel] = water;
+    ((asuint(distance) >> (31 - kWaterEndpointDepthBits)) & (kWaterEndpointDepthMask & ~kWaterEndpointFlags));
+  uint2 currentEndpoints = WaterEndpointCurrent[pixel];
+  currentEndpoints[transmission ? 1 : 0] = packedEndpoint;
+  WaterEndpointCurrent[pixel] = currentEndpoints;
   if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_HISTORY) == 0)
   {
     return false;
   }
   const float tolerance = max(0.5f * view.spreadAngle, 0.0002f);
   const float3 predicted = waterOpticalRay(view.direction, snorm2x16ToSphereDirection(water.x), transmission, eta);
-  if (!sampledLobe && length(predicted - currentOutgoing) > 2.0f * view.spreadAngle)
+  if (!waterOpticalDirectionMatches(predicted, currentOutgoing))
   {
     return false;
   }
-  // An unbounded sky signal integrates the whole lobe at this pixel. Its
-  // reference direction follows the filtered normal across frames.
-  const float3 previousTarget = distant && sampledLobe ? predicted : endpoint.previousTarget;
   const float3 eye = cameraGetPreviousWorldPosition(cb.camera);
   const float4 clip = mul(cb.camera.prevWorldToProjectionJittered, float4(current - eye, 0.0f));
   if (clip.w <= 0.0f)
@@ -210,9 +204,8 @@ bool solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing, WaterOpticalEn
   }
   float2 center = (clip.xy / clip.w * float2(0.5f, -0.5f) + 0.5f) * float2(cb.camera.resolution);
   float2 error;
-  uint4 endpoints;
   float targetDistance;
-  if (!waterOpticalResidual(center, water.y, eye, previousTarget, distant, transmission, eta, error, endpoints, targetDistance))
+  if (!waterOpticalResidual(center, water.y, eye, endpoint.previousTarget, distant, transmission, eta, error, targetDistance))
   {
     return false;
   }
@@ -220,10 +213,9 @@ bool solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing, WaterOpticalEn
   for (uint i = 0; i < 2 && length(error) > tolerance; i++)
   {
     float2 dx, dy;
-    uint4 ignoredEndpoints;
     float ignoredDistance;
-    if (!waterOpticalResidual(center + float2(1, 0), water.y, eye, previousTarget, distant, transmission, eta, dx, ignoredEndpoints, ignoredDistance) ||
-        !waterOpticalResidual(center + float2(0, 1), water.y, eye, previousTarget, distant, transmission, eta, dy, ignoredEndpoints, ignoredDistance))
+    if (!waterOpticalResidual(center + float2(1, 0), water.y, eye, endpoint.previousTarget, distant, transmission, eta, dx, ignoredDistance) ||
+        !waterOpticalResidual(center + float2(0, 1), water.y, eye, endpoint.previousTarget, distant, transmission, eta, dy, ignoredDistance))
     {
       return false;
     }
@@ -235,21 +227,31 @@ bool solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing, WaterOpticalEn
       return false;
     }
     center -= float2(error.x * dy.y - error.y * dy.x, dx.x * error.y - dx.y * error.x) / determinant;
-    if (!waterOpticalResidual(center, water.y, eye, previousTarget, distant, transmission, eta, error, endpoints, targetDistance))
+    if (!waterOpticalResidual(center, water.y, eye, endpoint.previousTarget, distant, transmission, eta, error, targetDistance))
     {
       return false;
     }
   }
   // The normal solve can find a ray in front of an occluder. Accept history
   // only when its interpolation footprint also observes the expected endpoint.
-  if (length(error) > tolerance || any((endpoints & kWaterEndpointBit) == 0) ||
+  if (length(error) > tolerance)
+  {
+    return false;
+  }
+  const int2 corner = int2(floor(center - 0.5f));
+  const uint channel = transmission ? 1u : 0u;
+  const uint4 endpoints = uint4(WaterEndpointPrevious[corner][channel],
+    WaterEndpointPrevious[corner + int2(1, 0)][channel],
+    WaterEndpointPrevious[corner + int2(0, 1)][channel],
+    WaterEndpointPrevious[corner + 1][channel]);
+  if (any((endpoints & kWaterEndpointBit) == 0) ||
       any((endpoints >> kWaterEndpointDepthBits) != endpoint.key))
   {
     return false;
   }
   if (!distant)
   {
-    const float4 depths = asfloat((endpoints & (kWaterEndpointDepthMask & ~kWaterEndpointBit)) << (31 - kWaterEndpointDepthBits));
+    const float4 depths = asfloat((endpoints & (kWaterEndpointDepthMask & ~kWaterEndpointFlags)) << (31 - kWaterEndpointDepthBits));
     const float2 fraction = frac(center - 0.5f);
     const float previousDistance = lerp(lerp(depths.x, depths.y, fraction.x),
       lerp(depths.z, depths.w, fraction.x), fraction.y);
@@ -271,5 +273,6 @@ bool solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing, WaterOpticalEn
     return false;
   }
   motion = cameraCalcMotionVectorPixel(cb.camera, currentClip.xy / currentClip.w, previousClip.xy / previousClip.w);
+  dominantHistory = all((endpoints & kWaterGuideDominantBit) != 0);
   return validRRSpecularMotion(motion);
 }
