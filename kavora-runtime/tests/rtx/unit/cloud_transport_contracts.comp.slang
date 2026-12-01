@@ -84,11 +84,22 @@ void columnCoordinates(uint index : SV_DispatchThreadID)
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void pixelSample(uint index : SV_DispatchThreadID)
+void forwardScatterSampling(uint index : SV_DispatchThreadID)
 {
   if (index >= Count) return;
-  const uint3 sample = uint3(Inputs[index].xyz);
-  Results[index] = cloudPixelSampleOffset(sample.xy, sample.z).xxxx;
+  float u = Inputs[index].x;
+  const float alpha = Inputs[index].y;
+  const float delta = 0.25f;
+  float transmission = 1;
+  CloudSourceSample sample = {};
+  for (uint i = 0; i < 12; ++i)
+  {
+    const float collision = transmission * (1.0f - exp(-delta));
+    const float beam = exp(-3.0f) * delta / collision;
+    selectCloudSource(sample, u, float3(beam, 1, 0), collision, lerp(collision, delta, alpha), false);
+    transmission *= exp(-delta);
+  }
+  Results[index] = float4(sample.position.xy * (sample.mass * sample.signedWeight), 0, 0);
 }
 
 [shader("compute")]
@@ -295,13 +306,12 @@ void viewTransmissionSplits(uint index : SV_DispatchThreadID)
   const float3 direction = Directions[index].xyz;
   const float split = Directions[index].w;
   const float2 shell = cloudLayerInterval(Clouds, ray.xyz, direction, ray.w, 0, 0);
-  const float offset = cloudViewSampleOffset(direction);
   CloudOpacityProbe first = {};
   CloudOpacityProbe second = {};
   marchCloudView(Clouds, ray.xyz, direction, 0, shell, float2(shell.x, split), Clouds.viewAngularFootprint,
-    Sampler2DArray<float4>(Weather), Sampler3D<float4>(Base), Sampler3D<float4>(Detail), first, offset);
+    Sampler2DArray<float4>(Weather), Sampler3D<float4>(Base), Sampler3D<float4>(Detail), first);
   marchCloudView(Clouds, ray.xyz, direction, 0, shell, float2(split, shell.y), Clouds.viewAngularFootprint,
-    Sampler2DArray<float4>(Weather), Sampler3D<float4>(Base), Sampler3D<float4>(Detail), second, offset);
+    Sampler2DArray<float4>(Weather), Sampler3D<float4>(Base), Sampler3D<float4>(Detail), second);
   Results[index] = float4(1.0f - first.moments.y, 1.0f - second.moments.y, 0, 0);
 }
 
@@ -323,7 +333,7 @@ void distantCloudSequence(uint index : SV_DispatchThreadID)
   const Sampler3D<float4> detail = Sampler3D<float4>(Detail);
   CloudOpacityProbe sample = {};
   marchCloudView(args, origin, direction, 0, shell, float2(begin, shell.y), args.viewAngularFootprint,
-    weather, base, detail, sample, 0.5f);
+    weather, base, detail, sample);
   const float oldDepth = length * cloudLayerExtinction(args, origin + direction * (begin + length * 0.5f), 0,
     weather, base, detail);
   const uint steps = uint(ceil(length / 20.0f));

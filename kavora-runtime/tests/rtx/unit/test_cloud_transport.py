@@ -84,14 +84,19 @@ class Probe:
         return output.to_numpy().view(np.float32).reshape(-1, 4)
 
 
-def check_pixel_samples(probe):
-    inputs = [(x, 37, frame, 0) for x in range(3) for frame in range(16)]
-    offsets = probe.run("pixelSample", inputs)[:, 0].reshape(3, 16)
-    assert np.all((offsets >= 0) & (offsets < 1))
-    for samples in offsets:
-        np.testing.assert_array_equal(np.sort((samples * 16).astype(int)), np.arange(16))
-    assert not np.array_equal(offsets[0], offsets[1])
-    print("PASS pixel samples cover every quadrature stratum with distinct pixel scrambles")
+def check_forward_sampling(probe):
+    n = 65536
+    u = (np.arange(n) + .5) / n
+    values = []
+    for mix in (0., .5, 1.):
+        inputs = np.column_stack((u, np.full(n, mix), np.zeros((n, 2))))
+        values.append(probe.run("forwardScatterSampling", inputs)[:, :2])
+    for estimate in values:
+        np.testing.assert_allclose(estimate.mean(axis=0, dtype=np.float64),
+                                   [3 * np.exp(-3), 1 - np.exp(-3)], atol=.003)
+    assert np.std(values[0][:, 0]) > .05
+    assert np.ptp(values[2][:, 0]) < 1e-6
+    print("PASS collinear beam and uniform diffuse integrals for all three source proposals")
 
 
 def check_neural_angle_grid(probe):
@@ -476,7 +481,7 @@ def main():
     args = parser.parse_args()
     device = spy.Device(type=spy.DeviceType.vulkan, compiler_options=OPTIONS)
     probe = Probe(device)
-    check_pixel_samples(probe)
+    check_forward_sampling(probe)
     check_neural_angle_grid(probe)
     check_neural_beam_curve(probe)
     check_air_skylight(probe)

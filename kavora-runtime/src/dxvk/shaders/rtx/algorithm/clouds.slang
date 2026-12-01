@@ -8,7 +8,6 @@ import "rtx/algorithm/cloud_scattering.slang";
 import "rtx/algorithm/cloud_lighting_cache.slang";
 import "rtx/algorithm/cloud_neural_scattering.slang";
 #include "rtx/pass/cloud_noise.h"
-#include "rtx/utility/cloud_noise.slangh"
 
 static const float kFloatMax = 3.402823466e+38f;
 
@@ -235,18 +234,6 @@ public CloudRayGrid createCloudViewGrid(CloudArgs args, float2 interval, float3 
   return createCloudRayGrid(interval, texel * toRayDistance, angularFootprint * toRayDistance, float(args.highSteps));
 }
 
-[ForceInline]
-public float cloudViewSampleOffset(float3 direction)
-{
-  // The same ray must reuse its strata when a prefix or cached tail clips it.
-  return cloudNoiseUnit(cloudNoiseHash(asuint(direction), kCloudNoiseSeed));
-}
-
-public float cloudPixelSampleOffset(uint2 pixel, uint frame)
-{
-  return cloudNoiseUnit(reversebits(frame) ^ cloudNoiseHash(uint3(pixel, 0), kCloudNoiseSeed));
-}
-
 public interface ICloudViewIntegral
 {
   [mutating] void add<let Column : bool>(CloudArgs args, float3 position, float sigma, float begin, float end);
@@ -254,7 +241,7 @@ public interface ICloudViewIntegral
 };
 
 void marchCloudGrid<Integral : ICloudViewIntegral, let Column : bool>(CloudArgs args, float3 origin, float3 direction,
-  uint layer, CloudRayGrid grid, float2 range, float angularFootprint, float offset,
+  uint layer, CloudRayGrid grid, float2 range, float angularFootprint,
   Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, inout Integral integral)
 {
   if (range.y <= grid.interval.x || range.x >= grid.interval.y)
@@ -284,7 +271,9 @@ void marchCloudGrid<Integral : ICloudViewIntegral, let Column : bool>(CloudArgs 
     {
       const float4 nodes = float4(0.069431844f, 0.330009478f, 0.669990522f, 0.930568156f);
       const float4 weights = float4(0.173927423f, 0.326072577f, 0.326072577f, 0.173927423f);
-      const float fraction = Column ? nodes[i] : offset;
+      // Extinction multiplies the full HDR background, including a visible
+      // celestial disk. Integrate the band-limited density at fixed ray nodes.
+      const float fraction = Column ? nodes[i] : 0.5f;
       const float weight = Column ? weights[i] : 1.0f;
       const float distance = bounds.x + fraction * span;
       const float cone = angularFootprint * distance;
@@ -295,7 +284,7 @@ void marchCloudGrid<Integral : ICloudViewIntegral, let Column : bool>(CloudArgs 
     }
     if (mass > 0)
     {
-      const float distance = bounds.x + span * (Column ? moment / mass : offset);
+      const float distance = bounds.x + span * (Column ? moment / mass : 0.5f);
       integral.add<Column>(args, origin + direction * distance, extinction * mass, begin, end);
       if (integral.opaque())
       {
@@ -308,8 +297,7 @@ void marchCloudGrid<Integral : ICloudViewIntegral, let Column : bool>(CloudArgs 
 // Both grids belong to the full shell arc. Endpoints clip cells without moving their samples.
 public void marchCloudView<Integral : ICloudViewIntegral>(CloudArgs args, float3 origin, float3 direction,
   uint layer, float2 interval, float2 range, float angularFootprint,
-  Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, inout Integral integral,
-  float lowLayerOffset)
+  Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, inout Integral integral)
 {
   if (range.y <= range.x)
   {
@@ -320,13 +308,13 @@ public void marchCloudView<Integral : ICloudViewIntegral>(CloudArgs args, float3
   {
     const CloudRayGrid grid = createCloudViewGrid(args, float2(interval.x, split), direction, angularFootprint, layer);
     marchCloudGrid<Integral, false>(args, origin, direction, layer, grid, range, angularFootprint,
-      layer == 0 ? lowLayerOffset : 0.5f, weather, base, detail, integral);
+      weather, base, detail, integral);
   }
   if (range.y > split && !integral.opaque())
   {
     const CloudRayGrid grid = createCloudRayGrid(float2(split, interval.y), 0.5f * args.shapeScale, 0, 12);
     marchCloudGrid<Integral, true>(args, origin, direction, layer, grid, range, angularFootprint,
-      0.5f, weather, base, detail, integral);
+      weather, base, detail, integral);
   }
 }
 
@@ -362,7 +350,7 @@ public float cloudTransmittance(CloudArgs args, float3 origin, float3 direction,
       const float2 interval = cloudLayerInterval(args, origin, direction,
         min(atmosphereEnd, cloudHemisphereEnd(args, origin, direction)), layer, segment);
       marchCloudView(args, origin, direction, layer, interval, float2(interval.x, min(interval.y, distance)),
-        args.viewAngularFootprint, weatherSampler, baseSampler, detailSampler, integral, cloudViewSampleOffset(direction));
+        args.viewAngularFootprint, weatherSampler, baseSampler, detailSampler, integral);
       if (integral.opaque())
       {
         return integral.value;

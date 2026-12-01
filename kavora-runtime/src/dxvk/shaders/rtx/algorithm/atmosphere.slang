@@ -710,7 +710,7 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
 };
 
 public AtmosphereSegment integrateAtmosphereWithHaze<Haze : IAtmosphereHaze, let CanSampleCloudScattering : bool>(
-  VolumeArgs args, Haze haze, float cloudSampleOffset,
+  VolumeArgs args, Haze haze,
   Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, CloudLightingCache cloudLighting,
   AtmosphereRay ray, float rangeBegin, float rangeEnd, float3 cloudAmbient, AirTables airTables,
   out FogScatterSample fogScattering,
@@ -750,11 +750,12 @@ public AtmosphereSegment integrateAtmosphereWithHaze<Haze : IAtmosphereHaze, let
       const float end = min(rangeEnd, interval.y);
       nextCloudStart = end;
       const uint layer = nearest / 2;
-      CloudViewTransfer<CanSampleCloudScattering> cloud = CloudViewTransfer<CanSampleCloudScattering>(layer, cloudAmbient,
+      CloudViewTransfer<CanSampleCloudScattering> cloud = CloudViewTransfer<CanSampleCloudScattering>(args.clouds, layer,
+        float2(nearestStart, end), cloudAmbient,
         cloudLighting, ray.cloudPhase, weather, base, detail, scatteringQuantile + float(nearest) * 0.472135955f,
         sampleCloudScattering);
       marchCloudView(args.clouds, ray.origin, ray.direction, layer, interval, float2(nearestStart, end),
-        ray.cloudAngularFootprint, weather, base, detail, cloud, cloudSampleOffset);
+        ray.cloudAngularFootprint, weather, base, detail, cloud);
       if (cloud.moments.y == 0.0f)
       {
         continue;
@@ -778,13 +779,13 @@ public AtmosphereSegment integrateAtmosphereWithHaze<Haze : IAtmosphereHaze, let
 }
 
 public AtmosphereSegment integrateAtmosphereWithHaze<Haze : IAtmosphereHaze, let CanSampleCloudScattering : bool>(
-  VolumeArgs args, Haze haze, float cloudSampleOffset,
+  VolumeArgs args, Haze haze,
   Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, CloudLightingCache cloudLighting,
   AtmosphereRay ray, float rangeBegin, float rangeEnd, float3 cloudAmbient, AirTables airTables,
   bool sampleCloudScattering = false, float scatteringQuantile = 0)
 {
   FogScatterSample unused;
-  return integrateAtmosphereWithHaze<Haze, CanSampleCloudScattering>(args, haze, cloudSampleOffset,
+  return integrateAtmosphereWithHaze<Haze, CanSampleCloudScattering>(args, haze,
     weather, base, detail, cloudLighting, ray, rangeBegin, rangeEnd, cloudAmbient, airTables,
     unused, sampleCloudScattering, scatteringQuantile);
 }
@@ -795,7 +796,7 @@ public AtmosphereSegment integrateAtmosphereRange<Fog : IAtmosphereFog, FogRadia
   AtmosphereRay ray, float rangeBegin, float rangeEnd, float3 cloudAmbient, AirTables airTables)
 {
   return integrateAtmosphereWithHaze<IntegratedAtmosphereHaze<Fog, FogRadiance, Visibility>, false>(
-    args, IntegratedAtmosphereHaze<Fog, FogRadiance, Visibility>(fogRadiance, args, ray, rangeEnd, airTables), cloudViewSampleOffset(ray.direction),
+    args, IntegratedAtmosphereHaze<Fog, FogRadiance, Visibility>(fogRadiance, args, ray, rangeEnd, airTables),
     weather, base, detail, cloudLighting, ray, rangeBegin, rangeEnd, cloudAmbient, airTables);
 }
 

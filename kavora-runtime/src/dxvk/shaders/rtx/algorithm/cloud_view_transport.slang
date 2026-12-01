@@ -42,27 +42,35 @@ public float2 cloudCellMoments(float extinction, float begin, float length, floa
   return float2((begin * opacity + localMoment) / max(maxDistance, 1e-6f), opacity);
 }
 
-// The sign selects the source evaluation for the retained near or far sample.
-void selectCloudSource(inout float4 reservoir, inout float u, float3 position, float weight, bool column)
+public struct CloudSourceSample
 {
-  if (weight <= 0.0f)
+  public float3 position;
+  public float mass;
+  // The sign selects the detailed or far-field incident-radiance evaluation.
+  public float signedWeight;
+};
+
+public void selectCloudSource(inout CloudSourceSample sample, inout float u, float3 position,
+  float opticalWeight, float proposal, bool column)
+{
+  if (proposal <= 0.0f)
   {
     return;
   }
-  const float previous = abs(reservoir.w);
-  const float total = previous + weight;
-  const float threshold = u * total;
+  const float previous = sample.mass;
+  sample.mass += proposal;
+  const float threshold = u * sample.mass;
   // Remap the part of [0,1) that led to this choice. The next step still
   // sees a uniform variate conditional on the retained sample.
-  if (threshold < weight || previous == 0.0f)
+  if (threshold < proposal || previous == 0.0f)
   {
-    u = min(threshold / weight, 0.99999994f);
-    reservoir = float4(position, column ? -total : total);
+    u = min(threshold / proposal, 0.99999994f);
+    sample.position = position;
+    sample.signedWeight = (column ? -opticalWeight : opticalWeight) / proposal;
   }
   else
   {
-    u = min((threshold - weight) / previous, 0.99999994f);
-    reservoir.w = reservoir.w < 0.0f ? -total : total;
+    u = min((threshold - proposal) / previous, 0.99999994f);
   }
 }
 
@@ -82,12 +90,11 @@ public struct CloudViewTransfer<let CanSampleScattering : bool> : ICloudViewInte
 
   float4 quantile;
   bool sampleScattering;
-  float4 source0;
-  float4 source1;
-  float4 source2;
-  float4 source3;
+  float2 interval;
+  float beamFraction;
+  CloudSourceSample source0, source1, source2, source3;
 
-  public __init(uint layer, float3 ambient, CloudLightingCache lighting,
+  public __init(CloudArgs args, uint layer, float2 range, float3 ambient, CloudLightingCache lighting,
     CloudRayPhase phase, Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail,
     float scatteringQuantile, bool sampleScattering)
   {
@@ -103,10 +110,24 @@ public struct CloudViewTransfer<let CanSampleScattering : bool> : ICloudViewInte
     this.moments = 0;
     this.quantile = frac(scatteringQuantile + float4(0.0f, 0.6180339887f, 0.2360679775f, 0.8541019662f));
     this.sampleScattering = sampleScattering;
-    this.source0 = 0;
-    this.source1 = 0;
-    this.source2 = 0;
-    this.source3 = 0;
+    this.interval = float2(range.x, rcp(range.y - range.x));
+    this.beamFraction = 0;
+    if (CanSampleScattering && sampleScattering)
+    {
+      // Relative to an isotropic source, only the forward excess benefits
+      // from the collinear beam proposal. The mixing weight changes PDFs only.
+      [unroll]
+      for (uint light = 0; light < 2; ++light)
+      {
+        const float relative = 12.56637061f * phase.phase[light][layer];
+        const float alignment = saturate(dot(phase.viewDirection, args.lights[light].directionToLight));
+        this.beamFraction = max(this.beamFraction, alignment * (1.0f - rcp(max(1.0f, relative))));
+      }
+    }
+    this.source0 = {};
+    this.source1 = {};
+    this.source2 = {};
+    this.source3 = {};
   }
 
   float3 incident(CloudArgs args, float3 position, bool column)
@@ -124,10 +145,10 @@ public struct CloudViewTransfer<let CanSampleScattering : bool> : ICloudViewInte
     [loop]
     for (uint i = 0; i < 4; ++i)
     {
-      const float4 source = i == 0 ? source0 : i == 1 ? source1 : i == 2 ? source2 : source3;
-      if (source.w != 0.0f)
+      const CloudSourceSample source = i == 0 ? source0 : i == 1 ? source1 : i == 2 ? source2 : source3;
+      if (source.mass > 0.0f)
       {
-        result += abs(source.w) * incident(args, source.xyz, source.w < 0.0f);
+        result += (source.mass * abs(source.signedWeight)) * incident(args, source.position, source.signedWeight < 0.0f);
       }
     }
     return args.albedo * result;
@@ -141,14 +162,19 @@ public struct CloudViewTransfer<let CanSampleScattering : bool> : ICloudViewInte
     const float weight = transmission * cell.y;
     if (CanSampleScattering && sampleScattering)
     {
-      // Near and far grids share the same four strata. Thin intervals retain
-      // a sample at their full integrated weight even if they never fill a stratum.
-      switch (min(uint(4.0f * moments.y), 3u))
+      // For collinear camera and sunlight T_camera(s)*T_sun(s) is constant:
+      // each unit of optical depth then contributes equally to single scattering.
+      // Retain the collision-weight proposal for diffuse light. Both proposals
+      // use the original camera integral weight when evaluating the selected cell.
+      const float proposal = lerp(weight, sigma * span, beamFraction);
+      const float distanceFraction = saturate((begin - interval.x) * interval.y);
+      const float stratum = lerp(moments.y, distanceFraction, beamFraction);
+      switch (min(uint(4.0f * stratum), 3u))
       {
-        case 0: selectCloudSource(source0, quantile.x, position, weight, Column); break;
-        case 1: selectCloudSource(source1, quantile.y, position, weight, Column); break;
-        case 2: selectCloudSource(source2, quantile.z, position, weight, Column); break;
-        default: selectCloudSource(source3, quantile.w, position, weight, Column); break;
+        case 0: selectCloudSource(source0, quantile.x, position, weight, proposal, Column); break;
+        case 1: selectCloudSource(source1, quantile.y, position, weight, proposal, Column); break;
+        case 2: selectCloudSource(source2, quantile.z, position, weight, proposal, Column); break;
+        default: selectCloudSource(source3, quantile.w, position, weight, proposal, Column); break;
       }
     }
     else

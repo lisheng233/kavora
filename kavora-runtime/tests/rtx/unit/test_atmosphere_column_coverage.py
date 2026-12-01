@@ -29,7 +29,7 @@ class AtmosphereColumnCoverage(unittest.TestCase):
         self.assertIn("loadAtmosphereEndpoint(pixel)", shader)
         self.assertIn("storePrimaryAtmosphere(pixel, transfer)", shader)
         self.assertIn("float2(pixel) + 0.5f", shader)
-        self.assertIn("cloudPixelSampleOffset(pixel, cb.frameIdx)", shader)
+        self.assertIn("cloudScatteringQuantile(pixel, cb.frameIdx)", shader)
 
 
 if __name__ == "__main__":
