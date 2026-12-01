@@ -641,7 +641,7 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
     grid.air = { ray.airInterval };
     grid.fogRadianceSupport = CollectFogLighting ? ray.fogInterval :
       (ray.fogInterval.y > ray.fogInterval.x ? fogRadiance.support(args, ray.origin, ray.direction) : float2(0));
-    grid.fogAmbient = fogRadiance.ambient(args);
+    grid.fogAmbient = CollectFogLighting ? args.ambientRadiance : fogRadiance.ambient(args);
     const float airEnd = min(endpoint, ray.airInterval.y);
     grid.airOpticalDepth = {};
     if (airEnd > ray.airInterval.x)

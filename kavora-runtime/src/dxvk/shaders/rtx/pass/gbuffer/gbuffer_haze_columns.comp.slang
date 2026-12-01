@@ -95,7 +95,6 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
   const float mediaEnd = max(air.y, fog.y);
   const float end = sky ? mediaEnd : min(mediaEnd, scene.y);
   const AirTables airTables = sceneAirTables(volume.air, LinearWrapSampler);
-  prepareDirectFog<SceneAtmosphereFog, SceneAirVisibility>(volume, airTables, ray, end, cb.enableDLSSRR);
   const float finiteNear = scene.x == floatMax ? 0.0f : min(scene.x, end);
   const float finiteFar = scene.x == floatMax ? end : min(scene.y, end);
   // Keep scene depths, the fog boundaries and depth samples through the air.
@@ -103,8 +102,8 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
   float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS] = { finiteNear, finiteFar, fog.x, fog.y,
     lerp(air.x, air.y, 0.03125f), lerp(air.x, air.y, 0.125f), lerp(air.x, air.y, 0.5f), end };
   sortHazeDepths(depths, end);
-  let haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility>(
-    NeuralFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg), volume, ray, end, airTables);
+  let haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, ClearFogRadiance, SceneAirVisibility, true>(
+    {}, volume, ray, end, airTables);
   const uint base = hazeColumnOffset(column);
   FogScatterReservoir reservoir = {};
   uint scatterRng = asuint(ray.lightingSampleOffset) ^ 0x70f18abbu;

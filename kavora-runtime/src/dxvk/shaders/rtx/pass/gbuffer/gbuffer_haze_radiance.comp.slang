@@ -1,12 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "rtx/pass/common_bindings.slangh"
 #include "rtx/pass/gbuffer/primary_haze_cache.slangh"
-#include "rtx/algorithm/volume_nrc_inference.slangh"
-
-layout(binding = GBUFFER_BINDING_VOLUME_NRC_WEIGHTS)
-ByteAddressBuffer Weights;
-layout(binding = GBUFFER_BINDING_VOLUME_NRC_ENCODING)
-Sampler3D<float2> Encoding;
+#include "rtx/pass/gbuffer/fog_lighting.slangh"
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -25,8 +20,7 @@ void main(uint2 column : SV_DispatchThreadID)
   }
   const Ray ray = hazeColumnCameraRay(column, stride);
   const float3 position = ray.origin + ray.direction * sample.distance;
-  const SphericalHarmonic incident = volumeNrcIncident(Weights, Encoding, cb.volumeArgs, position);
-  const float3 radiance = sample.weight * incident.evaluateHenyeyGreenstein(ray.direction, cb.volumeArgs.volumetricFogAnisotropy);
+  const float3 radiance = sample.weight * resolveFogLighting(position, ray.direction);
   [unroll]
   for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS; ++i)
   {
