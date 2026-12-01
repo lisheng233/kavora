@@ -16,68 +16,56 @@ import "rtx/algorithm/clouds.slang";
 import "rtx/algorithm/cloud_sky.slang";
 import "rtx/algorithm/fog_radiance_cache.slang";
 
-// The cached tail starts on a sphere about the camera. Project the new
-// direction through the nearest remaining cloud shell, and bound the error
-// at the ends of the cached cloud range by the bilinear sampling footprint.
-bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float distance, uint volumeHint,
-  out float begin, out float2 uv, out float2 depthProjection, out float3 cacheDirection)
+void addCloudSkyTap(CloudArgs clouds, float3 direction, float3 queryDirection, float normalizedAlong,
+  float weight, inout AtmosphereSegment tail)
+{
+  const float2 uv = cloudSkyUv(clouds, direction);
+  const float4 radiance = CloudSkySampler.SampleLevel(float3(uv, kCloudSkyTailRadianceLayer), 0);
+  const float4 transmittance = CloudSkySampler.SampleLevel(float3(uv, kCloudSkyTailTransmittanceLayer), 0);
+  tail.radiance += weight * radiance.xyz;
+  tail.transmittance += weight * transmittance.xyz;
+  if (clouds.enable)
+  {
+    const float high = CloudSkySampler.SampleLevel(float3(uv, kCloudSkyIrradianceLayer), 0).w;
+    tail.cloudMoments += weight * cloudSkyRayMoments(transmittance.w, radiance.w, high,
+      dot(direction, queryDirection), normalizedAlong);
+  }
+}
+
+bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float filterRadius,
+  out float begin, out AtmosphereSegment tail)
 {
   begin = 0;
-  uv = 0;
-  depthProjection = 0;
-  cacheDirection = 0;
-  if (distance != floatMax || volumeHint != 0
-      || !ray.hasCloud)
+  tail = {};
+  if (!ray.hasCloud && !volume.air.enable)
   {
     return false;
   }
-  const float3 relative = ray.origin - cameraGetWorldPosition(cb.camera);
-  const float along = dot(relative, ray.direction);
-  const float3 lateral = relative - along * ray.direction;
-  const float lateralSquared = dot(lateral, lateral);
-  const float radius = cloudSkyTailStart(volume);
-  const float cutSquared = radius * radius - lateralSquared;
-  if (cutSquared <= 0)
+  const float3 camera = cameraGetWorldPosition(cb.camera);
+  const float blend = EnvironmentFootprint.filterWeight(filterRadius);
+  float3 cacheDirection;
+  if (!projectCloudSkyTail(volume, camera, ray.origin, ray.direction, ray.endpoint, ray.volumeHint,
+      ray.fogInterval.y, ray.airInterval, blend > 0.0f ? filterRadius : 0.0f, begin, cacheDirection))
   {
     return false;
   }
-  begin = sqrt(cutSquared) - along;
-  if (begin <= 0 || ray.fogInterval.y > begin)
+  const float scale = cloudMaxViewDistance(volume.clouds);
+  const float along = dot(ray.origin - camera, ray.direction) / scale;
+  if (blend < 1.0f)
   {
-    return false;
+    addCloudSkyTap(volume.clouds, cacheDirection, ray.direction, along, 1.0f - blend, tail);
   }
-  float2 firstCloud = floatMax;
-  float lastCloud = begin;
-  [unroll]
-  for (uint i = 0; i < 4; i++)
+  if (blend > 0.0f)
   {
-    const float end = ray.cloudIntervals[i].y;
-    const float start = max(ray.cloudIntervals[i].x, begin);
-    if (end > start)
+    const EnvironmentFootprint footprint = EnvironmentFootprint(cacheDirection, filterRadius);
+    [unroll]
+    for (uint tap = 0; tap < 4; tap++)
     {
-      if (start < firstCloud.x)
-      {
-        firstCloud = float2(start, end);
-      }
-      lastCloud = max(lastCloud, end);
+      addCloudSkyTap(volume.clouds, footprint.directionAt(cacheDirection, tap), ray.direction, along, 0.25f * blend, tail);
     }
   }
-  if (firstCloud.y <= firstCloud.x)
-  {
-    return false;
-  }
-  const float focus = 0.5f * (firstCloud.x + firstCloud.y);
-  const float inverseFocus = rcp(focus + along);
-  const float error = max(rcp(firstCloud.x + along) - inverseFocus, inverseFocus - rcp(lastCloud + along));
-  const float footprint = 2.0f * kCloudSkyTexelAngle;
-  if (lateralSquared * error * error > footprint * footprint)
-  {
-    return false;
-  }
-  cacheDirection = normalize(lateral + (focus + along) * ray.direction);
-  uv = cloudSkyUv(volume.clouds, cacheDirection);
-  depthProjection = float2(dot(cacheDirection, ray.direction), along / cloudMaxViewDistance(volume.clouds));
-  return true;
+
+  return cloudSkyMomentsFit(tail.cloudMoments, scale, begin, ray.cloudIntervals);
 }
 
 AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog : bool>(float3 origin, float3 direction,
@@ -92,11 +80,8 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
     distance, volumeHint, cloudAngularFootprint, lightingOffset);
   const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(volume.clouds) : float3(0);
   float cachedBegin;
-  float2 cachedUV;
-  float2 cachedDepthProjection;
-  float3 cachedDirection;
-  const bool useTail = findSharedAtmosphereTail(volume, ray, distance, volumeHint,
-    cachedBegin, cachedUV, cachedDepthProjection, cachedDirection);
+  AtmosphereSegment tail;
+  const bool useTail = findSharedAtmosphereTail(volume, ray, cloudAngularFootprint, cachedBegin, tail);
   const float end = useTail ? cachedBegin : distance;
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
   const CloudLightingCache lighting = sceneCloudLightingCache();
@@ -128,28 +113,6 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
   // cached cloud moments here could attribute motion to a cloud behind it.
   if (useTail && any(transfer.transmittance >= kOpaqueCloudTransmittance))
   {
-    float4 radiance = CloudSkySampler.SampleLevel(float3(cachedUV, kCloudSkyTailRadianceLayer), 0);
-    float4 transmittance = CloudSkySampler.SampleLevel(float3(cachedUV, kCloudSkyTailTransmittanceLayer), 0);
-    const float blend = EnvironmentFootprint.filterWeight(cloudAngularFootprint);
-    if (blend > 0)
-    {
-      const EnvironmentFootprint footprint = EnvironmentFootprint(cachedDirection, cloudAngularFootprint);
-      float4 filteredRadiance = 0;
-      float4 filteredTransmittance = 0;
-      [unroll]
-      for (uint tap = 0; tap < 4; tap++)
-      {
-        const float2 uv = cloudSkyUv(volume.clouds, footprint.directionAt(cachedDirection, tap));
-        filteredRadiance += CloudSkySampler.SampleLevel(float3(uv, kCloudSkyTailRadianceLayer), 0);
-        filteredTransmittance += CloudSkySampler.SampleLevel(float3(uv, kCloudSkyTailTransmittanceLayer), 0);
-      }
-      radiance = lerp(radiance, 0.25f * filteredRadiance, blend);
-      transmittance = lerp(transmittance, 0.25f * filteredTransmittance, blend);
-    }
-    const float firstMoment = max(0.0f, transmittance.w * cachedDepthProjection.x - radiance.w * cachedDepthProjection.y);
-    const float centroid = firstMoment * cloudMaxViewDistance(volume.clouds) / max(radiance.w, 1e-8f);
-    const uint layer = cloudLayerAt(volume.clouds, origin + direction * centroid);
-    AtmosphereSegment tail = { radiance.xyz, transmittance.xyz, float3(firstMoment, radiance.w, float(layer) * radiance.w) };
     transfer = composeAtmosphereSegments(transfer, tail);
   }
   return transfer;

@@ -5,6 +5,7 @@
 Requires numpy and slangpy. Software Vulkan is sufficient; this test does not
 validate game presentation or temporal reconstruction quality.
 """
+import argparse
 from pathlib import Path
 
 import numpy as np
@@ -16,16 +17,21 @@ SHADERS = HERE.parents[2] / "src/dxvk/shaders"
 MAX_DISTANCE = 96000.0
 
 
-def run(device, entry, inputs):
+def run(device, entry, inputs, directions=None, camera_height=0.0):
     inputs = np.asarray(inputs, dtype=np.float32).reshape(-1, 4)
     program = device.load_program("atmosphere_moment_contracts.comp.slang", [entry])
     kernel = device.create_compute_kernel(program)
     output = device.create_buffer(element_count=len(inputs), struct_size=16,
                                   usage=spy.BufferUsage.unordered_access)
-    kernel.dispatch(thread_count=[len(inputs), 1, 1], vars={
+    bindings = {
         "Inputs": device.create_buffer(data=inputs, usage=spy.BufferUsage.shader_resource),
         "Results": output, "Count": len(inputs), "MaxDistance": MAX_DISTANCE,
-    })
+    }
+    if directions is not None:
+        bindings["Directions"] = device.create_buffer(data=np.asarray(directions, dtype=np.float32),
+                                                     usage=spy.BufferUsage.shader_resource)
+        bindings["CameraHeight"] = camera_height
+    kernel.dispatch(thread_count=[len(inputs), 1, 1], vars=bindings)
     return output.to_numpy().view(np.float32).reshape(-1, 4)
 
 
@@ -48,8 +54,95 @@ def reference(cells):
     return np.asarray(expected)
 
 
+def sphere_exit(altitude, elevation, shell_height):
+    # Double-precision positive root in a spherical atmosphere with metre units.
+    radial = 6360000 + altitude
+    b = radial * np.sin(elevation)
+    c = (altitude - shell_height) * (2 * 6360000 + altitude + shell_height)
+    return -b + np.sqrt(b * b - c)
+
+
+def check_sky_tail(device):
+    camera_height, water_height = 68.0, 64.0
+    angles = np.radians(np.arange(2, 90, 2))
+    d = np.column_stack((np.cos(angles), np.sin(angles), 0 * angles, 0 * angles))
+    origins = np.column_stack(((camera_height - water_height) / np.tan(angles),
+                               np.full_like(angles, water_height), 0 * angles, np.full_like(angles, 5)))
+    rows = run(device, "skyTailGeometry", origins, d, camera_height)
+    shared = rows[:, 3] == 1
+    assert shared[angles >= np.radians(20)].all() and not shared[0]
+    begin, camera_split, fog_end = rows[shared, :3].T
+    camera = np.array([0, camera_height, 0])
+    point = origins[shared, :3] - camera + begin[:, None] * d[shared, :3]
+    depth = np.linalg.norm(point, axis=1)
+    assert np.all(begin >= fog_end)
+    np.testing.assert_allclose(camera_split, depth, atol=1.8, rtol=3e-4)
+    np.testing.assert_allclose(np.linalg.norm(point / depth[:, None] - d[shared, :3], axis=1),
+                               0, atol=np.pi / 192)
+
+    # Reconstruct the actual two latitude taps. This homogeneous, chromatic air
+    # column has an analytic transfer independent of the Slang quadrature.
+    cached_elevation = np.arcsin(point[:, 1] / depth)
+    row = (0.5 - cached_elevation / np.pi) * 192 - 0.5
+    lo = np.floor(row)
+    fraction = (row - lo)[:, None]
+    air_extinction = np.array([3e-6, 8e-6, 1.5e-5])
+
+    def tail_transmission(texel):
+        elevation = (0.5 - (texel + 0.5) / 192) * np.pi
+        length = sphere_exit(camera_height, elevation, 100000) - sphere_exit(camera_height, elevation, 2000)
+        return np.exp(-length[:, None] * air_extinction)
+
+    tail_t = (1 - fraction) * tail_transmission(lo) + fraction * tail_transmission(lo + 1)
+    full_air = sphere_exit(water_height, angles[shared], 100000)[:, None]
+    # The optical column includes horizontal displacement from the camera subpoint.
+    x = origins[shared, 0]
+    b = x * d[shared, 0] + (6360000 + water_height) * d[shared, 1]
+    c = x * x + (water_height - 100000) * (2 * 6360000 + water_height + 100000)
+    full_air[:, 0] = -b + np.sqrt(b * b - c)
+    reference_tail = np.exp(-(full_air - begin[:, None]) * air_extinction)
+    fog_extinction = 2e-4
+    local_t = np.exp(-begin[:, None] * (fog_extinction + air_extinction))
+    local_s = (0.3 * fog_extinction + 0.8 * air_extinction) / (fog_extinction + air_extinction) * (1 - local_t)
+    np.testing.assert_allclose(local_t * tail_t, local_t * reference_tail, atol=0.002, rtol=0.005)
+    np.testing.assert_allclose(local_s + local_t * 0.8 * (1 - tail_t),
+                               local_s + local_t * 0.8 * (1 - reference_tail), atol=0.002)
+
+    def check_cases(height, cases):
+        inputs, directions, expected = [], [], []
+        for x, z, degrees, flags, cone, accept in cases:
+            angle = np.radians(degrees)
+            inputs.append((x, height, z, flags))
+            directions.append((np.cos(angle), np.sin(angle), 0, cone))
+            expected.append(accept)
+        values = run(device, "skyTailGeometry", inputs, directions, height)
+        np.testing.assert_array_equal(values[:, 3], expected)
+        return values
+
+    # Each row exercises either a genuine terminal miss or a distinct local boundary.
+    check_cases(68, [(0, 0, 45, 5, 0, 1), (0, 0, 45, 13, 0, 0), (0, 0, 45, 21, 0, 0),
+                     (0, 220, 45, 5, 0, 0), (0, 0, 20, 5, 0.20, 0),
+                     (0, 0, -90, 5, 0, 0), (0, 0, -3.5, 4, 0, 0), (0, 0, -45, 4, 0, 1),
+                     (250, 0, 0, 6, 0, 1), (1100, 0, 0, 6, 0, 0), (1600, 0, 0, 6, 0, 0)])
+    check_cases(2064, [(0, 0, 60, 5, 0, 1), (0, 0, -0.25, 5, 0, 0)])
+    check_cases(101000, [(0, 0, -60, 4, 0, 0)])
+
+    opacity, high, low_depth, high_depth = 0.8, 0.3, 2500, 7900
+    moment = ((opacity - high) * low_depth + high * high_depth) / MAX_DISTANCE
+    inputs = [(moment, opacity, high, 150 / MAX_DISTANCE)] * 4 + [(0, 0, 0, 0)]
+    support = [(1, 1, 1100, 0.9999), (1, 0, 1100, 0.9999), (0, 1, 1100, 0.9999),
+               (1, 1, 8000, 0.9999), (0, 0, 1100, 1)]
+    values = run(device, "skyTailMoments", inputs, support)
+    np.testing.assert_array_equal(values[:, 3], [1, 0, 0, 0, 1])
+    np.testing.assert_allclose(values[0, :3], [moment * 0.9999 - opacity * 150 / MAX_DISTANCE, opacity, high])
+    print(f"PASS shared sky: {shared.sum()}/{len(angles)} sea reflections, chromatic transfer, boundary and moment checks")
+
+
 def main():
-    device = spy.Device(type=spy.DeviceType.vulkan, compiler_options={
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device", choices=("cpu", "vulkan"), default="vulkan")
+    args = parser.parse_args()
+    device = spy.Device(type=getattr(spy.DeviceType, args.device), compiler_options={
         "include_paths": [str(HERE), str(SHADERS)], "defines": {"__SLANG__": "1"},
     })
     cells = np.asarray([(extinction, begin, length, 1)
@@ -94,6 +187,7 @@ def main():
     assert np.all(values[:, 3] <= np.ceil((MAX_DISTANCE - begin) / grids[:, 1]) + 1)
     assert np.all(values[:, 3] <= 160)
     print(f"PASS bounded cloud ray grid: {len(grids)} full/prefix/tail integrations through 96 km, at most 160 cells")
+    check_sky_tail(device)
 
 
 if __name__ == "__main__":

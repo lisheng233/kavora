@@ -3,11 +3,72 @@
 import "rtx/algorithm/atmosphere.slang";
 import "rtx/algorithm/cloud_view_transport.slang";
 import "rtx/algorithm/clouds.slang";
+import "rtx/algorithm/cloud_sky.slang";
+import "rtx/algorithm/air_medium.slang";
+import "rtx/algorithm/fog_medium.slang";
+import "rtx/pass/volume_parameters.slang";
 
 StructuredBuffer<float4> Inputs;
+StructuredBuffer<float4> Directions;
 RWStructuredBuffer<float4> Results;
 uint Count;
 float MaxDistance;
+float CameraHeight;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void skyTailGeometry(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count)
+  {
+    return;
+  }
+  const float4 input = Inputs[index];
+  const float4 ray = Directions[index];
+  const uint flags = uint(input.w);
+  const float maximum = 3.402823466e+38f;
+  VolumeArgs volume = {};
+  volume.enable = (flags & 3) != 0;
+  volume.enableAtmosphere = (flags & 1) != 0;
+  volume.maxAttenuationDistanceForNoAtmosphere = 500.0f;
+  volume.planetCenter = float3(0, -6360000, 0);
+  volume.atmosphereRadiusSquared = 6362000.0f * 6362000.0f;
+  volume.air.enable = (flags & 4) != 0;
+  volume.air.up = float3(0, 1, 0);
+  volume.air.innerRadius = 6348.0f;
+  volume.air.lowerDepth = 12.0f;
+  volume.air.atmosphereHeight = 112.0f;
+  volume.air.worldToKilometers = 0.001f;
+  volume.clouds.shapeScale = 1000.0f;
+  const float3 camera = float3(0, CameraHeight, 0);
+  float2 fog;
+  const bool hasFog = fogInterval(volume, input.xyz, ray.xyz, maximum, fog);
+  const float fogEnd = hasFog ? fog.y : 0.0f;
+  float begin;
+  float3 direction;
+  const bool shared = projectCloudSkyTail(volume, camera, input.xyz, ray.xyz,
+    (flags & 8) ? 60000.0f : maximum, flags & 16, fogEnd, airInterval(volume.air, input.xyz, ray.xyz), ray.w,
+    begin, direction);
+  Results[index] = float4(begin, cloudSkyTailStart(volume, camera, direction), fogEnd, float(shared));
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void skyTailMoments(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count)
+  {
+    return;
+  }
+  const float4 input = Inputs[index];
+  const float4 support = Directions[index];
+  const float2 intervals[4] = {
+    support.x * float2(1400, 3400), float2(0),
+    support.y * float2(5100, 5500), support.y * float2(7000, 9000)
+  };
+  const float3 moments = cloudSkyRayMoments(input.x, input.y, input.z, support.w, input.w);
+  Results[index] = float4(moments, float(cloudSkyMomentsFit(moments, MaxDistance, support.z, intervals)));
+}
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
