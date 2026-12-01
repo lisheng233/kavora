@@ -380,14 +380,24 @@ public struct FogScatterReservoir
   }
 };
 
-struct FogScatterEstimate
+public struct FogScatterEstimate
 {
+  float quantile;
   float sumWeight;
   float2 segment;
   float3 extinction;
   float3 normalizedScattering;
 
-  [mutating] void add(float2 range, float3 stepExtinction, float3 scattering, float3 integral, inout uint rng)
+  public __init(float quantile)
+  {
+    this.quantile = quantile;
+    sumWeight = 0.0f;
+    segment = 0;
+    extinction = 0;
+    normalizedScattering = 0;
+  }
+
+  [mutating] void add(float2 range, float3 stepExtinction, float3 scattering, float3 integral)
   {
     const float3 contribution = scattering * integral;
     const float weight = max(contribution.x, max(contribution.y, contribution.z));
@@ -395,22 +405,31 @@ struct FogScatterEstimate
     {
       return;
     }
-    sumWeight += weight;
-    if (nextOpticalRandom(rng) * sumWeight < weight)
+    const float total = sumWeight + weight;
+    const float threshold = quantile * total;
+    // The residual is uniform conditional on the retained interval. Reuse it
+    // to sample inside that interval after the ray has established its mass.
+    if (threshold < weight || sumWeight == 0.0f)
     {
+      quantile = min(threshold / weight, 0.99999994f);
       segment = range;
       extinction = stepExtinction;
       normalizedScattering = scattering / weight;
     }
+    else
+    {
+      quantile = min((threshold - weight) / sumWeight, 0.99999994f);
+    }
+    sumWeight = total;
   }
 
-  FogScatterSample sample(float u)
+  public FogScatterSample sample()
   {
     if (sumWeight <= 0.0f)
     {
       return {};
     }
-    const OpticalSample sample = sampleOpticalInterval(extinction, segment.y - segment.x, u);
+    const OpticalSample sample = sampleOpticalInterval(extinction, segment.y - segment.x, quantile);
     return { sumWeight * normalizedScattering * sample.weight, segment.x + sample.distance };
   }
 };
@@ -428,13 +447,11 @@ struct HazeRayGrid
 // resolves shadow boundaries independently from the smooth lighting samples.
 AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLightVisibility, let CollectFogLighting : bool>(VolumeArgs args,
   HazeRayGrid grid, AtmosphereRay ray, float rangeBegin, float rangeEnd, AirTables airTables,
-  out FogScatterSample sample)
+  float3 prefixTransmission, inout FogScatterEstimate fogEstimate)
 {
   AtmosphereSegment result = emptyAtmosphereSegment();
   const float3 origin = ray.origin;
   const float3 direction = ray.direction;
-  FogScatterEstimate fogEstimate = {};
-  uint fogRng = asuint(ray.lightingSampleOffset) ^ asuint(rangeBegin);
   const FogTransportGrid fogGrid = grid.fog;
   const AirRayGrid airGrid = grid.air;
   const float2 fog = fogGrid.range;
@@ -539,7 +556,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
               volumeSourceIntegral(extinction.y, span, transmittance.y),
               volumeSourceIntegral(extinction.z, span, transmittance.z));
           }
-          fogEstimate.add(supported, extinction, atStart * fogMedium.scattering, supportedIntegral, fogRng);
+          fogEstimate.add(supported, extinction, prefixTransmission * atStart * fogMedium.scattering, supportedIntegral);
         }
       }
       if (!CollectFogLighting && ray.sampleDirectFog)
@@ -598,7 +615,6 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
       result.transmittance *= stepTransmittance;
       if (all(result.transmittance < kOpaqueCloudTransmittance))
       {
-        sample = fogEstimate.sample(nextOpticalRandom(fogRng));
         return result;
       }
       previous = next;
@@ -618,7 +634,6 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
     }
     intervalBegin = intervalEnd;
   }
-  sample = fogEstimate.sample(nextOpticalRandom(fogRng));
   return result;
 }
 
@@ -652,15 +667,19 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
   }
 
   public AtmosphereSegment collect(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,
-    out FogScatterSample sample)
+    float3 prefixTransmission, inout FogScatterEstimate estimate)
   {
-    return integrateHazeRange<Fog, Visibility, CollectFogLighting>(args, grid, ray, begin, end, airTables, sample);
+    return integrateHazeRange<Fog, Visibility, CollectFogLighting>(args, grid, ray, begin, end, airTables,
+      prefixTransmission, estimate);
   }
 
   public AtmosphereSegment range(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,
     out FogScatterSample sample)
   {
-    AtmosphereSegment result = collect(args, ray, begin, end, airTables, sample);
+    uint rng = asuint(ray.lightingSampleOffset) ^ asuint(begin);
+    FogScatterEstimate estimate = FogScatterEstimate(nextOpticalRandom(rng));
+    AtmosphereSegment result = collect(args, ray, begin, end, airTables, 1.0f.xxx, estimate);
+    sample = estimate.sample();
     if (!CollectFogLighting && any(sample.weight > 0))
     {
       const float3 position = ray.origin + ray.direction * sample.distance;

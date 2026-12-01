@@ -105,8 +105,7 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
   let haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, ClearFogRadiance, SceneAirVisibility, true>(
     {}, volume, ray, end, airTables);
   const uint base = hazeColumnOffset(column);
-  FogScatterReservoir reservoir = {};
-  uint scatterRng = asuint(ray.lightingSampleOffset) ^ 0x70f18abbu;
+  FogScatterEstimate estimate = FogScatterEstimate(ray.lightingSampleOffset);
   AtmosphereSegment prefix = emptyAtmosphereSegment();
   float previous = 0;
   for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS; ++i)
@@ -114,15 +113,13 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
     const float next = depths[i];
     if (next > previous)
     {
-      FogScatterSample sample;
-      const AtmosphereSegment interval = haze.collect(volume, ray, previous, next, airTables, sample);
-      reservoir.add(sample, prefix.transmittance, scatterRng);
+      const AtmosphereSegment interval = haze.collect(volume, ray, previous, next, airTables, prefix.transmittance, estimate);
       prefix = composeAtmosphereSegments(prefix, interval);
     }
     storeHazePrefix(base + i * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS, next, prefix);
     previous = next;
   }
-  storeHazeScatterQuery(base, reservoir.result());
+  storeHazeScatterQuery(base, estimate.sample());
 }
 
 [shader("compute")]
