@@ -95,7 +95,7 @@ public float cloudHemisphereEnd(CloudArgs args, float3 origin, float3 direction)
 }
 
 // A grazing ray can cross a shell twice with clear air between the two intervals.
-float4 cloudLayerIntervals(CloudArgs args, float3 origin, float3 direction, float distance, uint layer)
+public float4 cloudLayerIntervals(CloudArgs args, float3 origin, float3 direction, float distance, uint layer)
 {
   if (!cloudLayerEnabled(args, layer))
   {

@@ -86,8 +86,8 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
   const VolumeArgs volume = cb.volumeArgs;
   const uint2 lightingPixel = CameraRadiance ? cameraPixel : getDispatchRaysIndex().xy;
   const float lightingOffset = volumeLightingSampleOffset(lightingPixel, cb.frameIdx);
-  AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, origin, direction,
-    volumeHint, cloudAngularFootprint, lightingOffset);
+  const AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, origin, direction,
+    distance, volumeHint, cloudAngularFootprint, lightingOffset);
   const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(volume.clouds) : float3(0);
   float cachedBegin;
   float2 cachedUV;
@@ -99,17 +99,33 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
   const CloudLightingCache lighting = sceneCloudLightingCache();
   const bool sampled = CameraRadiance && cb.enableDLSSRR;
-  prepareDirectFog<SceneAtmosphereFog, SceneAirVisibility>(volume, air, ray, end, sampled);
   CloudCameraSamples samples = {};
   if (sampled && ray.hasCloud)
   {
     samples = CloudCameraSamples(cameraPixel, cb.frameIdx);
   }
   const NeuralFogRadiance fog = NeuralFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg);
-  typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, DeferFog>;
+  typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true>;
   AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, CameraRadiance>(volume, Haze(fog, volume, ray, end, air), cloudViewSampleOffset(direction),
     CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, end, ambient, air,
     fogScattering, sampled, samples.seed, samples.scramble);
+  if (any(fogScattering.weight > 0))
+  {
+    // The reservoir already includes extinction, scattering and the complete view prefix.
+    const float3 position = origin + direction * fogScattering.distance;
+    transfer.radiance += fogScattering.weight
+      * sampleFogDirectLight<SceneAtmosphereFog, SceneAirVisibility>(volume, air, ray, position);
+    const float2 support = fog.support(volume, origin, direction);
+    if (fogScattering.distance < support.x || fogScattering.distance >= support.y)
+    {
+      fogScattering = {};
+    }
+    else if (!DeferFog)
+    {
+      transfer.radiance += fogScattering.weight * fog.incident(volume, position, direction, volumeHint);
+      fogScattering = {};
+    }
+  }
   // An opaque prefix has already reached the integral's cutoff. Appending the
   // cached cloud moments here could attribute motion to a cloud behind it.
   if (useTail && any(transfer.transmittance >= kOpaqueCloudTransmittance))

@@ -51,7 +51,7 @@ void main(uint2 invocation : SV_DispatchThreadID)
 
   const Ray cameraRay = rayCreatePrimaryFromPixel(cb.camera, pixel);
   const AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(cb.volumeArgs, CloudPhaseSampler,
-    cameraRay.origin, cameraRay.direction);
+    cameraRay.origin, cameraRay.direction, endpoint);
   const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(cb.volumeArgs.clouds) : float3(0);
   const float sampleOffset = cloudPixelSampleOffset(pixel, cb.frameIdx);
   const AirTables air = sceneAirTables(cb.volumeArgs.air, LinearWrapSampler);

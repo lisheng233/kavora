@@ -31,7 +31,7 @@ void main(uint2 pixel : SV_DispatchThreadID)
   const float3 direction = cloudSkyDirection((float2(pixel) + 0.5f) / float2(extent), volume.clouds.up);
   const float3 origin = cameraGetWorldPosition(cb.camera);
   const AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(volume, CloudPhaseSampler, origin, direction,
-    0, kCloudSkyTexelAngle, volumeLightingSampleOffset(pixel, cb.frameIdx));
+    floatMax, 0, kCloudSkyTexelAngle, volumeLightingSampleOffset(pixel, cb.frameIdx));
   const float split = cloudSkyTailStart(volume);
   const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(volume.clouds) : float3(0);
   const CloudLightingCache lighting = sceneCloudLightingCache();
