@@ -44,12 +44,23 @@ public float2 cloudCellMoments(float extinction, float begin, float length, floa
   return float2((begin * opacity + localMoment) / max(maxDistance, 1e-6f), opacity);
 }
 
+// The sign selects the source evaluation for the retained near or far sample.
+float4 selectCloudSource(float4 reservoir, float3 position, float weight, float u, bool column)
+{
+  const float total = abs(reservoir.w) + weight;
+  if (u * total < weight)
+  {
+    return float4(position, column ? -total : total);
+  }
+  return float4(reservoir.xyz, reservoir.w < 0.0f ? -total : total);
+}
+
 public struct CloudViewTransfer<let SampleScattering : bool> : ICloudViewIntegral
 {
-  public float3 radiance;
   public float transmission;
   public float2 moments;
 
+  float3 radiance;
   uint layer;
   float3 ambient;
   CloudLightingCache lighting;
@@ -60,10 +71,11 @@ public struct CloudViewTransfer<let SampleScattering : bool> : ICloudViewIntegra
 
   uint seed;
   uint sampleIndex;
-  uint stratum;
   float scramble;
-  float scatteringWeight;
-  float3 scatteringPosition;
+  float4 source0;
+  float4 source1;
+  float4 source2;
+  float4 source3;
 
   public __init(uint layer, float3 ambient, CloudLightingCache lighting,
     CloudRayPhase phase, Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail,
@@ -81,24 +93,35 @@ public struct CloudViewTransfer<let SampleScattering : bool> : ICloudViewIntegra
     this.moments = 0;
     this.seed = seed;
     this.sampleIndex = 0;
-    this.stratum = 0;
     this.scramble = scramble;
-    this.scatteringWeight = 0;
-    this.scatteringPosition = 0;
+    this.source0 = 0;
+    this.source1 = 0;
+    this.source2 = 0;
+    this.source3 = 0;
   }
 
-  float3 incident<let Column : bool>(CloudArgs args, float3 position)
+  float3 incident(CloudArgs args, float3 position, bool column)
   {
-    return cloudIncidentRadiance<Column>(args, position, layer, ambient, weather, base, detail, lighting, phase);
+    return cloudIncidentRadiance(args, position, layer, ambient, weather, base, detail, lighting, phase, column);
   }
 
-  [mutating] public void finishGrid<let Column : bool>(CloudArgs args)
+  public float3 scatteredRadiance(CloudArgs args)
   {
-    if (SampleScattering && scatteringWeight > 0.0f)
+    if (!SampleScattering)
     {
-      radiance += (args.albedo * scatteringWeight) * incident<Column>(args, scatteringPosition);
-      scatteringWeight = 0;
+      return radiance;
     }
+    float3 result = 0;
+    [loop]
+    for (uint i = 0; i < 4; ++i)
+    {
+      const float4 source = i == 0 ? source0 : i == 1 ? source1 : i == 2 ? source2 : source3;
+      if (source.w != 0.0f)
+      {
+        result += abs(source.w) * incident(args, source.xyz, source.w < 0.0f);
+      }
+    }
+    return args.albedo * result;
   }
 
   [mutating] public void add<let Column : bool>(CloudArgs args, float3 position, float sigma, float begin, float end)
@@ -109,24 +132,20 @@ public struct CloudViewTransfer<let SampleScattering : bool> : ICloudViewIntegra
     const float weight = transmission * cell.y;
     if (SampleScattering)
     {
-      const uint nextStratum = min(uint(4.0f * moments.y), 3u);
-      if (nextStratum != stratum)
-      {
-        finishGrid<Column>(args);
-        stratum = nextStratum;
-      }
-      // One weighted sample per occupied opacity stratum. Its full weight
-      // preserves the expected radiance even when a thin cloud fills only part of a stratum.
-      scatteringWeight += weight;
+      // Near and far grids share the same four strata. Thin intervals retain
+      // a sample at their full integrated weight even if they never fill a stratum.
       const float u = frac(scramble + cloudNoiseUnit(cloudNoiseHash(uint3(sampleIndex++, 0, 0), seed)));
-      if (u * scatteringWeight < weight)
+      switch (min(uint(4.0f * moments.y), 3u))
       {
-        scatteringPosition = position;
+        case 0: source0 = selectCloudSource(source0, position, weight, u, Column); break;
+        case 1: source1 = selectCloudSource(source1, position, weight, u, Column); break;
+        case 2: source2 = selectCloudSource(source2, position, weight, u, Column); break;
+        default: source3 = selectCloudSource(source3, position, weight, u, Column); break;
       }
     }
     else
     {
-      radiance += transmission * (args.albedo * cell.y) * incident<Column>(args, position);
+      radiance += transmission * (args.albedo * cell.y) * incident(args, position, Column);
     }
     transmission *= stepTransmission;
     moments = composeCloudMoments(moments, cell);
