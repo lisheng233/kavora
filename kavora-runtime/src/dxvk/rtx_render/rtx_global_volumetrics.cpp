@@ -608,7 +608,7 @@ namespace dxvk {
       const Vector3 extinction(-std::log(t.x) / distance, -std::log(t.y) / distance, -std::log(t.z) / distance);
       volumeArgs.waterExtinction = extinction;
       volumeArgs.waterAnisotropy = waterAnisotropy();
-      volumeArgs.waterScattering = extinction * clamp(waterSingleScatteringAlbedo(), Vector3(0), Vector3(1));
+      volumeArgs.waterScattering = extinction * clamp(waterSingleScatteringAlbedo(), Vector3(0.0f), Vector3(1.0f));
     }
     volumeArgs.fogIntegrationMode = std::min(fogIntegrationMode(), 1u);
     volumeArgs.fogIntegrationPixelStride = std::clamp(fogIntegrationPixelStride(), 2u, 32u);
