@@ -55,6 +55,8 @@ namespace dxvk {
 
   constexpr VkAccessFlags kScratchAccess = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR |
     VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+  constexpr VkPipelineStageFlags kTraversalStages = VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR |
+    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
 
   AccelManager::AccelManager(DxvkDevice* device)
     : CommonDeviceObject(device)
@@ -1923,16 +1925,12 @@ namespace dxvk {
 
     ScopedGpuProfileZone(ctx, "buildTLAS");
 
-    // Four barriers in one:
-    // Accel build bit - to protect from BLAS builds
-    // Transfer bit - to protect from updateBuffer in prepareSceneData
-    // Compute bit - to protect from GPU PointInstancer culling writes to instance, surface, and material buffers
-    // RT shader read - make compute writes to surface/material buffers visible to ray tracing passes
-    // TLAS builds also read and write the scratch allocation used by the BLAS builds.
+    // Consume BLAS builds, instance uploads and point-instancer writes. Finish
+    // traversal of previous frames before rebuilding a reused TLAS in place.
     ctx->emitMemoryBarrier(0,
-      VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-      VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-      VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+      VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_TRANSFER_BIT | kTraversalStages,
+      kScratchAccess | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+      VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | kTraversalStages,
       kScratchAccess | VK_ACCESS_SHADER_READ_BIT);
 
     for (auto&& blas : m_blasPool) {
@@ -1950,10 +1948,11 @@ namespace dxvk {
       internalBuildTlas<Tlas::SSS>(ctx, totalScratchSize);
     }
 
+    // Publish the rebuilt TLAS to TraceRay and inline RayQuery consumers.
     ctx->emitMemoryBarrier(0,
       VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
       VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
-      VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+      VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | kTraversalStages,
       kScratchAccess);
 
     // Release the scratch memory so it can be reused by rest of the frame.
@@ -2014,7 +2013,8 @@ namespace dxvk {
     if (tlas.accelStructure == nullptr || sizeInfo.accelerationStructureSize > tlas.accelStructure->info().size) {
       ScopedGpuProfileZone(ctx, "buildTLAS_createAccelStructure");
       DxvkBufferCreateInfo info;
-      info.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+      info.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
       info.stages = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
       info.access = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
       info.size = sizeInfo.accelerationStructureSize;
