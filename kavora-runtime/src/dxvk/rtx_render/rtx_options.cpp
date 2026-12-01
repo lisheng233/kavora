@@ -524,7 +524,6 @@ namespace dxvk {
 
     assert(graphicsPreset() != GraphicsPreset::Auto);
 
-    RtxGlobalVolumetrics& volumetrics = device->getCommon()->metaGlobalVolumetrics();
 
     // Clear the previous graphics preset's FG override before applying opt-in defaults.
     {
@@ -549,7 +548,6 @@ namespace dxvk {
       common->metaComposite().enableStochasticAlphaBlend.setDeferred(true);
       postFx.enable.setDeferred(true);
 
-      volumetrics.setQualityLevel(RtxGlobalVolumetrics::Ultra);
       applyIndirectPreset(NeuralRadianceCache::QualityPreset::Ultra, SpatiallyHashedRadianceCache::QualityPreset::Ultra);
       applySparseRenderingPreset(0.357f, 0.69f, true);
 
@@ -570,7 +568,6 @@ namespace dxvk {
       russianRouletteMaxContinueProbability.setDeferred(0.9f);
       russianRoulette1stBounceMinContinueProbability.setDeferred(0.6f);
 
-      volumetrics.setQualityLevel(RtxGlobalVolumetrics::High);
       applyIndirectPreset(NeuralRadianceCache::QualityPreset::High, SpatiallyHashedRadianceCache::QualityPreset::High);
       applySparseRenderingPreset(0.228f, 0.83f, true);
 
@@ -582,7 +579,6 @@ namespace dxvk {
       russianRouletteMaxContinueProbability.setDeferred(0.7f);
       russianRoulette1stBounceMinContinueProbability.setDeferred(0.4f);
 
-      volumetrics.setQualityLevel(RtxGlobalVolumetrics::Medium);
       applyIndirectPreset(NeuralRadianceCache::QualityPreset::Medium, SpatiallyHashedRadianceCache::QualityPreset::Medium);
       applySparseRenderingPreset(0.125f, 0.83f, false);
     } else if (graphicsPreset() == GraphicsPreset::Low) {
@@ -593,7 +589,6 @@ namespace dxvk {
       russianRouletteMaxContinueProbability.setDeferred(0.7f);
       russianRoulette1stBounceMinContinueProbability.setDeferred(0.4f);
 
-      volumetrics.setQualityLevel(RtxGlobalVolumetrics::Low);
       applyIndirectPreset(NeuralRadianceCache::QualityPreset::Medium, SpatiallyHashedRadianceCache::QualityPreset::Medium);
       applySparseRenderingPreset(0.1f, 0.91f, false);
 
