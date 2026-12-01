@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: MIT */
+#pragma once
+
+#include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
+#include "rtx/algorithm/volume_nrc_inference.slangh"
+
+layout(binding = GBUFFER_BINDING_VOLUME_SKY_SAMPLES)
+Texture2D<float4> FogSkySamples;
+
+float3 evaluateFogSky(float4 projectedPhase)
+{
+  const SphericalHarmonic sky = volumeSkyMoments(FogSkySamples);
+  return sky.evaluateHenyeyGreenstein(projectedPhase);
+}

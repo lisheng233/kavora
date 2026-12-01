@@ -9,6 +9,7 @@
 #include "rtx/algorithm/environment_radiance.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
 #include "rtx/algorithm/cloud_camera_samples.slangh"
+#include "rtx/pass/gbuffer/fog_sky.slangh"
 #include "rtx/utility/noise.slangh"
 import "rtx/concept/camera/camera.slang";
 import "rtx/algorithm/clouds.slang";
@@ -112,9 +113,15 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
     const float3 position = origin + direction * fogScattering.distance;
     transfer.radiance += fogScattering.weight
       * sampleFogDirectLight<SceneAtmosphereFog, SceneAirVisibility>(volume, air, direction, position);
-    if (fogRadianceContains(volume, position))
+    const float coverage = fogRadianceCoverage(volume, position);
+    if (coverage > 0.0f)
     {
       transfer.radiance += fogScattering.weight * fog.incident(volume, position, direction, volumeHint);
+    }
+    if (coverage < 1.0f)
+    {
+      const float4 phase = projectFogPhase(volume.volumetricFogAnisotropy, direction);
+      transfer.radiance += fogScattering.weight * (1.0f - coverage) * evaluateFogSky(phase);
     }
     fogScattering = {};
   }

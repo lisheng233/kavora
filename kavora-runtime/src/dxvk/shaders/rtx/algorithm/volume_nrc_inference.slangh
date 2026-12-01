@@ -3,7 +3,16 @@
 
 import "rtx/algorithm/volume_nrc_network.slang";
 #include "rtx/concept/light/spherical_harmonics.slangh"
+#include "rtx/pass/volumetrics/volume_sky_sampling.h"
 #include "rtx/utility/common.slangh"
+
+SphericalHarmonic volumeSkyMoments(Texture2D<float4> sky)
+{
+  SphericalHarmonic incident = SphericalHarmonic::create();
+  incident.setY(sky[uint2(0, VOLUME_SKY_MOMENTS_ROW)]);
+  incident.setCoCg(sky[uint2(1, VOLUME_SKY_MOMENTS_ROW)].xy);
+  return incident;
+}
 
 SphericalHarmonic volumeNrcIncident(ByteAddressBuffer weights, Sampler3D<float2> encoding,
   VolumeArgs volume, float3 position)

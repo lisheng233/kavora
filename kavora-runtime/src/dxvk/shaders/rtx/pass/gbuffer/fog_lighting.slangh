@@ -8,7 +8,7 @@ import "rtx/algorithm/fog_radiance_cache.slang";
 #define AIR_SHADOW_HAS_GEOMETRY
 #include "rtx/algorithm/scene_air_shadow.slangh"
 #undef AIR_SHADOW_HAS_GEOMETRY
-#include "rtx/algorithm/volume_nrc_inference.slangh"
+#include "rtx/pass/gbuffer/fog_sky.slangh"
 
 layout(binding = GBUFFER_BINDING_LINEAR_WRAP_SAMPLER)
 SamplerState LinearWrapSampler;
@@ -22,10 +22,17 @@ float3 resolveFogLighting(float3 position, float3 direction)
   const VolumeArgs volume = cb.volumeArgs;
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
   float3 incident = sampleFogDirectLight<SceneAtmosphereFog, SceneAirVisibility>(volume, air, direction, position);
-  if (fogRadianceContains(volume, position))
+  const float coverage = fogRadianceCoverage(volume, position);
+  const float4 phase = projectFogPhase(volume.volumetricFogAnisotropy, direction);
+  if (coverage > 0.0f)
   {
     const SphericalHarmonic indirect = volumeNrcIncident(FogWeights, FogEncoding, volume, position);
-    incident += indirect.evaluateHenyeyGreenstein(direction, volume.volumetricFogAnisotropy);
+    incident += coverage * indirect.evaluateHenyeyGreenstein(phase);
+  }
+  if (coverage < 1.0f)
+  {
+    // The sky bank includes cloud transport and excludes the celestial disk.
+    incident += (1.0f - coverage) * evaluateFogSky(phase);
   }
   return incident;
 }

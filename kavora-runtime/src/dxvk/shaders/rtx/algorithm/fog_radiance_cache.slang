@@ -62,11 +62,17 @@ public float4 projectFogPhase(float anisotropy, float3 direction)
   return float4(anisotropy.xxx, 1.0f) * phase.evalShBasis(direction);
 }
 
-public bool fogRadianceContains(VolumeArgs args, float3 position)
+public float fogRadianceCoverage(VolumeArgs args, float3 position)
 {
   const VolumeNrcGrid grid = VolumeNrcGrid(VOLUME_NRC_LEVELS - 1, args.fogSceneOrigin, args.fogCacheCamera);
-  const float3 offset = position - grid.sceneBase;
-  return all(offset > 0) && all(offset < float3(volumeNrcBrickCount) * grid.brickSize);
+  const float3 probes = grid.probeCoordinates(position);
+  const float3 edge = min(probes, float3(volumeNrcProbeCount) - probes);
+  return saturate(0.5f * min(edge.x, min(edge.y, edge.z)));
+}
+
+public bool fogRadianceContains(VolumeArgs args, float3 position)
+{
+  return fogRadianceCoverage(args, position) > 0.0f;
 }
 
 public float2 fogRadianceInterval(VolumeArgs args, float3 origin, float3 direction)
