@@ -18,6 +18,30 @@ float CameraHeight;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
+void cameraCloudPhase(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count) return;
+  const float4 input = Inputs[index], other = Directions[index];
+  const float weight = cloudBackgroundPhaseWeight(float4(0, 0, 1, other.x), input.xyz, other.y);
+  const CloudDensityPhase phase = cloudCameraDensityPhase(uint(other.z), uint(input.w), weight);
+  const CloudRayGrid grid = createCloudRayGrid(float2(0, 8), 1, 0, 8);
+  float2 full = 0, prefix = 0, tail = 0;
+  for (uint i = 0; i < grid.cells; i++)
+  {
+    const float begin = grid.boundary(i), end = grid.boundary(i + 1);
+    // A continuous density at the stride frequency has unit total optical depth for every row.
+    const float sigma = 0.125f * (1.0f + 0.3f * cos(6.283185307f * (grid.sampleAt(i, phase.node(i)) + other.w)));
+    const float cut = clamp(3.37f, begin, end);
+    full = composeCloudMoments(full, cloudCellMoments(sigma, begin, end - begin, 8));
+    prefix = composeCloudMoments(prefix, cloudCellMoments(sigma, begin, cut - begin, 8));
+    tail = composeCloudMoments(tail, cloudCellMoments(sigma, cut, end - cut, 8));
+  }
+  const float2 joined = composeCloudMoments(prefix, tail);
+  Results[index] = float4(CameraHeight > 0 ? phase.node(0) : weight, -log(1.0f - full.y), joined - full);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
 void opticalSkyPixel(uint index : SV_DispatchThreadID)
 {
   if (index >= Count)

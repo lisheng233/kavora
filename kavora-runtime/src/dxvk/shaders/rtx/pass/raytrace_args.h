@@ -113,6 +113,10 @@ struct DomeLightArgs {
   uint boundaryTextureIndex;
   uint backgroundBoundaryTextureIndex;
   uint textureIndex;
+
+  // World-space support of projected visible backgrounds, including the dome's bilinear filter.
+  // xyz is a unit axis and w a chord radius. Zero is empty, (0,0,0,2) covers the sphere.
+  vec4 projectedBackgrounds[2];
 };
 
 struct SssArgs {

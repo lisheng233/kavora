@@ -62,7 +62,44 @@ def sphere_exit(altitude, elevation, shell_height):
     return -b + np.sqrt(b * b - c)
 
 
+def check_camera_cloud_phase(device):
+    # The visible texture is a projected rectangle. Its corners can be many times wider
+    # than the analytic illuminant. Include bilinear panorama support and a whole pixel.
+    shear = np.array([[.15, .04, 0], [0, .08, 0], [.01, -.02, 1.]])
+    corners = np.array([(x, y, 1.) for x in (-1, 1) for y in (-1, 1)]) @ shear.T
+    corners /= np.linalg.norm(corners, axis=1, keepdims=True)
+    center = np.array([0., 0., 1.])
+    texel, pixel = 2 * np.pi / 4096 + np.pi / 2048, .0013
+    radius = np.max(np.linalg.norm(corners - center, axis=1)) + texel
+    chords = radius + pixel * np.array([0., .99, 1.25, 1.50, 1.75, 2.01])
+    directions = np.column_stack([chords * np.sqrt(1. - .25 * chords**2), np.zeros(len(chords)), 1. - .5 * chords**2])
+    dirs = np.vstack([corners, directions])
+    weights = run(device, "cameraCloudPhase", np.column_stack([dirs, np.zeros(len(dirs))]),
+                  [[radius, pixel, 1151, 0]] * len(dirs))[:, 0]
+    np.testing.assert_array_equal(weights[:6], 0)
+    assert weights[-1] == 1 and np.all(np.diff(weights[5:]) > 0)
+
+    phase = np.arange(12) / 12
+    for stride in (1, 2, 4, 8):
+        frames = np.arange(256) * stride
+        inputs = [[0, 1, 0, frame] for row in phase for frame in frames]
+        args = [[radius, pixel, 1151, row] for row in phase for _ in frames]
+        out = run(device, "cameraCloudPhase", inputs, args, 1).reshape(len(phase), len(frames), 4)
+        np.testing.assert_allclose(out[:, :, 0].mean(axis=1), .5, atol=.012)
+        np.testing.assert_allclose(out[:, :, 2:], 0, atol=3e-7)
+        np.testing.assert_allclose(out[:, :, 1], 1, atol=2e-6)
+    # A 10,000-radiance textured emitter retains the deterministic midpoint transmission
+    # and its depth even in the outermost corner, including sparse frames.
+    inside = [[*corners[0], frame] for frame in frames]
+    fixed = run(device, "cameraCloudPhase", inside, [[radius, pixel, 1151, 0]] * len(frames))
+    assert np.ptp(10000 * np.exp(-fixed[:, 1])) == 0
+    np.testing.assert_allclose(fixed[:, 1], .7, atol=2e-6)
+    np.testing.assert_allclose(fixed[:, 2:], 0, atol=3e-7)
+    print("PASS primary cloud phases: aliased strata, sparse time, projected HDR corners, transmission and depth splits")
+
+
 def check_sky_tail(device):
+    check_camera_cloud_phase(device)
     camera_height, water_height = 68.0, 64.0
     angles = np.radians(np.arange(2, 90, 2))
     d = np.column_stack((np.cos(angles), np.sin(angles), 0 * angles, 0 * angles))

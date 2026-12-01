@@ -266,8 +266,42 @@ public interface ICloudViewIntegral
   bool opaque();
 };
 
+// The density phase is shared by extinction, in-scattering and its motion moment.
+// Inside a projected HDR background retain a temporally fixed quadrature. The
+// smooth transition lies outside its complete bilinear support and camera pixel.
+public float cloudBackgroundPhaseWeight(float4 cone, float3 direction, float pixelWidth)
+{
+  if (cone.w <= 0.0f)
+    return 1.0f;
+  const float width = max(pixelWidth, 1e-6f);
+  const float2 edge = cone.w + width * float2(1.0f, 2.0f);
+  const float3 delta = direction - cone.xyz;
+  return smoothstep(edge.x * edge.x, edge.y * edge.y, dot(delta, delta));
+}
+
+public struct CloudDensityPhase
+{
+  public uint shift;
+  public float spread;
+
+  public float node(uint cell)
+  {
+    // Each aligned block of 2^n cells covers all 2^n axial strata. A feature
+    // at the marching frequency cannot reinforce across every occupied cell.
+    const uint rank = shift ^ reversebits(cell);
+    return lerp(0.5f, float(rank >> 8) * (1.0f / 16777216.0f), spread);
+  }
+};
+
+// An odd Weyl step visits the full 32-bit period. A sparse pixel active only
+// every 2^n frames still visits all upper 24-bit quantiles for n <= 8.
+public CloudDensityPhase cloudCameraDensityPhase(uint pixelScramble, uint frame, float phaseWeight)
+{
+  return {pixelScramble + frame * 0x9e3779b9u, phaseWeight};
+}
+
 void marchCloudGrid<Integral : ICloudViewIntegral, let Column : bool>(CloudArgs args, float3 origin, float3 direction,
-  uint layer, CloudRayGrid grid, float2 range, float angularFootprint,
+  uint layer, CloudRayGrid grid, float2 range, float angularFootprint, CloudDensityPhase densityPhase,
   Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, inout Integral integral)
 {
   if (range.y <= grid.interval.x || range.x >= grid.interval.y)
@@ -287,6 +321,7 @@ void marchCloudGrid<Integral : ICloudViewIntegral, let Column : bool>(CloudArgs 
       break;
     }
     const float span = bounds.y - bounds.x;
+    const float offset = !Column && layer == 0 ? densityPhase.node(cell) : 0.5f;
     // A far cell covers a long chord. Integrate its density at Gauss nodes,
     // then shade once at the density centroid. Reusing the full-cell rule for
     // clipped ranges keeps separate prefix queries consistent.
@@ -297,9 +332,7 @@ void marchCloudGrid<Integral : ICloudViewIntegral, let Column : bool>(CloudArgs 
     {
       const float4 nodes = float4(0.069431844f, 0.330009478f, 0.669990522f, 0.930568156f);
       const float4 weights = float4(0.173927423f, 0.326072577f, 0.326072577f, 0.173927423f);
-      // Extinction multiplies the full HDR background, including a visible
-      // celestial disk. Integrate the band-limited density at fixed ray nodes.
-      const float fraction = Column ? nodes[i] : 0.5f;
+      const float fraction = Column ? nodes[i] : offset;
       const float weight = Column ? weights[i] : 1.0f;
       const float distance = bounds.x + fraction * span;
       const float cone = angularFootprint * distance;
@@ -310,7 +343,7 @@ void marchCloudGrid<Integral : ICloudViewIntegral, let Column : bool>(CloudArgs 
     }
     if (mass > 0)
     {
-      const float distance = bounds.x + span * (Column ? moment / mass : 0.5f);
+      const float distance = bounds.x + span * (Column ? moment / mass : offset);
       integral.add<Column>(args, origin + direction * distance, extinction * mass, begin, end);
       if (integral.opaque())
       {
@@ -323,7 +356,8 @@ void marchCloudGrid<Integral : ICloudViewIntegral, let Column : bool>(CloudArgs 
 // Both grids belong to the full shell arc. Endpoints clip cells without moving their samples.
 public void marchCloudView<Integral : ICloudViewIntegral>(CloudArgs args, float3 origin, float3 direction,
   uint layer, float2 interval, float2 range, float angularFootprint,
-  Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, inout Integral integral)
+  Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, inout Integral integral,
+  CloudDensityPhase densityPhase = {})
 {
   if (range.y <= range.x)
   {
@@ -334,13 +368,13 @@ public void marchCloudView<Integral : ICloudViewIntegral>(CloudArgs args, float3
   {
     const CloudRayGrid grid = createCloudViewGrid(args, float2(interval.x, split), direction, angularFootprint, layer);
     marchCloudGrid<Integral, false>(args, origin, direction, layer, grid, range, angularFootprint,
-      weather, base, detail, integral);
+      densityPhase, weather, base, detail, integral);
   }
   if (range.y > split && !integral.opaque())
   {
     const CloudRayGrid grid = createCloudRayGrid(float2(split, interval.y), 0.5f * args.shapeScale, 0, 12);
     marchCloudGrid<Integral, true>(args, origin, direction, layer, grid, range, angularFootprint,
-      weather, base, detail, integral);
+      {}, weather, base, detail, integral);
   }
 }
 

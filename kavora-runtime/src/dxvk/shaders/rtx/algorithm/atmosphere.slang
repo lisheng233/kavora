@@ -139,6 +139,7 @@ public struct AtmosphereRay
   public float2 airInterval;
   public float2 cloudIntervals[4];
   public float cloudAngularFootprint;
+  public CloudDensityPhase cloudDensityPhase;
   public float lightingSampleOffset;
   public AirRayPhase airPhase;
   public CloudRayPhase cloudPhase;
@@ -760,7 +761,7 @@ public AtmosphereSegment integrateAtmosphereWithHaze<Haze : IAtmosphereHaze, let
         cloudLighting, ray.cloudPhase, weather, base, detail, scatteringQuantile + float(nearest) * 0.472135955f,
         sampleCloudScattering);
       marchCloudView(args.clouds, ray.origin, ray.direction, layer, interval, float2(nearestStart, end),
-        ray.cloudAngularFootprint, weather, base, detail, cloud);
+        ray.cloudAngularFootprint, weather, base, detail, cloud, ray.cloudDensityPhase);
       if (cloud.moments.y == 0.0f)
       {
         continue;

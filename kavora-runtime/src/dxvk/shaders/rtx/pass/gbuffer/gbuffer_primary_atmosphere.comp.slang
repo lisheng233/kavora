@@ -21,6 +21,7 @@ ConstantBuffer<GbufferPushConstants> push;
 #include "rtx/algorithm/environment_radiance.slangh"
 #include "rtx/algorithm/scene_cloud_lighting.slangh"
 #include "rtx/algorithm/cloud_camera_samples.slangh"
+#include "rtx/utility/cloud_noise.slangh"
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -50,8 +51,18 @@ void main(uint2 invocation : SV_DispatchThreadID)
   }
 
   const Ray cameraRay = rayCreatePrimaryFromPixel(cb.camera, pixel);
-  const AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(cb.volumeArgs, CloudPhaseSampler,
+  AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(cb.volumeArgs, CloudPhaseSampler,
     cameraRay.origin, cameraRay.direction, endpoint);
+  if (cb.enableDLSSRR && ray.hasCloud && endpoint == floatMax && cb.domeLightArgs.active)
+  {
+    const float phaseWeight = min(cloudBackgroundPhaseWeight(cb.domeLightArgs.projectedBackgrounds[0],
+      ray.direction, ray.cloudAngularFootprint), cloudBackgroundPhaseWeight(cb.domeLightArgs.projectedBackgrounds[1],
+      ray.direction, ray.cloudAngularFootprint));
+    // Finite camera segments and their continuations share the fixed prefix rule.
+    // The sky phase is independent of the conditional scattering reservoir.
+    ray.cloudDensityPhase = cloudCameraDensityPhase(cloudNoiseHash(uint3(pixel, 0), kCloudNoiseSeed),
+      cb.frameIdx, phaseWeight);
+  }
   const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(cb.volumeArgs.clouds) : float3(0);
   const AirTables air = sceneAirTables(cb.volumeArgs.air, LinearWrapSampler);
   const CloudLightingCache light = sceneCloudLightingCache();

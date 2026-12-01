@@ -815,6 +815,27 @@ namespace dxvk {
     m_externalDomeLights.erase(handle);
   }
 
+  static Vector4 projectedBackgroundCone(const DomeLight& layer, float filterWidth) {
+    const Vector4 fullSky(0, 0, 0, 2);
+    const double det = determinant(layer.worldToLight);
+    if (!std::isfinite(det) || det == 0)
+      return fullSky;
+    const Matrix3 toWorld(inverse(layer.worldToLight));
+    const Vector3 axis = safeNormalize(toWorld[2], Vector3(0.f));
+    float radius = 0.f;
+    // projectedUv() covers local (x,y,1) with x,y in [-1,1]. A spherical cap
+    // smaller than a hemisphere contains their positive hull if it contains all four corners.
+    for (float x : { -1.f, 1.f }) {
+      for (float y : { -1.f, 1.f }) {
+        const Vector3 corner = safeNormalize(toWorld * Vector3(x, y, 1.f), Vector3(0.f));
+        if (!(dot(axis, corner) > 0.f))
+          return fullSky;
+        radius = std::max(radius, length(corner - axis));
+      }
+    }
+    return Vector4(axis.x, axis.y, axis.z, radius + filterWidth);
+  }
+
   void LightManager::prepareDomeLights(const Rc<RtxContext>& ctx) {
     ScopedCpuProfileZone();
     m_gpuDomeLightArgs = {};
@@ -894,6 +915,21 @@ namespace dxvk {
       }
     }
     const TextureRef& composite = m_domeCompositor.compose(ctx, m_domeLayers, m_gpuAirArgs.enable);
+    const auto extent = composite.getImageView()->imageInfo().extent;
+    // One bilinear texel in both angular axes bounds the angular filter everywhere on the panorama.
+    const float filterWidth = 2.f * kPi / float(extent.width) + kPi / float(extent.height);
+    uint32_t projected = 0;
+    for (const DomeLight* layer : m_domeLayers) {
+      // The finite atmosphere supplies its own smooth transfer. A constant dome
+      // has no localized emitter. Other full-sphere textures have unknown support.
+      if (!layer->projection && !layer->backgroundOnly && (layer->atmosphere || !layer->texture.isValid()))
+        continue;
+      if (!layer->projection || projected == std::size(m_gpuDomeLightArgs.projectedBackgrounds)) {
+        m_gpuDomeLightArgs.projectedBackgrounds[0] = Vector4(0, 0, 0, 2);
+        break;
+      }
+      m_gpuDomeLightArgs.projectedBackgrounds[projected++] = projectedBackgroundCone(*layer, filterWidth);
+    }
     sceneManager.trackTexture(composite, m_gpuDomeLightArgs.textureIndex, true, false);
     sceneManager.trackTexture(m_domeCompositor.background(), m_gpuDomeLightArgs.backgroundTextureIndex, true, false);
     if (m_gpuAirArgs.enable) {
