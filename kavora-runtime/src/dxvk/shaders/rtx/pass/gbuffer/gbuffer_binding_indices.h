@@ -171,7 +171,8 @@
 #define GBUFFER_PSR_FOG_QUERY_WORDS 8
 #define GBUFFER_PRIMARY_ATMOSPHERE_WORDS 7
 #define GBUFFER_PRIMARY_TAIL_WORDS 7
-#define GBUFFER_PSR_QUEUE_HEADER_WORDS 4
+#define GBUFFER_PRIMARY_QUEUE_HEADER_WORDS 4
+#define GBUFFER_PSR_COMMAND_WORDS 3
 #define GBUFFER_PSR_QUEUE_ROW_WIDTH 32768
 
 #define GBUFFER_MIN_BINDING                         GBUFFER_BINDING_LINEAR_WRAP_SAMPLER
@@ -191,4 +192,5 @@ struct GbufferPushConstants
   uint dispatchOffsetY;
   uint psrInputOffset;
   uint psrOutputOffset;
+  uint psrCommandOffset;
 };

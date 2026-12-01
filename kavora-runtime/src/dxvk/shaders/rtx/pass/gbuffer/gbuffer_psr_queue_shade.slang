@@ -97,7 +97,6 @@ RayHitInfo traceQueuedPSRState(GeometryPSRResolverState state)
 void main()
 {
 #ifdef PSR_QUEUE_INITIAL
-  const uint outputOffset = 0;
   const uint2 invocation = DispatchRaysIndex().xy + uint2(0, push.dispatchOffsetY);
   if (any(invocation >= cb.camera.resolution)) return;
   const uint pixelIndex = psrPixelIndex(invocation);
@@ -123,11 +122,7 @@ void main()
   const uint seed = transmission && initial.geometryFlags.performPSRR
     ? PathStorage[seedOffset] : createRNG(invocation, cb.frameIdx, 555).seed;
 #else
-  const uint2 invocation = DispatchRaysIndex().xy;
-  const uint index = gbufferQueueIndex(invocation);
-  const uint outputOffset = push.psrOutputOffset;
-  if (index >= PSRQueue[push.psrInputOffset]) return;
-  const uint pixelIndex = PSRQueue[push.psrInputOffset + GBUFFER_PSR_QUEUE_HEADER_WORDS + index];
+  const uint pixelIndex = PSRQueue[push.psrInputOffset + DispatchRaysIndex().x];
   // Only the ray and pixel key are needed until traversal and reordering finish.
   RayHitInfo firstHit;
   {
@@ -168,7 +163,7 @@ void main()
   if (state.continuePSRResolving)
   {
     storePSRState(pixelIndex, state, resolveVertexUnorderedRng.seed);
-    enqueueGBufferPixel(PSRQueue, pixelIndex, outputOffset);
+    enqueueGBufferPixel(PSRQueue, pixelIndex, push.psrCommandOffset, push.psrOutputOffset);
   }
   else
   {

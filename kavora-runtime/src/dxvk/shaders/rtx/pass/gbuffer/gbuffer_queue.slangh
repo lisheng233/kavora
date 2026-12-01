@@ -10,17 +10,29 @@ uint gbufferQueueIndex(uint2 invocation)
   return invocation.x + invocation.y * GBUFFER_PSR_QUEUE_ROW_WIDTH;
 }
 
+void initializeGBufferIndirectCommand(RWStructuredBuffer<uint> queue, uint index, uint firstKey)
+{
+  // Enqueue writes the next launch width directly; its other dimensions stay constant.
+  const uint offset = index * GBUFFER_PSR_COMMAND_WORDS;
+  if (offset < firstKey)
+  {
+    queue[offset] = 0;
+    queue[offset + 1] = 1;
+    queue[offset + 2] = 1;
+  }
+}
+
 [ForceInline]
-void enqueueGBufferPixel(RWStructuredBuffer<uint> queue, uint pixel, uint offset = 0)
+void enqueueGBufferPixel(RWStructuredBuffer<uint> queue, uint pixel, uint countOffset, uint keysOffset)
 {
   uint base = 0;
   const uint count = WaveActiveCountBits(true);
   if (WaveIsFirstLane())
   {
-    InterlockedAdd(queue[offset], count, base);
+    InterlockedAdd(queue[countOffset], count, base);
   }
   base = WaveReadLaneFirst(base);
-  queue[offset + GBUFFER_PSR_QUEUE_HEADER_WORDS + base + WavePrefixCountBits(true)] = pixel;
+  queue[keysOffset + base + WavePrefixCountBits(true)] = pixel;
 }
 
 // Keep the explicit half encodings used by both saved continuation records.

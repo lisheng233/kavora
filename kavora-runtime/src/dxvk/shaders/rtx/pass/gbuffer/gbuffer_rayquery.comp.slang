@@ -88,7 +88,7 @@ void main(uint2 invocation : SV_DispatchThreadID)
   if (index >= PrimaryQueue[0]) {
     return;
   }
-  const uint pixelIndex = PrimaryQueue[GBUFFER_PSR_QUEUE_HEADER_WORDS + index];
+  const uint pixelIndex = PrimaryQueue[GBUFFER_PRIMARY_QUEUE_HEADER_WORDS + index];
   pixel = uint2(pixelIndex % cb.camera.resolution.x, pixelIndex / cb.camera.resolution.x);
   resolverPixel = uint3(pixel, 0);
   uint seed;
@@ -119,7 +119,7 @@ void main(uint2 invocation : SV_DispatchThreadID)
     remainingDistance = max(primaryRay.tMax - state.segmentHitDistance, 0.0f);
     const uint pixelIndex = pixel.y * cb.camera.resolution.x + pixel.x;
     storePrimaryResolveState(pixelIndex, state, remainingDistance, resolveVertexUnorderedRng.seed);
-    enqueueGBufferPixel(PrimaryQueue, pixelIndex);
+    enqueueGBufferPixel(PrimaryQueue, pixelIndex, 0, GBUFFER_PRIMARY_QUEUE_HEADER_WORDS);
     return;
   }
   iteration = uint8_t(1);

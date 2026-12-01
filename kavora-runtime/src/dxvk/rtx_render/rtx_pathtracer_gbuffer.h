@@ -122,7 +122,8 @@ namespace dxvk {
 
 
   private:
-    void ensurePathBuffers(const VkExtent3D& rayDims, const VolumeArgs& volume);
+    void ensurePathStorage(const VkExtent3D& rayDims, const VolumeArgs& volume);
+    void ensurePathBuffer(Rc<DxvkBuffer>& buffer, VkDeviceSize bytes, const char* name, bool indirect);
 
     Rc<DxvkBuffer> m_pathStorage;
     struct WaterOpticsFrame {
