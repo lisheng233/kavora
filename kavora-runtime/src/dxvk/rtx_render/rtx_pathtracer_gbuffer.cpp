@@ -80,6 +80,8 @@ namespace dxvk {
         TEXTURE2DARRAY(AIR_SHADOW_DEPTH_BINDING)
 #define GBUFFER_WATER_LAYOUT(binding, descriptor, type, name, view) descriptor(binding)
         GBUFFER_WATER_IMAGES(GBUFFER_WATER_LAYOUT)
+        RW_TEXTURE2D(GBUFFER_BINDING_WATER_OPTICS_CURRENT)
+        TEXTURE2D(GBUFFER_BINDING_WATER_OPTICS_PREVIOUS)
 #undef GBUFFER_WATER_LAYOUT
         SAMPLER(GBUFFER_BINDING_WATER_TILE_SAMPLER)
         STRUCTURED_BUFFER(GBUFFER_BINDING_RAIN_GROUND_COLUMNS)
@@ -626,6 +628,24 @@ namespace dxvk {
     ctx->bindResourceSampler(GBUFFER_BINDING_LINEAR_WRAP_SAMPLER, linearWrapSampler);
     ctx->bindResourceView(AIR_SHADOW_DEPTH_BINDING, ctx->getCommonObjects()->metaGlobalVolumetrics().getAirShadowDepth(), nullptr);
     const auto& water = ctx->getCommonObjects()->waterSimulation();
+    const bool recordWater = (args.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0;
+    const uint32_t frameId = ctx->getDevice()->getCurrentFrameId();
+    if (recordWater) {
+      const auto& extent = frame.get<&RaytracingFrame::m_compositeOutputExtent>();
+      for (auto& history : m_waterOptics) {
+        if (!history.isValid() || history.image->info().extent.width != extent.width ||
+            history.image->info().extent.height != extent.height) {
+          Rc<DxvkContext> owner = ctx;
+          history = Resources::createImageResource(owner, "Rendered water optical interfaces",
+            extent, VK_FORMAT_R32G32_UINT);
+        }
+      }
+      m_waterOpticsFrame = frameId;
+    }
+    ctx->bindResourceView(GBUFFER_BINDING_WATER_OPTICS_CURRENT,
+      recordWater ? m_waterOptics[frameId & 1].view : nullptr, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_WATER_OPTICS_PREVIOUS,
+      recordWater ? m_waterOptics[(frameId & 1) ^ 1].view : nullptr, nullptr);
 #define GBUFFER_BIND_WATER_IMAGE(binding, descriptor, type, name, view) ctx->bindResourceView(binding, water.view(), nullptr);
     GBUFFER_WATER_IMAGES(GBUFFER_BIND_WATER_IMAGE)
 #undef GBUFFER_BIND_WATER_IMAGE

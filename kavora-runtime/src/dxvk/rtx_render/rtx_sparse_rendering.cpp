@@ -68,6 +68,7 @@ namespace dxvk {
         TEXTURE2D(ADAPTIVE_PREVIOUS_DEPTH_BINDING)
         TEXTURE2D(ADAPTIVE_PREVIOUS_MOTION_BINDING)
         TEXTURE2D(ADAPTIVE_PREVIOUS_NORMAL_BINDING)
+        TEXTURE2D(ADAPTIVE_PREVIOUS_SPECULAR_MOTION_BINDING)
         TEXTURE2D(ADAPTIVE_OLDER_LUMINANCE_BINDING)
         RW_TEXTURE2D(ADAPTIVE_PREVIOUS_LUMINANCE_BINDING)
         RW_TEXTURE2D(ADAPTIVE_TILE_ALLOCATION_BINDING)
@@ -592,6 +593,8 @@ namespace dxvk {
       frame.get<&RaytracingFrame::m_primaryScreenSpaceMotionVectorQueue>().previous().view, nullptr);
     ctx.bindResourceView(ADAPTIVE_PREVIOUS_NORMAL_BINDING,
       frame.get<&RaytracingFrame::m_primaryWorldShadingNormalDLSSRR>().view(Resources::AccessType::Read, history), nullptr);
+    ctx.bindResourceView(ADAPTIVE_PREVIOUS_SPECULAR_MOTION_BINDING,
+      frame.get<&RaytracingFrame::m_rayReconstructionSpecularMotion>().view, nullptr);
     ctx.bindResourceView(ADAPTIVE_OLDER_LUMINANCE_BINDING, m_adaptiveLuminance[!m_writeAdaptiveHistory].view, nullptr);
     ctx.bindResourceView(ADAPTIVE_PREVIOUS_LUMINANCE_BINDING, m_adaptiveLuminance[m_writeAdaptiveHistory].view, nullptr);
     ctx.bindResourceView(ADAPTIVE_TILE_ALLOCATION_BINDING, m_adaptiveTileAllocation.view, nullptr);

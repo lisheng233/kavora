@@ -3,6 +3,7 @@
 #include "rtx/pass/sparse_rendering/active_pixel_mask_binding_indices.h"
 #include "rtx/pass/sparse_rendering/per_pixel_rate.slangh"
 #include "rtx/pass/gbuffer/primary_intersection.slangh"
+#include "rtx/pass/ray_reconstruction/specular_motion.slangh"
 import "rtx/concept/camera/camera.slang";
 
 layout(binding = ADAPTIVE_PREVIOUS_COLOR_BINDING)
@@ -13,6 +14,8 @@ layout(binding = ADAPTIVE_PREVIOUS_MOTION_BINDING)
 Texture2D<float2> PreviousMotion;
 layout(binding = ADAPTIVE_PREVIOUS_NORMAL_BINDING)
 Texture2D<float4> PreviousNormalRoughness;
+layout(binding = ADAPTIVE_PREVIOUS_SPECULAR_MOTION_BINDING)
+Texture2D<float2> PreviousSpecularMotion;
 layout(binding = ADAPTIVE_OLDER_LUMINANCE_BINDING)
 Texture2D<float> OlderLuminance;
 layout(r16f, binding = ADAPTIVE_PREVIOUS_LUMINANCE_BINDING)
@@ -60,8 +63,10 @@ float opticalRisk(uint2 pixel, uint2 extent, uint historyFrames)
   const float depthRisk = smoothstep(0.015f, 0.08f, abs(observed - expected) / max(expected, 0.25f));
   const float4 guide = PreviousNormalRoughness[previous];
   const float2 motion = PreviousMotion[previous];
+  const float2 specular = PreviousSpecularMotion[previous];
+  const float opticalMotion = validRRSpecularMotion(specular) ? length(specular - motion) : 0.0f;
   const float specularRisk = dot(guide.xyz, guide.xyz) > 0.5f
-    ? (1.0f - smoothstep(0.12f, 0.5f, guide.w)) * smoothstep(0.2f, 6.0f, length(motion)) : 0.0f;
+    ? (1.0f - smoothstep(0.12f, 0.5f, guide.w)) * smoothstep(0.2f, 6.0f, max(length(motion), opticalMotion)) : 0.0f;
 
   float lightRisk = 0;
   const int2 older = int2(round(float2(previous) + motion));

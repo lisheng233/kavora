@@ -170,6 +170,7 @@ namespace dxvk {
       &RaytracingFrame::m_primaryLinearViewZ,
       &RaytracingFrame::m_primaryScreenSpaceMotionVectorQueue,
       &RaytracingFrame::m_primaryWorldShadingNormalDLSSRR,
+      &RaytracingFrame::m_rayReconstructionSpecularMotion,
       &RaytracingFrame::m_compositeOutputExtent,
       &RaytracingFrame::m_raytraceArgs>;
 

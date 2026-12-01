@@ -29,6 +29,7 @@
 #include "rtx_shader_manager.h"
 #include "dxvk_adapter.h"
 #include "rtx_context.h"
+#include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
 #include "rtx_animation_time.h"
 #include "rtx_frame_pipeline.h"
 #include "rtx_asset_exporter.h"
@@ -1376,6 +1377,12 @@ namespace dxvk {
     constants.setLogValueForDisocclusionMaskForDLSSRR = DxvkRayReconstruction::enableDisocclusionMaskBlur();
     constants.invalidateHistoryForAnimatedWater = DxvkRayReconstruction::invalidateHistoryForAnimatedWater();
     constants.water = m_common->waterSimulation().shaderArgs(sceneOrigin.x, RtxOptions::zUp() ? 0 : sceneOrigin.y);
+    if (useRR && getSceneManager().hasSimulatedWater()) {
+      constants.waterOpticsMode = GBUFFER_WATER_OPTICS_RECORD;
+      if (!m_resetHistory && m_common->metaPathtracerGbuffer().waterOpticsHistoryValid(m_device->getCurrentFrameId())) {
+        constants.waterOpticsMode |= GBUFFER_WATER_OPTICS_HISTORY;
+      }
+    }
     constants.rainGround = getSceneManager().rainGroundArgs();
     constants.sludgeWaterMaterialIndex = getSceneManager().getSludgeWaterMaterialIndex();
 
