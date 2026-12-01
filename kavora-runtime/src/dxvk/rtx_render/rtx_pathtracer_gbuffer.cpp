@@ -945,7 +945,7 @@ namespace dxvk {
         ctx->dispatch(groups.width, groups.height, groups.depth);
       }
       {
-        ScopedGpuProfileZone(ctx, "Integrate Atmosphere Pixels");
+        ScopedGpuCommandStreamZone(ctx, "Integrate Atmosphere Pixels");
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getGbufferPrimaryAtmosphereComputeShader());
         dispatchBands(rayDims, [&](VkExtent3D extent) {
           const auto groups = util::computeBlockCount(extent, VkExtent3D { 8, 8, 1 });

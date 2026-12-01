@@ -41,7 +41,7 @@
 #define ScopedGpuCommandStreamZone(ctx, name) \
         ScopedCpuProfileZoneN(name); \
         TracyVkCommandStreamZone(ctx, name); \
-        __ScopedAnnotation __scopedAnnotation(ctx, name)
+        markGpuCommandStream(ctx, name)
 
 #define ScopedGpuProfileZoneQ(device, cmdbuf, queue, name) \
         ScopedCpuProfileZoneN(name); \
@@ -85,6 +85,8 @@ namespace dxvk {
 
   class DxvkContext;
   class DxvkDevice;
+
+  void markGpuCommandStream(DxvkContext* ctx, const char* name);
 
   #ifdef TRACY_ENABLE
   class __ScopedGpuCommandStreamZone {

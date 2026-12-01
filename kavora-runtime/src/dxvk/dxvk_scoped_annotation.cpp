@@ -31,6 +31,16 @@ TRACY_OBJECT_MEMORY_PROFILING
 
 namespace dxvk {
 
+  void markGpuCommandStream(DxvkContext* ctx, const char* name) {
+    // The GPU timestamp spans submissions. A Vulkan marker stays within the
+    // original command buffer even if the recording scope submits it.
+    VkDebugUtilsLabelEXT info = {
+      VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT, nullptr, name, { 1.0f, 0.0f, 0.0f, 1.0f }
+    };
+    ctx->insertDebugLabel(&info);
+    ctx->deviceDiagnosticCheckpoint(name);
+  }
+
   #ifdef TRACY_ENABLE
   __ScopedGpuCommandStreamZone::__ScopedGpuCommandStreamZone(DxvkContext* ctx, const tracy::SourceLocationData* location)
   : m_ctx(ctx), m_scope(ctx->getDevice()->queues().graphics.tracyCtx, location,
