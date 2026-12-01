@@ -444,6 +444,37 @@ struct HazeRayGrid
   float3 fogAmbient;
   float2 localFogBounds;
   float3 exteriorFog;
+  float2 cloudShadowRange[2];
+};
+
+float3 sourcePrefix(float distance, float length, float3 extinction, float3 integral)
+{
+  if (distance <= 0.0f) return 0;
+  if (distance >= length) return integral;
+  const float3 t = exp(-extinction * distance);
+  return float3(volumeSourceIntegral(extinction.x, distance, t.x),
+    volumeSourceIntegral(extinction.y, distance, t.y), volumeSourceIntegral(extinction.z, distance, t.z));
+}
+
+// A cloud shadow attenuates only the portion of a view cell from which the
+// celestial beam can reach the cloud deck. Anchor the two quadrature nodes
+// to that cell, so slicing the view ray never moves a shadow sample.
+struct AirCloudShadowCell
+{
+  float2 range;
+  float2 transmission;
+
+  float3 integral(float begin, float end, float3 extinction, float3 full)
+  {
+    const float middle = 0.5f * (range.x + range.y);
+    if (end <= middle && begin >= range.x) return transmission.x * full;
+    if (begin >= middle && end <= range.y) return transmission.y * full;
+    const float length = end - begin;
+    const float3 a = sourcePrefix(range.x - begin, length, extinction, full);
+    const float3 b = sourcePrefix(middle - begin, length, extinction, full);
+    const float3 c = sourcePrefix(range.y - begin, length, extinction, full);
+    return a + (b - a) * transmission.x + (c - b) * transmission.y + (full - c);
+  }
 };
 
 float3 exteriorFogIntegral(float2 localBounds, float begin, float end, float3 extinction, float3 fullIntegral)
@@ -521,7 +552,8 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
     float previous = begin;
     AirMedium airMedium = {};
     float3 lightPosition = 0;
-    float2 cloudTransmission = -1;
+    AirCloudShadowCell cloudShadow[2];
+    uint shadowSamplesValid = 0;
     float3 fogDirect[2] = { float3(0), float3(0) };
     bool airSampleValid = false;
     uint fogLightsEvaluated = 0;
@@ -618,16 +650,26 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
           {
             continue;
           }
-          if (cloudTransmission[light] < 0.0f)
-          {
-            cloudTransmission[light] = Visibility.cloudTransmission(light, lightPosition, celestial.directionToLight);
-          }
-          const float cloudLight = cloudTransmission[light];
-          if (cloudLight <= 0.0f)
-          {
-            continue;
-          }
           const uint lightMask = 1u << light;
+          float3 illuminated = integral;
+          const float2 support = grid.cloudShadowRange[light];
+          if (next > support.x && previous < support.y)
+          {
+            if ((shadowSamplesValid & lightMask) == 0)
+            {
+              const float2 span = float2(max(airGrid.boundary(airCell), support.x), min(nextAir, support.y));
+              cloudShadow[light].range = span;
+              [unroll]
+              for (uint tap = 0; tap < 2; tap++)
+              {
+                const float depth = lerp(span.x, span.y, 0.25f + 0.5f * float(tap));
+                cloudShadow[light].transmission[tap] = Visibility.cloudTransmission(light,
+                  origin + direction * depth, celestial.directionToLight);
+              }
+              shadowSamplesValid |= lightMask;
+            }
+            illuminated = cloudShadow[light].integral(previous, next, extinction, integral);
+          }
           if (deterministicFog && (fogLightsEvaluated & lightMask) == 0)
           {
             const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, lightPosition);
@@ -638,7 +680,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
             }
             fogLightsEvaluated |= lightMask;
           }
-          incoming += (directAir + fogMedium.scattering * fogDirect[light]) * integral * (visible * cloudLight);
+          incoming += (directAir + fogMedium.scattering * fogDirect[light]) * illuminated * visible;
         }
       }
       result.radiance += result.transmittance * incoming;
@@ -653,7 +695,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
         nextAir = airGrid.boundary(++airCell + 1);
         airSampleValid = false;
         fogLightsEvaluated = 0;
-        cloudTransmission = -1;
+        shadowSamplesValid = 0;
         fogDirect[0] = 0;
         fogDirect[1] = 0;
       }
@@ -685,6 +727,13 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
     this.fogRadiance = fogRadiance;
     grid.fog = FogTransportGrid(ray.fogInterval, args.air.worldToKilometers);
     grid.air = { ray.airInterval };
+    [unroll]
+    for (uint light = 0; light < 2; light++)
+    {
+      const AirLight source = args.air.lights[light];
+      grid.cloudShadowRange[light] = ray.airInterval.y > ray.airInterval.x && any(source.irradiance > 0)
+        ? Visibility.cloudShadowRange(ray.origin, ray.direction, source.directionToLight, ray.airInterval.y) : float2(0);
+    }
     grid.fogRadianceSupport = CollectFogLighting ? ray.fogInterval :
       (ray.fogInterval.y > ray.fogInterval.x ? fogRadiance.support(args, ray.origin, ray.direction) : float2(0));
     grid.fogAmbient = CollectFogLighting ? args.ambientRadiance : fogRadiance.ambient(args);

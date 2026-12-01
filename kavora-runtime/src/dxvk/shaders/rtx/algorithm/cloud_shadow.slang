@@ -53,6 +53,28 @@ struct CloudShadowProjection
   }
 };
 
+// A parallel beam cannot hit the cloud shell once its origin is outside
+// the outer sphere and the beam points radially outwards. On the night side
+// retain the entire inward-facing half-line for the actual light integral.
+public float2 atmosphericCloudShadowRange(CloudArgs args, float3 origin, float3 direction, float3 toLight, float end)
+{
+  const bool high = cloudLayerEnabled(args, 1);
+  if (!high && !cloudLayerEnabled(args, 0)) return 0;
+  const float2 roots = cloudSphereRoots(args, origin, direction, cloudLayerTop(args, high ? 1 : 0));
+  float2 range = float2(max(0.0f, roots.x), min(end, roots.y));
+  const float b = dot(origin - args.groundReference, toLight) + args.planetRadius * dot(args.up, toLight);
+  const float slope = dot(direction, toLight);
+  const float bEnd = b + end * slope;
+  if (min(b, bEnd) < 0)
+  {
+    float2 inward = float2(0, end);
+    if (b >= 0) inward.x = -b / slope;
+    else if (bEnd >= 0) inward.y = -b / slope;
+    range = range.y > range.x ? float2(min(inward.x, range.x), max(inward.y, range.y)) : inward;
+  }
+  return range.y > range.x ? range : float2(0);
+}
+
 // Positive outside the sphere. Subtract the vertical radii before squaring.
 float cloudShellMargin(CloudArgs args, float3 offset, float altitude)
 {

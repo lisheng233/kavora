@@ -52,6 +52,11 @@ struct SceneAirVisibility : IAirLightVisibility
       cloudShadowLight(cb.volumeArgs.clouds, direction));
   }
 
+  static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end)
+  {
+    return atmosphericCloudShadowRange(cb.volumeArgs.clouds, origin, direction, toLight, end);
+  }
+
   static float3 diffuseIncident(float3 exterior, float3 position)
   {
     if (!any(exterior > 0)) return 0;
