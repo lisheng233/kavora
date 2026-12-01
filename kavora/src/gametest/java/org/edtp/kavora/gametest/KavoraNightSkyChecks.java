@@ -49,7 +49,6 @@ final class KavoraNightSkyChecks {
             rtx.tonemap.colorGradingEnabled = false
             rtx.autoExposure.enabled = false
             rtx.animation.timeOverrideMs = 1000
-            rtx.volumetrics.maxAccumulationFrames = 1
             """;
     private static final List<String> KEYS = List.of(NIGHT + "enabled", NIGHT + "starIntensity",
             NIGHT + "milkyWayIntensity", NIGHT + "meteorRate", NIGHT + "meteorIntensity",
@@ -58,13 +57,13 @@ final class KavoraNightSkyChecks {
             "rtx.clouds.windSpeed", "rtx.clouds.coverage", "rtx.clouds.extinctionPerMeter",
             "rtx.autoExposure.autoExposureSpeed", "rtx.rngSeedWithFrameIndex", "rtx.tonemappingMode",
             "rtx.tonemap.tonemappingEnabled", "rtx.tonemap.exposureBias", "rtx.tonemap.colorGradingEnabled",
-            "rtx.autoExposure.enabled", "rtx.animation.timeOverrideMs", "rtx.volumetrics.maxAccumulationFrames",
+            "rtx.autoExposure.enabled", "rtx.animation.timeOverrideMs",
             "rtx.debugView.displayType", "rtx.debugView.pseudoColorMode", "rtx.debugView.enableGammaCorrection",
             "rtx.debugView.minValue", "rtx.debugView.maxValue", "rtx.debugView.replaceCompositeOutput",
             "rtx.debugView.accumulation.enable");
     private static final List<String> ENVIRONMENT_KEYS = List.of("rtx.volumetrics.enable",
             "rtx.volumetrics.transmittanceColor", "rtx.volumetrics.transmittanceMeasurementDistanceMeters",
-            "rtx.volumetrics.singleScatteringAlbedo", "rtx.volumetrics.maxAccumulationFrames",
+            "rtx.volumetrics.singleScatteringAlbedo",
             "rtx.volumetrics.heightFogBaseHeightMeters", "rtx.volumetrics.heightFogFalloffMeters",
             "rtx.volumetrics.groundMistExtinctionPerMeter", "rtx.bloom.burnIntensity", "rtx.bloom.luminanceThreshold",
             "rtx.autoExposure.evMinValue", "rtx.autoExposure.evMaxValue", "rtx.localtonemap.exposure",
@@ -182,8 +181,7 @@ final class KavoraNightSkyChecks {
             }
             // Both local tone mapping and the global histogram fit depend on scene content.
             // Compare fixed-exposure radiance through only the shared output's gamma curve.
-            try (RuntimeOptionScope history = RuntimeOptionScope.acquire(context, "rtx.volumetrics.maxAccumulationFrames", "1");
-                 Layer measurement = Layer.acquire(context, "measurement", MEASUREMENT)) {
+            try (Layer measurement = Layer.acquire(context, "measurement", MEASUREMENT)) {
                 Path off = capture(context, evidence, "night-off", false, 0, 0);
                 Path repeat = capture(context, evidence, "night-off-repeat", false, 0, 0);
                 Delta noise = delta(off, repeat, false);
@@ -216,7 +214,6 @@ final class KavoraNightSkyChecks {
                 dimensionCleanup(context, world, evidence);
             }
         } finally {
-            RuntimeOptionScope.apply(context, Map.of("rtx.volumetrics.maxAccumulationFrames", original.get("rtx.volumetrics.maxAccumulationFrames")));
             world.getServer().runOnServer(server -> KavoraSceneFixtures.commands(server, "tick unfreeze"));
             context.runOnClient(client -> {
                 client.options.cloudStatus().set(clouds);
@@ -417,8 +414,7 @@ final class KavoraNightSkyChecks {
             context.waitFor(client -> KavoraFrameProbe.presents >= start + offset, 200);
             evidence.add(Map.of("name", "history-state-" + offset,
                     "elapsedFrames", context.computeOnClient(client -> KavoraFrameProbe.presents - start),
-                    "changing", context.computeOnClient(client -> read("rtx.volumetrics.historyInputsChanging")),
-                    "qualityLimit", context.computeOnClient(client -> read("rtx.volumetrics.maxAccumulationFrames"))));
+                    "changing", context.computeOnClient(client -> read("rtx.volumetrics.historyInputsChanging"))));
             recordNormalFrame(context, evidence, "night-transition-" + offset);
         }
         context.waitFor(client -> !Boolean.parseBoolean(read("rtx.volumetrics.historyInputsChanging")), 200);

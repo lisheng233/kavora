@@ -37,23 +37,18 @@
 #include "rtx/pass/clouds/cloud_neural_model.h"
 #include "rtx/pass/clouds/cloud_shadow.h"
 #include "rtx/pass/clouds/cloud_sky_binding_indices.h"
-#include "rtx/pass/volumetrics/volume_integrate_binding_indices.h"
-#include "rtx/pass/volumetrics/volume_filter_binding_indices.h"
+#include "rtx/pass/volumetrics/volume_nrc.h"
 #include "rtx/pass/volumetrics/volume_sky_sampling.h"
 #include "rtx/pass/volumetrics/air_shadow.h"
 
-#include <rtx_shaders/volume_integrate_rayquery_raygen.h>
+#include <rtx_shaders/volume_nrc_train.h>
+#include <rtx_shaders/volume_nrc_predict.h>
 #include <rtx_shaders/air_shadow.h>
 #include <rtx_shaders/generate_cloud_ambient.h>
 #include <rtx_shaders/generate_cloud_local_light.h>
 #include <rtx_shaders/generate_cloud_neural_light.h>
 #include <rtx_shaders/generate_cloud_shadow.h>
 #include <rtx_shaders/generate_cloud_sky.h>
-#include <rtx_shaders/volume_filter.h>
-#include <rtx_shaders/volume_restir_initial.h>
-#include <rtx_shaders/volume_restir_visibility.h>
-#include <rtx_shaders/volume_restir_temporal.h>
-#include <rtx_shaders/volume_restir_spatial_resampling.h>
 #include <rtx_shaders/volume_sky_cdf.h>
 #include <rtx_shaders/volume_sky_samples.h>
 
@@ -114,7 +109,7 @@ namespace dxvk {
       BINDLESS_ENABLED()
       BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
-        RW_TEXTURE2DARRAY(AIR_SHADOW_DEPTH_BINDING)
+        RW_TEXTURE2DARRAY(AIR_SHADOW_BUILD_BINDING)
       END_PARAMETER()
     };
 
@@ -126,7 +121,6 @@ namespace dxvk {
       BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
         RW_TEXTURE2DARRAY(CLOUD_SKY_BINDING_OUTPUT)
-        TEXTURE2DARRAY(AIR_SHADOW_DEPTH_BINDING)
         SAMPLERCUBE(CLOUD_SKY_BINDING_PROBE)
         SAMPLER(CLOUD_SKY_BINDING_AIR_SAMPLER)
       END_PARAMETER()
@@ -161,103 +155,30 @@ namespace dxvk {
 
     PREWARM_SHADER_PIPELINE(VolumeSkySamplesShader);
 
-    class VolumeRestirShaderInitial : public ManagedShader {
-      SHADER_SOURCE(VolumeRestirShaderInitial, VK_SHADER_STAGE_COMPUTE_BIT, volume_restir_initial)
-
+    class VolumeNrcTrainShader : public ManagedShader {
+      SHADER_SOURCE(VolumeNrcTrainShader, VK_SHADER_STAGE_COMPUTE_BIT, volume_nrc_train)
       BINDLESS_ENABLED()
-
       BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
-
-        TEXTURE3D(VOLUME_INTEGRATE_BINDING_PREV_VOLUME_RESERVOIRS_INPUT)
-
-        RW_TEXTURE3D(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT)
+        RW_STRUCTURED_BUFFER(VOLUME_NRC_MODELS_BINDING)
+        TEXTURE2D(VOLUME_NRC_SKY_SAMPLES_BINDING)
+        RW_STRUCTURED_BUFFER(VOLUME_NRC_WEIGHTS_BINDING)
       END_PARAMETER()
     };
 
-    PREWARM_SHADER_PIPELINE(VolumeRestirShaderInitial);
+    PREWARM_SHADER_PIPELINE(VolumeNrcTrainShader);
 
-    class VolumeRestirShaderVisibility : public ManagedShader {
-      SHADER_SOURCE(VolumeRestirShaderVisibility, VK_SHADER_STAGE_COMPUTE_BIT, volume_restir_visibility)
-
-        BINDLESS_ENABLED()
-
-        BEGIN_PARAMETER()
-        COMMON_RAYTRACING_BINDINGS
-
-        RW_TEXTURE3D(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT)
-        END_PARAMETER()
-    };
-
-    PREWARM_SHADER_PIPELINE(VolumeRestirShaderVisibility);
-
-    class VolumeRestirShaderTemporal : public ManagedShader {
-      SHADER_SOURCE(VolumeRestirShaderTemporal, VK_SHADER_STAGE_COMPUTE_BIT, volume_restir_temporal)
-
-        BINDLESS_ENABLED()
-
-        BEGIN_PARAMETER()
-        COMMON_RAYTRACING_BINDINGS
-
-        TEXTURE3D(VOLUME_INTEGRATE_BINDING_PREV_VOLUME_RESERVOIRS_INPUT)
-
-        RW_TEXTURE3D(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT)
-        END_PARAMETER()
-    };
-
-    PREWARM_SHADER_PIPELINE(VolumeRestirShaderTemporal);
-
-    class VolumeRestirShaderSpatialResampling : public ManagedShader {
-      SHADER_SOURCE(VolumeRestirShaderSpatialResampling, VK_SHADER_STAGE_COMPUTE_BIT, volume_restir_spatial_resampling)
-
-        BINDLESS_ENABLED()
-
-        BEGIN_PARAMETER()
-        COMMON_RAYTRACING_BINDINGS
-
-        TEXTURE3D(VOLUME_INTEGRATE_BINDING_PREV_VOLUME_RESERVOIRS_INPUT)
-
-        RW_TEXTURE3D(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT)
-      END_PARAMETER()
-    };
-
-    PREWARM_SHADER_PIPELINE(VolumeRestirShaderSpatialResampling);
-
-    class VolumeIntegrateShader : public ManagedShader {
-      SHADER_SOURCE(VolumeIntegrateShader, VK_SHADER_STAGE_RAYGEN_BIT_KHR, volume_integrate_rayquery_raygen)
-
-      BINDLESS_ENABLED()
-
+    class VolumeNrcPredictShader : public ManagedShader {
+      SHADER_SOURCE(VolumeNrcPredictShader, VK_SHADER_STAGE_COMPUTE_BIT, volume_nrc_predict)
       BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
-
-        SAMPLER3D(VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_Y)
-        SAMPLER3D(VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_CO_CG)
-        SAMPLER3D(VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_AGE)
-        TEXTURE3D(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT)
-        TEXTURE2D(VOLUME_INTEGRATE_BINDING_SKY_SAMPLES)
-
-        RW_TEXTURE3D(VOLUME_INTEGRATE_BINDING_ACCUMULATED_RADIANCE_OUTPUT_Y)
-        RW_TEXTURE3D(VOLUME_INTEGRATE_BINDING_ACCUMULATED_RADIANCE_OUTPUT_CO_CG)
-        RW_TEXTURE3D(VOLUME_INTEGRATE_BINDING_ACCUMULATED_RADIANCE_OUTPUT_AGE)
+        STRUCTURED_BUFFER(VOLUME_NRC_WEIGHTS_BINDING)
+        RW_TEXTURE3D(VOLUME_NRC_RADIANCE_Y_BINDING)
+        RW_TEXTURE3D(VOLUME_NRC_RADIANCE_COCG_BINDING)
       END_PARAMETER()
     };
 
-    PREWARM_SHADER_PIPELINE(VolumeIntegrateShader);
-
-    class VolumeFilterShader : public ManagedShader {
-      SHADER_SOURCE(VolumeFilterShader, VK_SHADER_STAGE_COMPUTE_BIT, volume_filter)
-
-      BEGIN_PARAMETER()
-        COMMON_RAYTRACING_BINDINGS
-        SAMPLER3D(VOLUME_FILTER_INPUT_Y)
-        SAMPLER3D(VOLUME_FILTER_INPUT_CO_CG)
-        RW_TEXTURE3D(VOLUME_FILTER_OUTPUT_Y)
-        RW_TEXTURE3D(VOLUME_FILTER_OUTPUT_CO_CG)
-      END_PARAMETER()
-    };
-
-    PREWARM_SHADER_PIPELINE(VolumeFilterShader);
+    PREWARM_SHADER_PIPELINE(VolumeNrcPredictShader);
   }
 
   static const std::array<RtxGlobalVolumetrics::Preset, RtxGlobalVolumetrics::PresetCount> Presets = {
@@ -307,116 +228,12 @@ namespace dxvk {
 
   RtxGlobalVolumetrics::RtxGlobalVolumetrics(DxvkDevice* device) : CommonDeviceObject(device), RtxPass(device) {}
 
-  void RtxGlobalVolumetrics::prewarmShaders(DxvkPipelineManager& pipelineManager) const {
-    pipelineManager.registerRaytracingShaders(getPipelineShaders());
-  }
-
-  void RtxGlobalVolumetrics::onFroxelResourceOptionsChanged(DxvkDevice* device) {
-    if (device == nullptr) {
-      return;
-    }
-
-    device->getCommon()->metaGlobalVolumetrics().m_rebuildFroxels = true;
-  }
-
-  // Quality level presets, x component controls the froxelGridResolutionScale and the y component controls the froxelDepthSlices settings.
-  static const int2 qualityModes[RtxGlobalVolumetrics::QualityLevel::QualityCount] = {
-    int2(32, 48),
-    int2(16, 48),
-    int2(8,  48),
-    int2(4,  48),
-    int2(3,  48)
-  };
-  // Note: Higher end options brought down when Portals are in use due to the the current volumetric solution for Portals requiring 3x more video memory
-  // and cost. Additionally, these settings are tuned somewhat specifically for Portal RTX to further adjust performance to a desired level, in the future
-  // a more generalized system is needed so this sort of performance/quality tradeoff may be made on a per-game basis.
-  // Note: 32, 16, 12, 8, 4 is probably a more reasonable set of resolution scales, but set mostly to 16 for performance reasons for now.
-  // See REMIX-3834 for more information.
-  static const int2 portalQualityModes[RtxGlobalVolumetrics::QualityLevel::QualityCount] = {
-    int2(32, 48),
-    int2(16, 48),
-    int2(16, 48),
-    int2(16, 48),
-    int2(8,  48)
-  };
-
-  void RtxGlobalVolumetrics::showPresetMenu() {
-    const char* volumericQualityLevelName[] = {
-      "Low",
-      "Medium",
-      "High",
-      "Ultra",
-      "Insane"
-    };
-    static_assert(sizeof(volumericQualityLevelName) / sizeof(volumericQualityLevelName[0]) == QualityLevel::QualityCount);
-
-    for (uint32_t i = 0; i < QualityLevel::QualityCount; i++) {
-      if (ImGui::Button(volumericQualityLevelName[i])) {
-        setQualityLevel((QualityLevel) i);
-      }
-      ImGui::SameLine();
-    }
-    ImGui::TextUnformatted("Quality Level Preset");
-  }
 
   void RtxGlobalVolumetrics::showImguiUserSettings() {
-    showPresetMenu();
+    RemixGui::Checkbox("Enable Volumetric Lighting", &enableObject());
   }
 
   void RtxGlobalVolumetrics::showImguiSettings() {
-    if (RemixGui::CollapsingHeader("Froxel Radiance Cache", ImGuiTreeNodeFlags_DefaultOpen)) {
-      ImGui::Indent();
-
-      showPresetMenu();
-
-      RemixGui::Separator();
-
-      static bool showAdvanced = false;
-      RemixGui::Checkbox("Show Advanced Options", &showAdvanced);
-
-      if (showAdvanced) {
-        RemixGui::DragInt("Froxel Grid Resolution Scale", &froxelGridResolutionScaleObject(), 0.1f, 1, INT_MAX, "%d", ImGuiSliderFlags_AlwaysClamp);
-        RemixGui::DragInt("Froxel Depth Slices", &froxelDepthSlicesObject(), 0.1f, 1, UINT16_MAX, "%d", ImGuiSliderFlags_AlwaysClamp);
-        RemixGui::DragInt("Max Accumulation Frames", &maxAccumulationFramesObject(), 0.1f, 1, UINT8_MAX, "%d", ImGuiSliderFlags_AlwaysClamp);
-        RemixGui::DragFloat("Froxel Depth Slice Distribution Exponent", &froxelDepthSliceDistributionExponentObject(), 0.01f, 0.0f, FLT_MAX, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-        RemixGui::DragFloat("Froxel Max Distance", &froxelMaxDistanceMetersObject(), 0.25f, 0.0f, FLT_MAX, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-        RemixGui::DragFloat("Froxel Firefly Filtering Luminance Threshold", &froxelFireflyFilteringLuminanceThresholdObject(), 0.1f, 0.0f, FLT_MAX, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-        RemixGui::Checkbox("Per-Portal Volumes", &enableInPortalsObject());
-
-        RemixGui::Separator();
-        RemixGui::Checkbox("Enable Reference Mode", &enableReferenceModeObject());
-        RemixGui::Separator();
-
-        ImGui::BeginDisabled(enableReferenceMode());
-
-        RemixGui::DragInt("Restir Grid Downsample Factor", &restirGridScaleObject(), 0.1f, 1, INT_MAX, "%d", ImGuiSliderFlags_AlwaysClamp);
-        RemixGui::DragInt("Restir Froxel Depth Slices", &restirFroxelDepthSlicesObject(), 0.1f, 1, UINT16_MAX, "%d", ImGuiSliderFlags_AlwaysClamp);
-        RemixGui::DragFloat("Restir Guard Band Scale Factor", &restirGridGuardBandFactorObject(), 0.1f, 1.0f, FLT_MAX, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-
-        RemixGui::DragInt("Initial RIS Sample Count", &initialRISSampleCountObject(), 0.05f, 1, UINT8_MAX, "%d", ImGuiSliderFlags_AlwaysClamp);
-        RemixGui::Checkbox("Enable Initial Visibility", &enableInitialVisibilityObject());
-        ImGui::BeginDisabled(!enableInitialVisibility());
-        RemixGui::Checkbox("Enable Visibility Reuse", &visibilityReuseObject());
-        ImGui::EndDisabled();
-
-        RemixGui::Checkbox("Enable Temporal Resampling", &enableTemporalResamplingObject());
-        ImGui::BeginDisabled(!enableTemporalResampling());
-        RemixGui::DragInt("Temporal Resampling Max Sample Count", &temporalReuseMaxSampleCountObject(), 1.0f, 1, UINT16_MAX, "%d", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::EndDisabled();
-
-        RemixGui::Separator();
-
-        RemixGui::Checkbox("Enable Spatial Resampling", &enableSpatialResamplingObject());
-        ImGui::BeginDisabled(!enableSpatialResampling());
-        RemixGui::DragInt("Spatial Resampling Max Sample Count", &spatialReuseMaxSampleCountObject(), 1.0f, 1, UINT16_MAX, "%d", ImGuiSliderFlags_AlwaysClamp);
-        RemixGui::DragFloat("Clamped Spatial Resampling Search Radius", &spatialReuseSamplingRadiusObject(), 0.01f, 0.0f, 10.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::EndDisabled();
-
-        ImGui::EndDisabled();
-      }
-
-      ImGui::Unindent();
-    }
 
     if (RemixGui::CollapsingHeader("Volumetric Lighting", ImGuiTreeNodeFlags_DefaultOpen)) {
       ImGui::Indent();
@@ -459,12 +276,10 @@ namespace dxvk {
         RemixGui::Checkbox("Show Advanced Material Options", &showAdvanced);
 
         if (showAdvanced) {
-          RemixGui::Checkbox("Enable Translucent Shadows", &enableTranslucentShadowsObject());
           RemixGui::DragFloat3("Transmittance Color", &transmittanceColorObject(), 0.01f, 0.0f, MaxTransmittanceValue, "%.3f", ImGuiSliderFlags_AlwaysClamp);
           RemixGui::DragFloat("Transmittance Measurement Distance", &transmittanceMeasurementDistanceMetersObject(), 0.25f, 0.0f, FLT_MAX, "%.2f", ImGuiSliderFlags_AlwaysClamp);
           RemixGui::DragFloat3("Single Scattering Albedo", &singleScatteringAlbedoObject(), 0.01f, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
           RemixGui::DragFloat("Anisotropy", &anisotropyObject(), 0.01f, -.99f, .99f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-          RemixGui::DragFloat("Depth Offset", &depthOffsetObject(), 0.01f, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 
           RemixGui::Separator();
 
@@ -539,21 +354,6 @@ namespace dxvk {
     }
   }
 
-  void RtxGlobalVolumetrics::setQualityLevel(const QualityLevel desiredQualityLevel) {
-    // Note: Checking for Portals in volumetrics being enabled here may not work if this option is changed via ImGui on the
-    // same frame the quality level is set (since the quality level currently is set before the checkbox is read). In practice
-    // though this should never happen.
-    int2 qualityPreset;
-
-    if (enableInPortals()) {
-      qualityPreset = portalQualityModes[desiredQualityLevel];
-    } else {
-      qualityPreset = qualityModes[desiredQualityLevel];
-    }
-
-    froxelGridResolutionScale.setDeferred(static_cast<uint32_t>(qualityPreset.x));
-    froxelDepthSlices.setDeferred(static_cast<uint16_t>(qualityPreset.y));
-  }
 
   void RtxGlobalVolumetrics::setPreset(const PresetType presetType) {
     const RtxGlobalVolumetrics::Preset& preset = Presets[presetType];
@@ -593,7 +393,7 @@ namespace dxvk {
     return approximateDensity < fogDensityThrehold;
   }
 
-  VolumeArgs RtxGlobalVolumetrics::getVolumeArgs(CameraManager const& cameraManager, FogState const& fogState, bool enablePortalVolumes) {
+  VolumeArgs RtxGlobalVolumetrics::getVolumeArgs(const CameraManager& cameraManager, const FogState& fogState) {
     // Calculate the volumetric parameters from options and the fixed function fog state
 
     // Note: Volumetric transmittance color option is in gamma space, so must be converted to linear for usage in the volumetric system.
@@ -786,43 +586,11 @@ namespace dxvk {
     clouds.meterToWorld = cloudWorldScale;
     clouds.groundAlbedo = CloudOptions::groundAlbedo();
 
-    volumeArgs.froxelGridDimensions.x = static_cast<uint>(m_froxelVolumeExtent.width);
-    volumeArgs.froxelGridDimensions.y = static_cast<uint>(m_froxelVolumeExtent.height);
-    volumeArgs.inverseFroxelGridDimensions.x = 1.0f / static_cast<float>(m_froxelVolumeExtent.width);
-    volumeArgs.inverseFroxelGridDimensions.y = 1.0f / static_cast<float>(m_froxelVolumeExtent.height);
-
-    volumeArgs.restirFroxelGridDimensions.x = static_cast<uint>(m_restirFroxelVolumeExtent.width);
-    volumeArgs.restirFroxelGridDimensions.y = static_cast<uint>(m_restirFroxelVolumeExtent.height);
-    volumeArgs.restirInverseFroxelGridDimensions.x = 1.0f / static_cast<float>(m_restirFroxelVolumeExtent.width);
-    volumeArgs.restirInverseFroxelGridDimensions.y = 1.0f / static_cast<float>(m_restirFroxelVolumeExtent.height);
-
-    volumeArgs.froxelDepthSlices = static_cast<uint16_t>(m_froxelVolumeExtent.depth);
-    volumeArgs.restirFroxelDepthSlices = static_cast<uint16_t>(m_restirFroxelVolumeExtent.depth);
-
-    volumeArgs.maxAccumulationFrames = m_historyMaxFrames;
-    volumeArgs.froxelDepthSliceDistributionExponent = froxelDepthSliceDistributionExponent();
-    volumeArgs.froxelMaxDistance = froxelMaxDistanceMeters() * RtxOptions::getMeterToWorldUnitScale();
-    volumeArgs.froxelFireflyFilteringLuminanceThreshold = froxelFireflyFilteringLuminanceThreshold();
     volumeArgs.attenuationCoefficient = volumetricAttenuationCoefficient;
-    volumeArgs.enable = enable() && canUsePhysicalFog;
-    volumeArgs.enableTranslucentShadows = volumeArgs.enable && enableTranslucentShadows();
     volumeArgs.scatteringCoefficient = volumetricScatteringCoefficient;
-    volumeArgs.enableVolumeRISInitialVisibility = enableInitialVisibility();
-    volumeArgs.enablevisibilityReuse = visibilityReuse();
-    const bool isViewHistoryInvalidated = m_resetHistory || mainCamera.isViewHistoryInvalidated(m_device->getCurrentFrameId());
-    // Note: We need to invalidate the volumetric reservoir when detecting camera cut to avoid accumulating the history from different scenes
-    volumeArgs.enableVolumeTemporalResampling = enableTemporalResampling() && !isViewHistoryInvalidated;
-    volumeArgs.enableVolumeSpatialResampling = enableSpatialResampling() && !isViewHistoryInvalidated;
-    volumeArgs.numSpatialSamples = spatialReuseMaxSampleCount();
-    volumeArgs.spatialSamplingRadius = spatialReuseSamplingRadius();
-    volumeArgs.numFroxelVolumes = m_numFroxelVolumes;     
-    volumeArgs.numActiveFroxelVolumes = enablePortalVolumes ? m_numFroxelVolumes : 1;
-    volumeArgs.inverseNumFroxelVolumes = 1.0f / static_cast<float>(m_numFroxelVolumes);
-    // Note: Set to clamp to the center position (0.5) of the first and last froxel on the U axis to clamp to that value.
-    volumeArgs.minFilteredRadianceU = 0.5f / static_cast<float>(m_froxelVolumeExtent.width);
-    volumeArgs.maxFilteredRadianceU = 1.f - volumeArgs.minFilteredRadianceU;
-    volumeArgs.multiScatteringEstimate = multiScatteringEstimate;
-    volumeArgs.enableReferenceMode = enableReferenceMode();
+    volumeArgs.enable = enable() && canUsePhysicalFog;
+    volumeArgs.ambientRadiance = multiScatteringEstimate;
+    volumeArgs.fogCacheMaxSamples = historyInputsChanging() ? 8 : 24;
     volumeArgs.volumetricFogAnisotropy = anisotropy();
     volumeArgs.fogIntegrationMode = std::min(fogIntegrationMode(), 1u);
     volumeArgs.fogIntegrationPixelStride = std::clamp(fogIntegrationPixelStride(), 2u, 32u);
@@ -837,7 +605,6 @@ namespace dxvk {
     volumeArgs.noiseFieldLacunarity = noiseFieldLacunarity();
     volumeArgs.noiseFieldGain = noiseFieldGain();
 
-    volumeArgs.depthOffset = depthOffset();
 
     const float invertedWorld = atmosphereInverted() ? -1.f : 1.f;
     const Vector3 sceneUpDirection = RtxOptions::zUp() ? Vector3(0, 0, invertedWorld) : Vector3(0, invertedWorld, 0);
@@ -866,34 +633,6 @@ namespace dxvk {
     volumeArgs.groundMistFalloff = groundMistFalloffMeters() * RtxOptions::getMeterToWorldUnitScale();
     volumeArgs.groundMistRegionSize = groundMistRegionSizeMeters() * RtxOptions::getMeterToWorldUnitScale();
 
-    volumeArgs.cameras[froxelVolumeMain] = mainCamera.getVolumeShaderConstants(volumeArgs.froxelMaxDistance);
-    if (enablePortalVolumes) {
-      volumeArgs.cameras[froxelVolumePortal0] = cameraManager.getCamera(CameraType::Portal0).getVolumeShaderConstants(volumeArgs.froxelMaxDistance);
-      volumeArgs.cameras[froxelVolumePortal1] = cameraManager.getCamera(CameraType::Portal1).getVolumeShaderConstants(volumeArgs.froxelMaxDistance);
-    }
-
-    volumeArgs.restirCameras[froxelVolumeMain] = mainCamera.getVolumeShaderConstants(volumeArgs.froxelMaxDistance, restirGridGuardBandFactor());
-    if (enablePortalVolumes) {
-      volumeArgs.restirCameras[froxelVolumePortal0] = cameraManager.getCamera(CameraType::Portal0).getVolumeShaderConstants(volumeArgs.froxelMaxDistance, restirGridGuardBandFactor());
-      volumeArgs.restirCameras[froxelVolumePortal1] = cameraManager.getCamera(CameraType::Portal1).getVolumeShaderConstants(volumeArgs.froxelMaxDistance, restirGridGuardBandFactor());
-    }
-
-    // Validate the froxel max distance against the camera
-    // Note: This allows the user to be informed of if the froxel grid will be clipped against the far plane of the camera if the value is ever set too large for
-    // some camera used for rendering (though hard to say if this is a problem as it may trigger on random strange cameras in some games).
-
-    // Note: Camera should always be valid at this point as we rely on data from it, additionally this is checked
-    // before ray tracing is even done.
-    assert(mainCamera.isValid(m_device->getCurrentFrameId()));
-
-    const float cameraFrustumMaxDistance = mainCamera.getFarPlane() - mainCamera.getNearPlane();
-
-    if (volumeArgs.froxelMaxDistance > cameraFrustumMaxDistance) {
-      ONCE(Logger::info(str::format("[RTX-Compatibility-Info] Volume Froxel Max Distance set to ", volumeArgs.froxelMaxDistance, " but current camera frustum allows only a maximum of ", cameraFrustumMaxDistance)));
-    }
-
-    // Note: We need to invalidate the volumetric history buffers (radiance and age buffers) when detecting camera cut to avoid accumulating the history from different scenes
-    volumeArgs.resetHistory = isViewHistoryInvalidated;
 
     return volumeArgs;
   }
@@ -991,7 +730,7 @@ namespace dxvk {
         VK_FORMAT_R32_SFLOAT, 2, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
     }
     ctx->bindCommonRayTracingResources();
-    ctx->bindResourceView(AIR_SHADOW_DEPTH_BINDING, m_airShadowDepth.view, nullptr);
+    ctx->bindResourceView(AIR_SHADOW_BUILD_BINDING, m_airShadowDepth.view, nullptr);
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, AirShadowShader::getShader());
     ctx->dispatch(AIR_SHADOW_RESOLUTION / 8, AIR_SHADOW_RESOLUTION / 8, 2);
   }
@@ -1038,7 +777,6 @@ namespace dxvk {
     }
     ctx->bindCommonRayTracingResources();
     ctx->bindResourceView(CLOUD_SKY_BINDING_OUTPUT, m_cloudSky.view, nullptr);
-    ctx->bindResourceView(AIR_SHADOW_DEPTH_BINDING, m_airShadowDepth.view, nullptr);
     ctx->bindResourceView(CLOUD_SKY_BINDING_PROBE, ctx->getResourceManager().getSkyProbe(ctx).view, nullptr);
     ctx->bindResourceSampler(CLOUD_SKY_BINDING_PROBE, clampSampler);
     ctx->bindResourceSampler(CLOUD_SKY_BINDING_AIR_SAMPLER, wrapSampler);
@@ -1075,179 +813,64 @@ namespace dxvk {
     ctx->dispatch(VOLUME_SKY_SAMPLE_COUNT / VOLUME_SKY_GROUP_SIZE, 1, 1);
   }
 
-  void RtxGlobalVolumetrics::dispatch(RtxContext* ctx, uint32_t numActiveFroxelVolumes) {
+  void RtxGlobalVolumetrics::dispatch(RtxContext* ctx) {
     dispatchVolumeSkySamples(ctx);
-    ctx->bindCommonRayTracingResources();
-
-    // Note: Clamp to edge used to avoid interpolation to black on the edges of the view. Note this is fine here as the temporal reprojection lookups will ensure
-    // their UVW coordinates are not out of the [0, 1] range before looking up the value.
-    Rc<DxvkSampler> linearSampler = ctx->getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-
-    ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_Y, getPreviousVolumeAccumulatedRadianceY().view, nullptr);
-    ctx->bindResourceSampler(VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_Y, linearSampler);
-    ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_CO_CG, getPreviousVolumeAccumulatedRadianceCoCg().view, nullptr);
-    ctx->bindResourceSampler(VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_CO_CG, linearSampler);
-    ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_AGE, getPreviousVolumeAccumulatedRadianceAge().view, nullptr);
-    ctx->bindResourceSampler(VOLUME_INTEGRATE_BINDING_PREV_ACCUMULATED_RADIANCE_INPUT_AGE, linearSampler);
-    ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_SKY_SAMPLES, m_volumeSkySamples.view, nullptr);
-
-    ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_ACCUMULATED_RADIANCE_OUTPUT_Y, getCurrentVolumeAccumulatedRadianceY().view, nullptr);
-    ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_ACCUMULATED_RADIANCE_OUTPUT_CO_CG, getCurrentVolumeAccumulatedRadianceCoCg().view, nullptr);
-    ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_ACCUMULATED_RADIANCE_OUTPUT_AGE, getCurrentVolumeAccumulatedRadianceAge().view, nullptr);
-
-    auto numRaysExtent = m_froxelVolumeExtent;
-    numRaysExtent.width *= numActiveFroxelVolumes;
-
-    auto numRestirCellsExtent = m_restirFroxelVolumeExtent;
-    numRestirCellsExtent.width *= numActiveFroxelVolumes;
-
-    // Compute restir
-    {
-      ScopedGpuProfileZone(ctx, "Volume Integrate Restir Initial");
-      ctx->setFramePassStage(RtxFramePassStage::VolumeIntegrateRestirInitial);
-      VkExtent3D workgroups = util::computeBlockCount(numRestirCellsExtent, VkExtent3D { 16, 8, 1 });
-
-      ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT, getCurrentVolumeReservoirs().view, nullptr);
-
-      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeRestirShaderInitial::getShader());
-      ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+    allocateVolumeNrcImages(ctx);
+    constexpr VkDeviceSize modelBytes = VkDeviceSize(VOLUME_NRC_LEVELS) * VOLUME_NRC_BRICKS_X
+      * VOLUME_NRC_BRICKS_Y * VOLUME_NRC_BRICKS_Z * VOLUME_NRC_MODEL_WORDS * sizeof(float);
+    const bool initialize = m_volumeNrcModels == nullptr;
+    if (initialize) {
+      DxvkBufferCreateInfo info;
+      info.size = modelBytes;
+      info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+      info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+      info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+      m_volumeNrcModels = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        DxvkMemoryStats::Category::RTXBuffer, "Volume NRC world-space models");
+      info.size = VkDeviceSize(VOLUME_NRC_LEVELS) * VOLUME_NRC_BRICKS_X
+        * VOLUME_NRC_BRICKS_Y * VOLUME_NRC_BRICKS_Z * VOLUME_NRC_TENSOR_BYTES;
+      info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+      info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+      info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+      m_volumeNrcWeights = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        DxvkMemoryStats::Category::RTXBuffer, "Volume NRC inference weights");
+    }
+    if (initialize || m_volumeNrcReset) {
+      ctx->clearBuffer(m_volumeNrcModels, 0, modelBytes, 0);
+      m_volumeNrcReset = false;
     }
 
-    if(visibilityReuse()) {
-      ScopedGpuProfileZone(ctx, "Volume Integrate Restir Visible");
-      ctx->setFramePassStage(RtxFramePassStage::VolumeIntegrateRestirVisible);
-      VkExtent3D workgroups = util::computeBlockCount(numRestirCellsExtent, VkExtent3D { 16, 8, 1 });
-
-      ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT, getCurrentVolumeReservoirs().view, nullptr);
-
-      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeRestirShaderVisibility::getShader());
-      ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
-    }
-
+    ctx->bindResourceBuffer(VOLUME_NRC_MODELS_BINDING, DxvkBufferSlice(m_volumeNrcModels));
+    ctx->bindResourceBuffer(VOLUME_NRC_WEIGHTS_BINDING, DxvkBufferSlice(m_volumeNrcWeights));
     {
-      ScopedGpuProfileZone(ctx, "Volume Integrate Restir Temporal");
-      ctx->setFramePassStage(RtxFramePassStage::VolumeIntegrateRestirTemporal);
-      VkExtent3D workgroups = util::computeBlockCount(numRestirCellsExtent, VkExtent3D { 16, 8, 1 });
-
-      ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_PREV_VOLUME_RESERVOIRS_INPUT, getPreviousVolumeReservoirs().view, nullptr);
-      ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT, getCurrentVolumeReservoirs().view, nullptr);
-
-      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeRestirShaderTemporal::getShader());
-      ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+      ScopedGpuProfileZone(ctx, "Volume NRC Trace and Train");
+      ctx->bindResourceView(VOLUME_NRC_SKY_SAMPLES_BINDING, m_volumeSkySamples.view, nullptr);
+      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeNrcTrainShader::getShader());
+      ctx->dispatch(VOLUME_NRC_BRICKS_X * VOLUME_NRC_LEVELS / 8, VOLUME_NRC_BRICKS_Y / 4, VOLUME_NRC_BRICKS_Z / 2);
     }
-
     {
-      ScopedGpuProfileZone(ctx, "Volume Integrate Restir Spatial Resampling");
-      ctx->setFramePassStage(RtxFramePassStage::VolumeIntegrateRestirSpatialResampling);
-      VkExtent3D workgroups = util::computeBlockCount(numRestirCellsExtent, VkExtent3D { 16, 8, 1 });
-
-      ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_PREV_VOLUME_RESERVOIRS_INPUT, getCurrentVolumeReservoirs().view, nullptr);
-      ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT, getPreviousVolumeReservoirs().view, nullptr);
-
-      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeRestirShaderSpatialResampling::getShader());
-      ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
-    }
-
-    // Dispatch rays
-    {
-      ScopedGpuProfileZone(ctx, "Volume Integrate Raytracing");
-      ctx->setFramePassStage(RtxFramePassStage::VolumeIntegrateRaytracing);
-      ctx->bindResourceView(VOLUME_INTEGRATE_BINDING_VOLUME_RESERVOIRS_OUTPUT, getPreviousVolumeReservoirs().view, nullptr);
-
-      ctx->bindRaytracingPipelineShaders(getPipelineShaders());
-      ctx->traceRays(numRaysExtent.width, numRaysExtent.height, numRaysExtent.depth);
-    }
-
-    {
-      ScopedGpuProfileZone(ctx, "Volume Filter");
-      // Reconstruction is not fed back into the temporal history.
-      ctx->bindResourceView(VOLUME_FILTER_INPUT_Y, getCurrentVolumeAccumulatedRadianceY().view, nullptr);
-      ctx->bindResourceSampler(VOLUME_FILTER_INPUT_Y, linearSampler);
-      ctx->bindResourceView(VOLUME_FILTER_INPUT_CO_CG, getCurrentVolumeAccumulatedRadianceCoCg().view, nullptr);
-      ctx->bindResourceSampler(VOLUME_FILTER_INPUT_CO_CG, linearSampler);
-      ctx->bindResourceView(VOLUME_FILTER_OUTPUT_Y, m_filteredRadianceY.view, nullptr);
-      ctx->bindResourceView(VOLUME_FILTER_OUTPUT_CO_CG, m_filteredRadianceCoCg.view, nullptr);
-      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeFilterShader::getShader());
-      VkExtent3D workgroups = util::computeBlockCount(numRaysExtent, VkExtent3D { 8, 4, 4 });
-      ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+      ScopedGpuProfileZone(ctx, "Volume NRC Batch Inference");
+      ctx->bindResourceView(VOLUME_NRC_RADIANCE_Y_BINDING, m_filteredRadianceY.view, nullptr);
+      ctx->bindResourceView(VOLUME_NRC_RADIANCE_COCG_BINDING, m_filteredRadianceCoCg.view, nullptr);
+      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeNrcPredictShader::getShader());
+      ctx->dispatch(VOLUME_NRC_BRICKS_X * VOLUME_NRC_LEVELS * VOLUME_NRC_SAMPLES_PER_AXIS / 8,
+        VOLUME_NRC_BRICKS_Y * VOLUME_NRC_SAMPLES_PER_AXIS / 4, VOLUME_NRC_BRICKS_Z * VOLUME_NRC_SAMPLES_PER_AXIS / 2);
     }
   }
 
-  DxvkRaytracingPipelineShaders RtxGlobalVolumetrics::getPipelineShaders() const {
-    DxvkRaytracingPipelineShaders shaders;
-    shaders.addGeneralShader(VolumeIntegrateShader::getShader());
-    shaders.debugName = "Volume Integrate RayQuery (RGS)";
-    return shaders;
-  }
+  void RtxGlobalVolumetrics::allocateVolumeNrcImages(RtxContext* ctx) {
+    Rc<DxvkContext> resourceContext = ctx;
 
-  void RtxGlobalVolumetrics::onFrameBegin(Rc<DxvkContext>& ctx, const FrameBeginContext& frameBeginCtx) {
-    // Age textures are normalized by this limit and cannot be reinterpreted after it changes.
-    const bool inputsChanging = historyInputsChanging();
-    const uint32_t historyFrames = inputsChanging ? std::min<uint32_t>(maxAccumulationFrames(), 8) : maxAccumulationFrames();
-    m_resetHistory = frameBeginCtx.resetHistory || m_historyMaxFrames != historyFrames
-      || (inputsChanging && !m_historyInputsChanging);
-    m_historyMaxFrames = historyFrames;
-    m_historyInputsChanging = inputsChanging;
-    RtxPass::onFrameBegin(ctx, frameBeginCtx);
-
-    m_swapTextures = !m_swapTextures;
-
-    if (m_rebuildFroxels) {
-      createDownscaledResource(ctx, frameBeginCtx.downscaledExtent);
-    }
-  }
-
-  void RtxGlobalVolumetrics::createDownscaledResource(Rc<DxvkContext>& ctx, const VkExtent3D& downscaledExtent) {
-    m_froxelVolumeExtent = util::computeBlockCount(downscaledExtent, VkExtent3D {
-      froxelGridResolutionScale(),
-      froxelGridResolutionScale(),
-      1
-    });
-    m_froxelVolumeExtent.depth = froxelDepthSlices();
-    m_numFroxelVolumes = enableInPortals() ? maxRayPortalCount + 1 : 1;
-
-    VkExtent3D froxelGridFullDimensions = m_froxelVolumeExtent;
-    // Note: preintegrated radiance is only computed for one (main) volume, not all of them
-
-    froxelGridFullDimensions.width *= m_numFroxelVolumes;
-
-    const uint64_t invocations = uint64_t(froxelGridFullDimensions.width)
-      * froxelGridFullDimensions.height * froxelGridFullDimensions.depth;
-    if (invocations > device()->properties().khrDeviceRayTracingPipelineProperties.maxRayDispatchInvocationCount) {
-      throw DxvkError("Volumetric grid exceeds the device ray dispatch limit. Increase the grid resolution scale or reduce depth slices.");
-    }
-
-    m_volumeAccumulatedRadianceY[0] = Resources::createImageResource(ctx, "volume accumulated radiance SH(Y) 0", froxelGridFullDimensions, VK_FORMAT_R16G16B16A16_SFLOAT, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
-    m_volumeAccumulatedRadianceY[1] = Resources::createImageResource(ctx, "volume accumulated radiance SH(Y) 1", froxelGridFullDimensions, VK_FORMAT_R16G16B16A16_SFLOAT, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
-    m_volumeAccumulatedRadianceCoCg[0] = Resources::createImageResource(ctx, "volume accumulated radiance (Co, Cg) 0", froxelGridFullDimensions, VK_FORMAT_R16G16_SFLOAT, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
-    m_volumeAccumulatedRadianceCoCg[1] = Resources::createImageResource(ctx, "volume accumulated radiance (Co, Cg) 1", froxelGridFullDimensions, VK_FORMAT_R16G16_SFLOAT, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
-    m_volumeAccumulatedRadianceAge[0] = Resources::createImageResource(ctx, "volume accumulated radiance (Age) 0", froxelGridFullDimensions, VK_FORMAT_R8_UNORM, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
-    m_volumeAccumulatedRadianceAge[1] = Resources::createImageResource(ctx, "volume accumulated radiance (Age) 1", froxelGridFullDimensions, VK_FORMAT_R8_UNORM, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
-    m_filteredRadianceY = Resources::createImageResource(ctx, "volume filtered radiance SH(Y)", froxelGridFullDimensions, VK_FORMAT_R16G16B16A16_SFLOAT, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
-    m_filteredRadianceCoCg = Resources::createImageResource(ctx, "volume filtered radiance (Co, Cg)", froxelGridFullDimensions, VK_FORMAT_R16G16_SFLOAT, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
-
-    // Calculate the restir grid resolution
-    m_restirFroxelVolumeExtent = util::computeBlockCount(m_froxelVolumeExtent, VkExtent3D { restirGridScale(), restirGridScale(), 1 });
-    m_restirFroxelVolumeExtent.depth = restirFroxelDepthSlices();
-
-    VkExtent3D restirFroxelGridFullDimensions = m_restirFroxelVolumeExtent;
-    restirFroxelGridFullDimensions.width *= m_numFroxelVolumes;
-
-    m_volumeReservoirs[0] = Resources::createImageResource(ctx, "volume reservoir 0", restirFroxelGridFullDimensions, VK_FORMAT_R32G32B32A32_UINT, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
-    m_volumeReservoirs[1] = Resources::createImageResource(ctx, "volume reservoir 1", restirFroxelGridFullDimensions, VK_FORMAT_R32G32B32A32_UINT, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
-
-    m_resetHistory = true;
-    m_rebuildFroxels = false;
-  }
-
-  void RtxGlobalVolumetrics::releaseDownscaledResource() {
-    m_filteredRadianceY.reset();
-    m_filteredRadianceCoCg.reset();
-    for (uint32_t i = 0; i < 2; i++) {
-      m_volumeAccumulatedRadianceY[i].reset();
-      m_volumeAccumulatedRadianceCoCg[i].reset();
-      m_volumeAccumulatedRadianceAge[i].reset();
-      m_volumeReservoirs[i].reset();
+    constexpr VkExtent3D probeExtent {
+      VOLUME_NRC_BRICKS_X * VOLUME_NRC_LEVELS * VOLUME_NRC_SAMPLES_PER_AXIS,
+      VOLUME_NRC_BRICKS_Y * VOLUME_NRC_SAMPLES_PER_AXIS,
+      VOLUME_NRC_BRICKS_Z * VOLUME_NRC_SAMPLES_PER_AXIS
+    };
+    if (!m_filteredRadianceY.isValid()) {
+      m_filteredRadianceY = Resources::createImageResource(resourceContext, "Volume NRC radiance SH(Y)", probeExtent,
+        VK_FORMAT_R16G16B16A16_SFLOAT, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
+      m_filteredRadianceCoCg = Resources::createImageResource(resourceContext, "Volume NRC radiance (Co, Cg)", probeExtent,
+        VK_FORMAT_R16G16_SFLOAT, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
     }
   }
 

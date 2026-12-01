@@ -824,17 +824,11 @@ namespace dxvk {
   { "rtx.volumetrics.enable",                 "True" },
   { "rtx.volumetrics.transmittanceColor",     "0.953238, 0.948409, 0.943550" }, // Slight blue tint to act more like water vapor for now
   { "rtx.volumetrics.transmittanceMeasurementDistance", "20000.0" },
-  { "rtx.volumetrics.froxelMaxDistanceMeters",              "35.0" }, // Raised to 35 over default to better accomodate long hallways and tall rooms in Portal RTX (testchmb_a_09, escape_02).
     // Todo: Currently these non-ReSTIR froxel grid options are overridden by volumetric presets pending some sort of refactor of how volumetric presets should
     // be data-driven by config files. These values are still used when using a custom graphics preset however, so they are kept as reasonable defaults.
-    { "rtx.volumetrics.froxelGridResolutionScale",            "16" },
-    { "rtx.volumetrics.froxelDepthSlices",                    "48" },
-    { "rtx.volumetrics.restirGridScale",                      "4" },
-    { "rtx.volumetrics.restirFroxelDepthSlices",              "96" },
     // 16 chosen as Portal RTX does not have a huge number of lights in most scenes thus diminishing the benefit further of high initial RIS sample counts (still
     // helps for lights in motion though). This may need to be overridden for other Source engine-based titles for higher quality volumetrics if many lights are
     // in use.
-    { "rtx.volumetrics.initialRISSampleCount",                "16" },
     { "rtx.volumetrics.enableFogRemap",                       "True" },
     { "rtx.volumetrics.fogRemapMaxDistanceMin",               "100.0" },
     { "rtx.volumetrics.fogRemapMaxDistanceMax",               "4000.0" },

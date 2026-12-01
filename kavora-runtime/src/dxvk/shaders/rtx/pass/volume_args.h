@@ -26,73 +26,50 @@
 #ifdef __cplusplus
 #include "rtx/pass/cloud_args.h"
 #include "rtx/pass/air_args.h"
-#include "rtx/concept/camera/volume_camera.h"
 #define VOLUME_PARAMETER
 #else
 import "rtx/pass/cloud_parameters.slang";
 import "rtx/pass/air_parameters.slang";
-import "rtx/concept/camera/volume_camera.slang";
 #define VOLUME_PARAMETER public
 #endif
 
-VOLUME_PARAMETER static const uint froxelVolumeMain = 0;
-VOLUME_PARAMETER static const uint froxelVolumePortal0 = 1;
-VOLUME_PARAMETER static const uint froxelVolumePortal1 = 2;
-VOLUME_PARAMETER static const uint froxelVolumeCount = 3;
-
-// Note: Ensure 16B alignment
+// Shared optical parameters and world frame of the volume radiance field.
 VOLUME_PARAMETER struct VolumeArgs {
   VOLUME_PARAMETER CloudArgs clouds;
   VOLUME_PARAMETER AirArgs air;
-  VOLUME_PARAMETER VolumeDefinitionCamera cameras[froxelVolumeCount];
-  VOLUME_PARAMETER VolumeDefinitionCamera restirCameras[froxelVolumeCount];
 
-  VOLUME_PARAMETER uint2 froxelGridDimensions;
-  VOLUME_PARAMETER vec2 inverseFroxelGridDimensions;
-
-  VOLUME_PARAMETER uint2 restirFroxelGridDimensions;
-  VOLUME_PARAMETER vec2 restirInverseFroxelGridDimensions;
-
-  VOLUME_PARAMETER uint numFroxelVolumes;       // 1 if there is just the main camera volume in the texture, 3 if there are also per-portal volumes
-  VOLUME_PARAMETER uint numActiveFroxelVolumes; // Same logic as numFroxelVolumes but only counting active volumes
-  VOLUME_PARAMETER uint froxelDepthSlices;
-  VOLUME_PARAMETER uint maxAccumulationFrames; // Note: Only an 8 bit value.
-
-  VOLUME_PARAMETER float froxelDepthSliceDistributionExponent;
-  VOLUME_PARAMETER float froxelMaxDistance;
-  VOLUME_PARAMETER float froxelFireflyFilteringLuminanceThreshold;
-  VOLUME_PARAMETER uint16_t enableVolumeRISInitialVisibility;
-  VOLUME_PARAMETER uint16_t enableVolumeTemporalResampling;
   VOLUME_PARAMETER vec3 attenuationCoefficient;
   VOLUME_PARAMETER uint16_t enable;
-  VOLUME_PARAMETER uint16_t enablevisibilityReuse;
+  VOLUME_PARAMETER uint16_t enableAtmosphere;
 
   VOLUME_PARAMETER vec3 scatteringCoefficient;
-  VOLUME_PARAMETER uint16_t enableVolumeSpatialResampling;
-  VOLUME_PARAMETER uint16_t enableReferenceMode;
-
-  // Note: Min/max filtered radiance U coordinate used to simulate clamp to edge behavior without artifacts
-  // by clamping to the center of the first/last froxel on the U axis when dealing with the multiple side by
-  // side froxel grids in a single 3D texture.
-  VOLUME_PARAMETER float minFilteredRadianceU;
-  VOLUME_PARAMETER float maxFilteredRadianceU;
-  VOLUME_PARAMETER float inverseNumFroxelVolumes;
-  VOLUME_PARAMETER uint numSpatialSamples;
-
-  // Note: This value is already converted into linear space so it is fine to directly add in as a contribution to the volumetrics.
-  VOLUME_PARAMETER vec3 multiScatteringEstimate;
-  VOLUME_PARAMETER float spatialSamplingRadius;
-
-  VOLUME_PARAMETER uint restirFroxelDepthSlices;
   VOLUME_PARAMETER float volumetricFogAnisotropy;
+
+  VOLUME_PARAMETER vec3 ambientRadiance;
+  VOLUME_PARAMETER float maxAttenuationDistanceForNoAtmosphere;
+
+  VOLUME_PARAMETER vec3 sceneUpDirection;
+  VOLUME_PARAMETER float heightFogBaseHeight;
+
+  VOLUME_PARAMETER vec3 planetCenter;
+  VOLUME_PARAMETER float atmosphereRadiusSquared;
+
+  VOLUME_PARAMETER vec3 fogCacheCamera;
+  VOLUME_PARAMETER uint fogCacheMaxSamples;
+
+  VOLUME_PARAMETER int2 fogSceneOrigin;
   VOLUME_PARAMETER uint16_t enableNoiseFieldDensity;
-  VOLUME_PARAMETER uint16_t enableAtmosphere;
-  VOLUME_PARAMETER float depthOffset;
+  VOLUME_PARAMETER uint16_t hasTranslucentGeometry;
+  VOLUME_PARAMETER uint16_t heightFogLowerFalloff;
+  VOLUME_PARAMETER uint16_t paddingVolume;
+
+  VOLUME_PARAMETER float heightFogFalloff;
+  VOLUME_PARAMETER float densityTimeMS;
+  VOLUME_PARAMETER uint fogIntegrationMode;
+  VOLUME_PARAMETER uint fogIntegrationPixelStride;
 
   VOLUME_PARAMETER float noiseFieldSubStepSize;
   VOLUME_PARAMETER uint noiseFieldOctaves;
-  // Note: When set to 0 this indicates that no time modulation of the noise field should be used.
-  // Otherwise, scales the time modulation in noise coordinates per second.
   VOLUME_PARAMETER float noiseFieldTimeScale;
   VOLUME_PARAMETER float noiseFieldDensityScale;
 
@@ -101,28 +78,10 @@ VOLUME_PARAMETER struct VolumeArgs {
   VOLUME_PARAMETER float noiseFieldLacunarity;
   VOLUME_PARAMETER float noiseFieldGain;
 
-  VOLUME_PARAMETER vec3 sceneUpDirection;
-  VOLUME_PARAMETER vec3 planetCenter;
-  // Note: Squared radius used as most functions involving atmospheric intersection use a squared radius
-  // in their math, simplifying the work that needs to be done on the GPU.
-  VOLUME_PARAMETER float atmosphereRadiusSquared;
-
-  VOLUME_PARAMETER float maxAttenuationDistanceForNoAtmosphere;
-  VOLUME_PARAMETER uint resetHistory;
-  VOLUME_PARAMETER uint16_t enableTranslucentShadows;
-  VOLUME_PARAMETER uint16_t heightFogLowerFalloff; // Half-float scale in world units.
-  VOLUME_PARAMETER uint fogIntegrationMode;
-  VOLUME_PARAMETER float heightFogBaseHeight;
-  VOLUME_PARAMETER float heightFogFalloff;
-  VOLUME_PARAMETER float densityTimeMS;
-  VOLUME_PARAMETER uint fogIntegrationPixelStride;
-
   VOLUME_PARAMETER float groundMistExtinction;
   VOLUME_PARAMETER float groundMistBaseHeight;
   VOLUME_PARAMETER float groundMistFalloff;
   VOLUME_PARAMETER float groundMistRegionSize;
-  // Keep the constant-buffer structure 16-byte aligned.
-  VOLUME_PARAMETER uint paddingVolume;
 };
 
 #undef VOLUME_PARAMETER

@@ -1,16 +1,18 @@
 /* SPDX-License-Identifier: MIT */
 #define RAY_TRACING_PRIMARY_RAY 1
 #define GBUFFER_FEATURE_DEBUG_VIEW 0
-import "rtx/algorithm/fog_froxel_sampling.slang";
 import "rtx/concept/surface_material/translucent_medium.slang";
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/common_bindings.slangh"
 #include "rtx/concept/ray/ray.slangh"
 #include "rtx/algorithm/scene_air.slangh"
+#define AIR_SHADOW_HAS_GEOMETRY
 #include "rtx/algorithm/scene_air_shadow.slangh"
+#undef AIR_SHADOW_HAS_GEOMETRY
 #include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
 #include "rtx/utility/brdf.slangh"
+#include "rtx/utility/noise.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
 
 layout(binding = GBUFFER_BINDING_LINEAR_WRAP_SAMPLER)
@@ -22,10 +24,11 @@ Sampler3D<float2> VolumeFilteredRadianceCoCg;
 
 #include "rtx/pass/gbuffer/primary_haze_cache.slangh"
 
-float2 hazeSceneDepths(uint2 begin, uint2 end)
+float2 hazeSceneDepths(uint2 begin, uint2 end, out bool sky)
 {
   float nearest = floatMax;
   float farthest = 0.0f;
+  sky = false;
   for (uint y = begin.y; y <= end.y; ++y)
   {
     for (uint x = begin.x; x <= end.x; ++x)
@@ -36,16 +39,23 @@ float2 hazeSceneDepths(uint2 begin, uint2 end)
       {
         farthest = max(farthest, depth);
       }
+      else
+      {
+        sky = true;
+      }
     }
   }
   return float2(nearest, farthest);
 }
 
-void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, VolumeArgs volume)
+void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky, VolumeArgs volume)
 {
   const float2 air = ray.airInterval;
   const float2 fog = ray.fogInterval;
   const float end = max(air.y, fog.y);
+  const AirTables airTables = sceneAirTables(volume.air, LinearWrapSampler);
+  prepareDirectFog<SceneAtmosphereFog, SceneAirVisibility>(volume, airTables, ray,
+    sky ? end : min(scene.y, end));
   const float finiteNear = scene.x == floatMax ? 0.0f : min(scene.x, end);
   const float finiteFar = scene.x == floatMax ? end : min(scene.y, end);
   // Keep scene depths, the fog boundaries and depth samples through the air.
@@ -63,9 +73,8 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, VolumeAr
       depths[i] = near;
     }
   }
-  let haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, FroxelFogRadiance, SceneAirVisibility>(
-    FroxelFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg));
-  const AirTables airTables = sceneAirTables(volume.air, LinearWrapSampler);
+  let haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility>(
+    NeuralFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg));
   const uint base = hazeColumnOffset(column);
   AtmosphereSegment prefix = emptyAtmosphereSegment();
   float previous = 0;
@@ -98,6 +107,9 @@ void main(uint2 column : SV_DispatchThreadID)
   const float3 medium = translucentMediumExtinction(cb.startInMediumMaterialIndex, surfaceMaterials);
   VolumeArgs volume = cb.volumeArgs;
   volume.clouds.enable = 0;
-  const AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, cameraRay.origin, cameraRay.direction, 0, medium);
-  integrateHazeColumn(column, ray, hazeSceneDepths(begin, end), volume);
+  const AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, cameraRay.origin, cameraRay.direction,
+    0, medium, 0, volumeLightingSampleOffset(column, cb.frameIdx));
+  bool sky;
+  const float2 scene = hazeSceneDepths(begin, end, sky);
+  integrateHazeColumn(column, ray, scene, sky, volume);
 }

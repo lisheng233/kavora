@@ -21,7 +21,8 @@ public struct AirTables
 public struct AirMedium
 {
   public float3 extinction;
-  public float3 source;
+  public float3 diffuseSource;
+  public float3 directSource[2];
 };
 
 float airRadiusDifference(AirArgs args, float height)
@@ -205,6 +206,7 @@ public struct AirRayPhase
 {
   public float2 rayleigh;
   public float2 mie;
+  public float2 cosine;
 };
 
 public AirRayPhase createAirRayPhase(AirArgs args, float3 direction)
@@ -217,6 +219,7 @@ public AirRayPhase createAirRayPhase(AirArgs args, float3 direction)
     if (any(args.lights[index].irradiance > 0))
     {
       const float cosine = dot(direction, args.lights[index].directionToLight);
+      phase.cosine[index] = cosine;
       const float cosineSquared = cosine * cosine;
       phase.rayleigh[index] = 3.0f / (16.0f * kAirPi) * (1.0f + cosineSquared);
       phase.mie[index] = 3.0f / (8.0f * kAirPi) * (1.0f - g * g) * (1.0f + cosineSquared)
@@ -228,16 +231,33 @@ public AirRayPhase createAirRayPhase(AirArgs args, float3 direction)
 
 public interface IAirLightVisibility
 {
-  static float visibility(AirArgs args, uint light, float3 position);
+  static float projectedVisibility(AirArgs args, uint light, float3 position);
+  static float cloudTransmission(uint light, float3 position, float3 direction);
+  static float3 directFogVisibility(AirArgs args, uint light, float3 position);
   static float3 diffuseIncident(float3 exterior, float3 position);
 };
 
 // Sky-only transport fixtures have no scene geometry.
 public struct UnobstructedAir : IAirLightVisibility
 {
-  public static float visibility(AirArgs args, uint light, float3 position) { return 1; }
+  public static float projectedVisibility(AirArgs args, uint light, float3 position) { return 1; }
+  public static float cloudTransmission(uint light, float3 position, float3 direction) { return 1; }
+  public static float3 directFogVisibility(AirArgs args, uint light, float3 position) { return 1; }
   public static float3 diffuseIncident(float3 exterior, float3 position) { return exterior; }
 };
+
+public float3 celestialIrradiance(AirArgs args, AirTables tables, AirLight light, float3 position)
+{
+  const float3 coordinates = airCoordinates(args, position);
+  return light.irradiance * airTransmittanceToLight(args, tables, airAltitude(args, coordinates),
+    dot(airVertical(args, coordinates), light.directionToLight), light.angularRadius);
+}
+
+public bool isCelestialLight(AirArgs args, float3 directionToLight)
+{
+  return args.enable && (dot(args.lights[0].directionToLight, directionToLight) > 0.999999f
+    || dot(args.lights[1].directionToLight, directionToLight) > 0.999999f);
+}
 
 public AirMedium sampleAirMedium<Visibility : IAirLightVisibility>(AirArgs args, AirTables tables,
   float3 position, float3 shadowPosition, AirRayPhase phase)
@@ -248,10 +268,10 @@ public AirMedium sampleAirMedium<Visibility : IAirLightVisibility>(AirArgs args,
   const float seaHeight = height - args.lowerDepth;
   const float3 rayleigh = args.rayleighExtinction * exp(-seaHeight / args.rayleighHeight);
   const float mie = args.mieExtinction * exp(-seaHeight / args.mieHeight);
-  AirMedium medium;
+  AirMedium medium = {};
   medium.extinction = (rayleigh + mie) * args.worldToKilometers;
   const float3 diffuseIncident = Visibility.diffuseIncident(tables.diffuseBoundary, shadowPosition);
-  medium.source = (rayleigh + mie * args.mieAlbedo) * diffuseIncident;
+  medium.diffuseSource = (rayleigh + mie * args.mieAlbedo) * diffuseIncident;
   [unroll]
   for (uint index = 0; index < 2; index++)
   {
@@ -259,14 +279,15 @@ public AirMedium sampleAirMedium<Visibility : IAirLightVisibility>(AirArgs args,
     if (any(light.irradiance > 0))
     {
       const float mu = dot(up, light.directionToLight);
-      medium.source += light.irradiance * ((rayleigh * phase.rayleigh[index]
+      medium.directSource[index] = light.irradiance * (rayleigh * phase.rayleigh[index]
         + mie * args.mieAlbedo * phase.mie[index])
         * airTransmittanceToLight(args, tables, height, mu, light.angularRadius)
-        * Visibility.visibility(args, index, shadowPosition)
-        + (rayleigh + mie * args.mieAlbedo) * airMultipleScattering(args, tables, height, mu));
+        * args.worldToKilometers;
+      medium.diffuseSource += light.irradiance * (rayleigh + mie * args.mieAlbedo)
+        * airMultipleScattering(args, tables, height, mu);
     }
   }
-  medium.source *= args.worldToKilometers;
+  medium.diffuseSource *= args.worldToKilometers;
   return medium;
 }
 

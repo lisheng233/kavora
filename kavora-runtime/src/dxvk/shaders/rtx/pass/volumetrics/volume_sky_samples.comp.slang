@@ -60,7 +60,7 @@ void main(uint sample : SV_DispatchThreadID, uint lane : SV_GroupIndex)
   if (total > 0.0f)
   {
     // A fixed Hammersley set samples the joint texel CDF, amortizing its
-    // inversion across all froxels. Remap inside the selected texel in solid angle.
+    // inversion across volume training vertices. Remap inside the selected texel in solid angle.
     const float rowTarget = total * ((float(sample) + 0.5f) / VOLUME_SKY_SAMPLE_COUNT);
     const uint row = findSkyRow(rowTarget);
     const float rowStart = row > 0 ? VolumeSkyPrefix[row - 1] : 0.0f;

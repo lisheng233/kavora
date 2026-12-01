@@ -260,7 +260,6 @@ dxvk_src = files([
   'shaders/rtx/utility/volume_integral.h',
   'shaders/rtx/pass/cloud_args.h',
   'shaders/rtx/pass/air_args.h',
-  'shaders/rtx/concept/camera/volume_camera.h',
   'shaders/rtx/pass/cloud_noise.h',
   'shaders/rtx/pass/clouds/cloud_phase.h',
   'shaders/rtx/pass/clouds/cloud_shadow.h',
@@ -585,7 +584,7 @@ dxvk_deps += delayimp_dep
 shader_layout_generator = files('../../scripts-common/generate_shader_layout_checks.py')
 shader_layout_flags = files('../../scripts-common/slang_spirv_layout.py')
 shader_layout_includes = [shader_directory, submodules_include_path_string,
-  rtxdi_include_path_string, rtxcr_include_path_string, volumetrics_include_path_string]
+  rtxdi_include_path_string, rtxcr_include_path_string, current_build_dir_norm]
 
 raytrace_layout_checks = custom_target(
   'raytrace_layout_checks',

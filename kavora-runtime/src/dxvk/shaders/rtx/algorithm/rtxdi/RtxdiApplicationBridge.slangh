@@ -38,7 +38,6 @@
 #include "rtx/concept/light/light.slangh"
 #include "rtx/algorithm/resolve.h"
 #include "rtx/algorithm/visibility.slangh"
-#include "rtx/algorithm/volume_integrator_helpers.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
 #include "rtx/algorithm/rtxdi/rtxdi_reservoir_pages.slangh"
 
@@ -647,8 +646,8 @@ float RAB_GetLightSampleTargetPdfForVolume(RAB_LightSample lightSample, RAB_Volu
     const float3 lightDirection = normalize(lightSample.position - volumeInteraction.volumeInteraction.position);
     const float lightSampleDistance = distance(volumeInteraction.volumeInteraction.position, lightSample.position);
     
-    volumeAttenuation = calcVolumetricAttenuation(cb.volumeArgs, none, false, lightSampleDistance,
-      volumeInteraction.volumeInteraction.position, lightDirection);
+    volumeAttenuation = SceneAtmosphereFog.transmittance(cb.volumeArgs,
+      volumeInteraction.volumeInteraction.position, lightDirection, lightSampleDistance);
   }
 
   const float targetPdf = calcBt709Luminance(lightSample.radiance * volumeAttenuation) * phaseWeight * lightThroughput;
@@ -997,24 +996,6 @@ bool RAB_TraceGISampleVisibility(RAB_Surface surface, RAB_Surface neighborSurfac
   }
 }
 
-bool RAB_VolumeReSTIR_TraceNEEVisibility(
-  RAB_LightSample lightSample, uint8_t sampledTransportPortalIndex,
-  RAB_VolumeVisibilityContext volumeVisibilityContext, RAB_VolumeInteraction volumeInteraction,
-  out float3 attenuation)
-{
-  // Create a Ray to the location sampled on the light
-
-  const Ray visibilityRay = rayCreatePosition(
-    volumeVisibilityContext.minimalRayInteraction, volumeInteraction.volumeInteraction, volumeVisibilityContext.ray, lightSample.position);
-  
-  const VisibilityResult visibility = evalVolumeNEEVisibility(
-    sampledTransportPortalIndex,
-    visibilityRay, lightCloudShadowSlot(lightSample));
-
-  attenuation = visibility.attenuation;
-
-  return !visibility.hasOpaqueHit;
-}
 
 uint RAB_GetLightCount()
 {
@@ -1030,11 +1011,10 @@ RTXDI_LightRange RAB_GetLightRange(uint lightType)
 {
   LightRangeInfo range = cb.lightRanges[lightType];
 
-  RTXDI_LightRange result;
+  RTXDI_LightRange result = {};
   result.firstIndex = range.offset;
   result.count = range.count;
   result.sampleCount = range.rtxdiSampleCount;
-  result.volumeRISSampleCount = range.volumeRISSampleCount;
 
   return result;
 }

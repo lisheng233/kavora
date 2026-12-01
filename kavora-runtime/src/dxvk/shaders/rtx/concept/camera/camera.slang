@@ -21,7 +21,6 @@
 */
 module camera;
 
-import "rtx/concept/camera/volume_camera.slang";
 #include "rtx/concept/camera/camera.h"
 
 // Constructs a view space position from a normalized direction in view space and an associated linear view Z value.

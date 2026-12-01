@@ -31,7 +31,6 @@ import "rtx/utility/quaternion.slang";
 #include "rtx/concept/surface/surface.slangh"
 #include "rtx/concept/surface_material/surface_material.slangh"
 #include "rtx/concept/light/light_helper.slangh"
-#include "rtx/utility/froxel.slangh"
 #include "rtx/utility/math.slangh"
 #include "rtx/utility/packing.slangh"
 import "rtx/algorithm/atmosphere.slang";

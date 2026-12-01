@@ -25,7 +25,6 @@
 #include "rtx/utility/common.slangh"
 #include "rtx/utility/noise.slangh"
 #include "rtx/utility/brdf.slangh"
-#include "rtx/utility/froxel.slangh"
 #include "rtx/utility/packing.slangh"
 import "rtx/concept/camera/camera.slang";
 

@@ -5,7 +5,7 @@
 #include "rtx/algorithm/air_shadow_grid.slangh"
 import "rtx/algorithm/air_medium.slang";
 
-layout(binding = AIR_SHADOW_DEPTH_BINDING)
+layout(binding = AIR_SHADOW_BUILD_BINDING)
 RWTexture2DArray<float> ShadowDepth;
 
 [shader("compute")]

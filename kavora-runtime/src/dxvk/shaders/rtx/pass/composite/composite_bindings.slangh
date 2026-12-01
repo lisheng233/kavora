@@ -76,8 +76,6 @@ Texture2D<float2> BSDFFactor2;
 layout(binding = COMPOSITE_PIXEL_SAMPLING_RATE_INPUT)
 Texture2D<float> SparseRenderingPixelSamplingRate;
 
-layout(binding = COMPOSITE_VOLUME_FILTERED_RADIANCE_AGE_INPUT)
-Sampler3D<float> VolumeFilteredRadianceAge;
 layout(binding = COMPOSITE_VOLUME_FILTERED_RADIANCE_Y_INPUT)
 Sampler3D<float4> VolumeFilteredRadianceY;
 layout(binding = COMPOSITE_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT)
@@ -97,6 +95,10 @@ Sampler3D<float4> CloudBaseSampler;
 
 layout(binding = COMPOSITE_CLOUD_DETAIL_SAMPLER)
 Sampler3D<float4> CloudDetailSampler;
+layout(binding = COMPOSITE_CLOUD_SHADOW_SAMPLER)
+Sampler2DArray<float> CloudShadowSampler;
+layout(binding = COMPOSITE_AIR_SHADOW_DEPTH_INPUT)
+Texture2DArray<float> AirShadowDepth;
 
 
 layout(binding = COMPOSITE_CLOUD_WEATHER_SAMPLER)

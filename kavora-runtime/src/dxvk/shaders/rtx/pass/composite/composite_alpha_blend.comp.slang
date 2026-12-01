@@ -27,7 +27,6 @@
 #include "rtx/utility/noise.slangh"
 #include "rtx/utility/packing.slangh"
 #include "rtx/utility/color.slangh"
-#include "rtx/utility/froxel.slangh"
 #include "rtx/utility/brdf.slangh"
 #include "rtx/utility/demodulate_helpers.slangh"
 #include "rtx/utility/debug_view_helpers.slangh"
@@ -259,11 +258,8 @@ void main(uint2 thread_id : SV_DispatchThreadID, uint2 localIndex : SV_GroupThre
 
     if (cb.stochasticAlphaBlendUseRadianceVolume && !found)
     {
-      uint froxelVolumeHint = froxelVolumeMain;
-
-      MinimalSurfaceInteraction surfaceInteraction = (MinimalSurfaceInteraction)0;
-      surfaceInteraction.position = surfacePosition;
-      vec3 radiance = evalVolumetricNEE(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg, cb.volumeArgs, surfaceInteraction, froxelVolumeHint);
+      vec3 radiance = incidentVolumeIrradiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg,
+        cb.volumeArgs, surfacePosition);
       surfaceLight = radiance * surface.color.xyz * cb.stochasticAlphaBlendRadianceVolumeMultiplier;
     }
   }

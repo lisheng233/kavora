@@ -1,37 +1,68 @@
-/* SPDX-License-Identifier: MIT */
+// SPDX-License-Identifier: MIT
 #pragma once
 
 import "rtx/algorithm/air_medium.slang";
-import "rtx/algorithm/clouds.slang";
+import "rtx/algorithm/cloud_shadow.slang";
 import "rtx/concept/camera/camera.slang";
 #include "rtx/algorithm/air_shadow_grid.slangh"
-
-layout(binding = AIR_SHADOW_DEPTH_BINDING)
-Texture2DArray<float> AirShadowDepth;
+#include "rtx/algorithm/scene_cloud_shadow.slangh"
+#ifdef AIR_SHADOW_HAS_GEOMETRY
+#include "rtx/algorithm/volume_visibility.slangh"
+#include "rtx/algorithm/visibility.slangh"
+#endif
 
 struct SceneAirVisibility : IAirLightVisibility
 {
-  static float3 diffuseIncident(float3 exterior, float3 position)
+  static float projectedVisibility(AirArgs args, uint light, float3 position)
   {
-    if (!any(exterior > 0)) return 0;
-    return cloudDiffuseAirIllumination(cb.volumeArgs.clouds, CloudLocalLightSampler, position, exterior);
-  }
-
-  static float visibility(AirArgs args, uint index, float3 position)
-  {
-    const AirShadowGrid grid = AirShadowGrid(args, index);
+    const AirShadowGrid grid = AirShadowGrid(args, light);
     const float3 offset = position - cameraGetWorldPosition(cb.camera);
     const float2 pixel = grid.pixel(offset);
     const int2 base = int2(floor(pixel));
     const float2 f = frac(pixel);
-    const float receiver = dot(offset, grid.light);
-    float4 visible;
+    const float depth = dot(offset, grid.light);
+    float4 visibility;
     [unroll]
     for (uint i = 0; i < 4; i++)
     {
       const int2 tap = clamp(base + int2(i & 1, i >> 1), 0, AIR_SHADOW_RESOLUTION - 1);
-      visible[i] = float(receiver >= AirShadowDepth.Load(int4(tap, index, 0)));
+      visibility[i] = float(depth >= AirShadowDepth.Load(int4(tap, light, 0)));
     }
-    return lerp(lerp(visible.x, visible.y, f.x), lerp(visible.z, visible.w, f.x), f.y);
+    return lerp(lerp(visibility.x, visibility.y, f.x), lerp(visibility.z, visibility.w, f.x), f.y);
+  }
+
+  static float3 directFogVisibility(AirArgs args, uint light, float3 position)
+  {
+#ifdef AIR_SHADOW_HAS_GEOMETRY
+    Ray ray = rayCreateEmpty();
+    ray.origin = position;
+    ray.direction = args.lights[light].directionToLight;
+    ray.tMax = floatMax;
+    // Trace near fog from the scattering point, preserving openings smaller
+    // than a projected shadow texel and the absorption of thick glass.
+    RayQuery<0> query = RayQuery<0>();
+    const float3 visibility = traceVisibilityRay<visibilityModeDisableCulling | visibilityModeLeanOpaqueHits>(
+      query, ray, OBJECT_MASK_OPAQUE | OBJECT_MASK_ALPHA_BLEND, invalidRayPortalIndex,
+      PORTAL_SPACE_NONE, false, false, true, false, 0).attenuation;
+    if (any(visibility > 0) && cb.volumeArgs.hasTranslucentGeometry)
+    {
+      return visibility * volumeTranslucentVisibility(ray);
+    }
+    return visibility;
+#else
+    return projectedVisibility(args, light, position);
+#endif
+  }
+
+  static float cloudTransmission(uint light, float3 position, float3 direction)
+  {
+    return sceneCloudTransmission(cb.volumeArgs.clouds, position, direction, floatMax,
+      cloudShadowLight(cb.volumeArgs.clouds, direction));
+  }
+
+  static float3 diffuseIncident(float3 exterior, float3 position)
+  {
+    if (!any(exterior > 0)) return 0;
+    return cloudDiffuseAirIllumination(cb.volumeArgs.clouds, CloudLocalLightSampler, position, exterior);
   }
 };

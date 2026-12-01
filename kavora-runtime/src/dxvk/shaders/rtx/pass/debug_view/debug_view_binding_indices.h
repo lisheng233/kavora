@@ -43,10 +43,6 @@
 
 #define DEBUG_VIEW_BINDING_TERRAIN_INPUT                                                   17
 
-#define DEBUG_VIEW_BINDING_VOLUME_RESERVOIRS_INPUT                                         19
-#define DEBUG_VIEW_BINDING_VOLUME_AGE_INPUT                                                20
-#define DEBUG_VIEW_BINDING_VOLUME_RADIANCE_Y_INPUT                                         21
-#define DEBUG_VIEW_BINDING_VOLUME_RADIANCE_COCG_INPUT                                      22
 #define DEBUG_VIEW_BINDING_VALUE_NOISE_SAMPLER                                             23
 #define DEBUG_VIEW_BINDING_BLUE_NOISE_TEXTURE                                              24
 #define DEBUG_VIEW_BINDING_CLOUD_BASE_SAMPLER                                             25

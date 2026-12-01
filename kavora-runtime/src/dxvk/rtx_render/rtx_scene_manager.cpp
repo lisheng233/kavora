@@ -25,6 +25,7 @@
 
 #include "rtx_asset_replacer.h"
 #include "rtx_scene_manager.h"
+#include "rtx_global_volumetrics.h"
 #include "rtx_opacity_micromap_manager.h"
 #include "dxvk_device.h"
 #include "dxvk_context.h"
@@ -255,6 +256,7 @@ namespace dxvk {
 
   void SceneManager::clear(Rc<DxvkContext> ctx, bool needWfi) {
     ScopedCpuProfileZone();
+    m_device->getCommon()->metaGlobalVolumetrics().invalidateVolumeField();
     if (ctx.ptr()) setVoxelCoverage(ctx, std::vector<uint32_t>(16, 0));
 
     auto& textureManager = m_device->getCommon()->getTextureManager();

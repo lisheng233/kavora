@@ -32,6 +32,13 @@ import "rtx/algorithm/atmosphere.slang";
 // Applies one ray segment to its incoming throughput and emitted radiance.
 // Each resolver variant chooses the existing atmosphere implementation.
 #ifdef RESOLVER_USE_VOLUMETRIC_ATTENUATION
+#include "rtx/concept/ray_portal/ray_portal.slangh"
+
+uint portalSpaceToVolumeHint(PortalSpace2BitsType portalSpace)
+{
+  return portalSpace == PORTAL_SPACE_NONE ? 0 : 1;
+}
+
 #ifdef RESOLVER_PRECOMPUTED_PRIMARY_ATMOSPHERE
 #include "rtx/pass/gbuffer/primary_atmosphere.slangh"
 #endif

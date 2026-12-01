@@ -55,7 +55,7 @@ struct LightRangeInfo {
   uint offset;
   uint count;
   uint16_t rtxdiSampleCount;
-  uint16_t volumeRISSampleCount;
+  uint16_t lightRangePadding;
   uint16_t risSampleCount;
   uint16_t pad;
 };
@@ -208,7 +208,7 @@ struct RaytraceArgs {
   uint frameAlignmentPadding;
   uint16_t lightCount;
   uint16_t risTotalSampleCount;
-  uint16_t volumeRISTotalSampleCount;
+  uint16_t lightSamplingPadding;
   uint16_t rtxdiTotalSampleCount;
 
   // The maximum probability of continuing a path when Russian Roulette is being used.
@@ -228,7 +228,7 @@ struct RaytraceArgs {
   uint8_t pathMaxBounces;
   // The number of samples to clamp temporal reservoirs to. Note this is not the same as RTXDI's history length as it is not scaled
   // by the number of samples the current reservoir performs (due to variability in how many actual current reservoir samples are done).
-  uint16_t volumeTemporalReuseMaxSampleCount;
+  uint16_t russianRoulettePadding;
   // The maximum number of resolve interactions for primary (geometry resolver) rays.
   uint8_t primaryRayMaxInteractions;
   // The maximum number of resolve interactions for PSR (geometry resolver) rays.

@@ -25,7 +25,10 @@ import "rtx/pass/gbuffer/gbuffer_motion.slang";
 #include "rtx/pass/gbuffer/gbuffer_storage.slangh"
 #include "rtx/algorithm/nee_cache_light.slangh"
 #include "rtx/utility/debug_view_helpers.slangh"
-#include "rtx/utility/froxel.slangh"
+#include "rtx/pass/volumetrics/volume_nrc.h"
+#include "rtx/concept/light/spherical_harmonics.slangh"
+import "rtx/concept/volume/volume_nrc_grid.slang";
+import "rtx/algorithm/fog_radiance_cache.slang";
 #include "rtx/utility/gpu_printing.slangh"
 #include "rtx/utility/procedural_noise.slangh"
 
@@ -493,52 +496,23 @@ void geometryResolverVertexOutputDebugView(
 
     break;
   case DEBUG_VIEW_VOLUME_RADIANCE_DEPTH_LAYERS: {
-    const Camera camera = cb.camera;
-    const VolumeArgs volumeArgs = cb.volumeArgs;
-
-    vec2 screenUV = cameraPixelCoordinateToScreenUV(camera, pixelCoordinate);
-    screenUV.x *= cb.volumeArgs.numFroxelVolumes;
-    const float froxelVolume = floor(screenUV.x);
-    screenUV.x = frac(screenUV.x);
-    const uint widthTiles = ceil(sqrt(float(volumeArgs.froxelDepthSlices)));
-    const uint heightTiles = ceil(float(volumeArgs.froxelDepthSlices) / widthTiles);
-    const uint previewLevel = uint(screenUV.x * widthTiles) + uint(screenUV.y * heightTiles) * widthTiles;
-
-    vec3 filteredRadiance;
-
-    if (previewLevel >= volumeArgs.froxelDepthSlices)
+    const float2 screen = cameraPixelCoordinateToScreenUV(cb.camera, pixelCoordinate);
+    const uint slices = uint(volumeNrcProbeCount.y);
+    const uint tiles = uint(ceil(sqrt(float(slices))));
+    const float2 tile = screen * tiles;
+    const uint slice = uint(tile.x) + tiles * uint(tile.y);
+    const uint level = min(uint(max(cb.debugKnob.x, 0.0f)), VOLUME_NRC_LEVELS - 1);
+    const VolumeNrcGrid grid = VolumeNrcGrid(level, cb.volumeArgs.fogSceneOrigin, cb.volumeArgs.fogCacheCamera);
+    float3 radiance = 0;
+    if (slice < slices)
     {
-      // Note: Output black to indicate no data for this section of the screen.
-      filteredRadiance = vec3(0.0f, 0.0f, 0.0f);
+      const float3 probe = float3(frac(tile.x) * volumeNrcProbeCount.x,
+        float(slice) + 0.5f, frac(tile.y) * volumeNrcProbeCount.z);
+      const float3 uvw = grid.textureCoordinates(probe);
+      radiance = HarmonicsHelpers::loadFiltered3D<SphericalHarmonic>(
+        VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg, uvw).getIrradiance();
     }
-    else
-    {
-      vec2 previewUV = mod(screenUV, vec2(1.0f / widthTiles, 1.0f / heightTiles)) * vec2(widthTiles, heightTiles);
-      previewUV.x = clamp(previewUV.x, volumeArgs.minFilteredRadianceU, volumeArgs.maxFilteredRadianceU);
-      previewUV.x = (previewUV.x + froxelVolume) * volumeArgs.inverseNumFroxelVolumes;
-      const float previewW = float(previewLevel) / float(volumeArgs.froxelDepthSlices);
-      const float3 uvw = vec3(previewUV, previewW);
-      SphericalHarmonic sh = HarmonicsHelpers::loadFiltered3D<SphericalHarmonic>(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg, uvw);
-      if(cb.debugKnob.x <= 1.f)
-      {
-        filteredRadiance = sh.getIrradiance();
-      }
-      else if(cb.debugKnob.x <= 2.f)
-      {
-        filteredRadiance = VolumeFilteredRadianceY.SampleLevel(uvw, 0).w;
-      }
-      else if(cb.debugKnob.x <= 3.f)
-      {
-        filteredRadiance = VolumeFilteredRadianceY.SampleLevel(uvw, 0).xyz;
-      }
-      else if(cb.debugKnob.x <= 4.f)
-      {
-        filteredRadiance.xy = VolumeFilteredRadianceCoCg.SampleLevel(uvw, 0);
-      }
-    }
-
-    storeInDebugView(pixelCoordinate, filteredRadiance);
-
+    storeInDebugView(pixelCoordinate, radiance);
     break;
   }
   case DEBUG_VIEW_LIGHT_HISTORY_VALIDITY: {
@@ -559,37 +533,13 @@ void geometryResolverVertexOutputDebugView(
         valid = valid && uint(lightMapping[cb.lightCount + previous]) == current;
       }
     }
-    storeInDebugView(pixelCoordinate, valid ? float3(0, 1, cb.volumeArgs.resetHistory ? 1 : 0) : float3(1, 0, 0));
+    storeInDebugView(pixelCoordinate, valid ? float3(0, 1, 0) : float3(1, 0, 0));
     break;
   }
   case DEBUG_VIEW_SURFACE_VOLUME_RADIANCE: {
-    const uint froxelVolumeHint = portalSpaceToVolumeHint(portalSpace);
-
-    vec3 filteredRadiance = evalVolumetricNEE(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg, cb.volumeArgs,
-      surfaceInteraction, polymorphicSurfaceMaterialInteraction.shadingNormal, froxelVolumeHint);
-
-    // Show froxels
-    if (cb.debugKnob.x > 0)
-    {
-      const VolumeDefinitionCamera camera = cb.volumeArgs.cameras[0];
-      const vec3 translatedWorldPosition = worldToTranslatedWorld(camera, surfaceInteraction.position);
-      const vec3 virtualFroxelUVW = translatedWorldPositionToFroxelUVW(
-        camera.translatedWorldToView, camera.translatedWorldToProjectionJittered, packedFlagGet(camera.flags, rightHandedFlag),
-        cb.volumeArgs.froxelDepthSlices, cb.volumeArgs.froxelDepthSliceDistributionExponent, cb.volumeArgs.froxelMaxDistance, camera.nearPlane,
-        translatedWorldPosition);
-
-      uvec3 froxelDimension = uvec3(cb.volumeArgs.froxelGridDimensions, cb.volumeArgs.froxelDepthSlices);
-      if (cb.debugKnob.x > 1.0)
-      {
-        froxelDimension = uvec3(cb.volumeArgs.restirFroxelGridDimensions, cb.volumeArgs.restirFroxelDepthSlices);
-      }
-      uvec3 froxelCoordinate = froxelUVWToFroxelCoordinate(virtualFroxelUVW, froxelDimension);
-
-      const int colorResolution = 8;
-      filteredRadiance = (float3(froxelCoordinate.xy, 0) % colorResolution) / float(colorResolution);
-    }
-
-    storeInDebugView(pixelCoordinate, filteredRadiance);
+    const float3 radiance = fogIncidentRadiance(cb.volumeArgs, VolumeFilteredRadianceY,
+      VolumeFilteredRadianceCoCg, surfaceInteraction.position).irradiance();
+    storeInDebugView(pixelCoordinate, radiance);
     break;
   }
   case DEBUG_VIEW_PSR_SELECTED_INTEGRATION_SURFACE_PDF:
@@ -776,26 +726,8 @@ void geometryResolverVertexOutputDebugView(
       // Skipped
       // DEBUG_VIEW_VOLUME_RADIANCE_DEPTH_LAYERS
 
-      // DEBUG_VIEW_SURFACE_VOLUME_RADIANCE
-      const VolumeArgs volumeArgs = cb.volumeArgs;
-      const VolumeDefinitionCamera camera = volumeArgs.cameras[froxelVolumeMain];
-      const vec3 translatedWorldPosition = worldToTranslatedWorld(camera, surfaceInteraction.position);
-      const vec3 froxelUVW = translatedWorldPositionToFroxelUVW(
-        camera.translatedWorldToView, camera.translatedWorldToProjectionJittered, packedFlagGet(camera.flags, rightHandedFlag),
-        volumeArgs.froxelDepthSlices, volumeArgs.froxelDepthSliceDistributionExponent, volumeArgs.froxelMaxDistance, camera.nearPlane,
-        translatedWorldPosition);
-          vec3 volumeRadiance;
-          if (any(froxelUVW < vec3(0.0f)) || any(froxelUVW >= vec3(1.0f)))
-          {
-            // Note: Store red for UVW coordinates out of range to indicate the froxel grid is clipping the
-            // world, generally this indicates the max distance should be increased to a reasonable point.
-            volumeRadiance = vec3(1000.0f, 0.0f, 0.0f);
-          }
-          else
-          {
-            SphericalHarmonic sh = HarmonicsHelpers::loadFiltered3D<SphericalHarmonic>(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg, froxelUVW);
-            volumeRadiance = sh.getIrradiance();
-          }
+      const float3 volumeRadiance = fogIncidentRadiance(cb.volumeArgs, VolumeFilteredRadianceY,
+        VolumeFilteredRadianceCoCg, surfaceInteraction.position).irradiance();
       isValid &= isValidValue(volumeRadiance);
 
       // DEBUG_VIEW_PSR_SELECTED_INTEGRATION_SURFACE_PDF:

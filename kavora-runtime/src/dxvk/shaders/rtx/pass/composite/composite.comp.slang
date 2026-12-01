@@ -23,7 +23,6 @@ import "rtx/utility/cloud_density.slang";
 import "rtx/pass/cloud_parameters.slang";
 import "rtx/algorithm/air_medium.slang";
 import "rtx/algorithm/cloud_sky.slang";
-import "rtx/algorithm/fog_froxel_sampling.slang";
 #include "rtx/pass/composite/composite_bindings.slangh"
 #include "rtx/algorithm/scene_cloud_lighting.slangh"
 #include "rtx/algorithm/scene_air_shadow.slangh"
@@ -37,7 +36,6 @@ import "rtx/algorithm/fog_froxel_sampling.slang";
 #include "rtx/algorithm/camera_transport.slangh"
 #include "rtx/utility/noise.slangh"
 #include "rtx/utility/color.slangh"
-#include "rtx/utility/froxel.slangh"
 #include "rtx/utility/brdf.slangh"
 #include "rtx/utility/demodulate_helpers.slangh"
 #include "rtx/utility/debug_view_helpers.slangh"
@@ -47,7 +45,6 @@ import "rtx/concept/camera/camera.slang";
 #include "rtx/pass/post_fx/post_fx_motion_blur_geometry_flags.slangh"
 
 #include "rtx/concept/light/spherical_harmonics.slangh"
-#define VOLUME_LIGHTING_NO_NEE
 import "rtx/algorithm/atmosphere.slang";
 import "rtx/algorithm/clouds.slang";
 import "rtx/utility/lat_long_projection.slang";
@@ -444,11 +441,12 @@ void applyAlphaBlendForeground(
 
       if (cb.volumeArgs.enable || cb.volumeArgs.clouds.enable || cb.volumeArgs.air.enable)
       {
-        const AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(cb.volumeArgs, CloudPhaseSampler,
-          cameraPosition, primaryRayDirections.worldDirection);
+        AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(cb.volumeArgs, CloudPhaseSampler,
+          cameraPosition, primaryRayDirections.worldDirection, 0, 0, 0, volumeLightingSampleOffset(pixelCoordinate, cb.frameIdx));
         const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance() : float3(0);
         const float3 exterior = cb.volumeArgs.air.enable ? CloudAmbientInput.Load(int3(kExteriorAmbientTexel, 0, 0)).rgb : float3(0);
         const AirTables air = { AirTransmittanceInput, AirScatteringInput, AirLinearSampler, exterior };
+        prepareDirectFog<SceneAtmosphereFog, SceneAirVisibility>(cb.volumeArgs, air, ray, surface.hitT);
         AtmosphereSegment atmosphere = integrateAtmosphereRange<SceneAtmosphereFog, SceneAirVisibility>(cb.volumeArgs, VolumeFilteredRadianceY,
           VolumeFilteredRadianceCoCg,
           CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, sceneCloudLightingCache(), ray, 0, surface.hitT, ambient, air);
@@ -641,7 +639,8 @@ vec4 compositeResult(
   if (cb.enableDlssNrVolumetricControlMask || cb.debugViewIdx == DEBUG_VIEW_PRIMARY_VOLUME_TRANSMITTANCE)
   {
     float3 origin = cameraGetWorldPosition(cb.camera);
-    vec3 fogAttenuation = calcVolumetricAttenuation(cb.volumeArgs, none, primaryMiss, viewDistance, origin, primaryRayDirections.worldDirection);
+    vec3 fogAttenuation = SceneAtmosphereFog.transmittance(cb.volumeArgs, origin, primaryRayDirections.worldDirection,
+      primaryMiss ? floatMax : viewDistance);
     controlMaskVolumeAttenuation = fogAttenuation * primaryCloudTransmittance;
     if (cb.debugViewIdx == DEBUG_VIEW_PRIMARY_VOLUME_TRANSMITTANCE) storeInDebugView(pixelCoordinate, fogAttenuation);
   }

@@ -65,8 +65,7 @@ public float2 cloudSkyUv(CloudArgs args, float3 direction)
 
 public float cloudSkyTailStart(VolumeArgs volume)
 {
-  const float fogDistance = volume.enable
-    ? max(volume.froxelMaxDistance, volume.maxAttenuationDistanceForNoAtmosphere) : 0;
+  const float fogDistance = volume.enable ? volume.maxAttenuationDistanceForNoAtmosphere : 0;
   // Leave room for paths which enter the fog interval from a secondary origin.
   return fogDistance + volume.clouds.shapeScale;
 }

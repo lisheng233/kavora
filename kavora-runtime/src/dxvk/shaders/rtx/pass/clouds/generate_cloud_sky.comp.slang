@@ -9,6 +9,7 @@ import "rtx/algorithm/atmosphere.slang";
 #include "rtx/algorithm/environment_radiance.slangh"
 #include "rtx/pass/clouds/cloud_sky_binding_indices.h"
 #include "rtx/utility/math.slangh"
+#include "rtx/utility/noise.slangh"
 
 layout(binding = CLOUD_SKY_BINDING_OUTPUT)
 RWTexture2DArray<float4> CloudSky;
@@ -29,7 +30,8 @@ void main(uint2 pixel : SV_DispatchThreadID)
   const VolumeArgs volume = cb.volumeArgs;
   const float3 direction = cloudSkyDirection((float2(pixel) + 0.5f) / float2(extent), volume.clouds.up);
   const float3 origin = cameraGetWorldPosition(cb.camera);
-  const AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(volume, CloudPhaseSampler, origin, direction, 0, 0, kCloudSkyTexelAngle);
+  const AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(volume, CloudPhaseSampler, origin, direction,
+    0, 0, kCloudSkyTexelAngle, volumeLightingSampleOffset(pixel, cb.frameIdx));
   const float split = cloudSkyTailStart(volume);
   const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(volume.clouds) : float3(0);
   const CloudLightingCache lighting = sceneCloudLightingCache();

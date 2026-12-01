@@ -1017,9 +1017,6 @@ namespace dxvk {
       RtxOptions::RaytracedRenderTarget::reproject() && getSceneManager().getCameraManager().renderTargetHistoryValid();
     const CameraManager& cameraManager = getSceneManager().getCameraManager();
 
-    const bool enablePortalVolumes = RtxGlobalVolumetrics::enableInPortals() &&
-      cameraManager.isCameraValid(CameraType::Portal0) &&
-      cameraManager.isCameraValid(CameraType::Portal1);
     
     // Note: Ensure the number of lights can fit into the ray tracing args.
     assert(getSceneManager().getLightManager().getActiveCount() <= std::numeric_limits<uint16_t>::max());
@@ -1035,10 +1032,6 @@ namespace dxvk {
     constants.psrRayMaxInteractions = RtxOptions::psrRayMaxInteractions();
     constants.secondaryRayMaxInteractions = RtxOptions::secondaryRayMaxInteractions();
 
-    // Todo: Potentially move this to the volume manager in the future to be more organized.
-    constants.volumeTemporalReuseMaxSampleCount = RtxGlobalVolumetrics::historyInputsChanging()
-      ? std::min<uint16_t>(RtxGlobalVolumetrics::temporalReuseMaxSampleCount(), 1)
-      : RtxGlobalVolumetrics::temporalReuseMaxSampleCount();
     
     constants.russianRouletteMode = RtxOptions::russianRouletteMode();
     constants.russianRouletteDiffuseContinueProbability = RtxOptions::russianRouletteDiffuseContinueProbability();
@@ -1337,7 +1330,10 @@ namespace dxvk {
     constants.roughnessDemodulationOffset = m_common->metaDemodulate().demodulateRoughnessOffset();
     
     RtxGlobalVolumetrics& globalVolumetrics = getCommonObjects()->metaGlobalVolumetrics();
-    constants.volumeArgs = globalVolumetrics.getVolumeArgs(cameraManager, getSceneManager().getFogState(), enablePortalVolumes);
+    constants.volumeArgs = globalVolumetrics.getVolumeArgs(cameraManager, getSceneManager().getFogState());
+    constants.volumeArgs.fogSceneOrigin = int2(sceneOrigin.x, sceneOrigin.y);
+    constants.volumeArgs.fogCacheCamera = cameraManager.getCamera(CameraType::Main).getPosition();
+    constants.volumeArgs.hasTranslucentGeometry = getSceneManager().hasTranslucentSurfaces();
     constants.startInMediumMaterialIndex = getSceneManager().getStartInMediumMaterialIndex();
     constants.waterMediumMaterialIndex = getSceneManager().getWaterMediumMaterialIndex();
     OpaqueMaterialOptions::fillShaderParams(constants.opaqueMaterialArgs);
@@ -1351,7 +1347,6 @@ namespace dxvk {
     getSceneManager().getLightManager().setRaytraceArgs(
       constants,
       m_common->metaRtxdiRayQuery().initialSampleCount(),
-      RtxGlobalVolumetrics::initialRISSampleCount(),
       RtxOptions::risLightSampleCount());
 
     constants.resolveTransparencyThreshold = RtxOptions::resolveTransparencyThreshold();
@@ -1517,6 +1512,7 @@ namespace dxvk {
     bindResourceSampler(BINDING_CLOUD_LOCAL_LIGHT_INPUT, cloudSampler);
     bindResourceView(BINDING_CLOUD_NEURAL_LIGHT_INPUT, cloudVolumes.getCloudNeuralLight(), nullptr);
     bindResourceSampler(BINDING_CLOUD_NEURAL_LIGHT_INPUT, cloudDepthSampler);
+    bindResourceView(BINDING_AIR_SHADOW_DEPTH_INPUT, cloudVolumes.getAirShadowDepth(), nullptr);
     bindResourceBuffer(BINDING_SAMPLER_READBACK_BUFFER, DxvkBufferSlice(samplerFeedbackBuffer, 0, samplerFeedbackBuffer.ptr() ? samplerFeedbackBuffer->info().size : 0));
   }
 

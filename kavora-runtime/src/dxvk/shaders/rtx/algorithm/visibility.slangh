@@ -32,6 +32,7 @@ import "rtx/algorithm/cloud_shadow.slang";
 #include "rtx/algorithm/resolve_portal.slangh"
 #include "rtx/algorithm/resolve_medium.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
+#include "rtx/algorithm/scene_cloud_shadow.slangh"
 
 import "rtx/algorithm/visibility_material.slang";
 
@@ -323,16 +324,7 @@ uint lightCloudShadowSlot(LightSample sample)
 
 float visibilityCloudTransmittance(Ray ray, float distance, uint cloudShadowSlot)
 {
-  const CloudArgs clouds = cb.volumeArgs.clouds;
-  float3 uvw;
-  const float shadowWeight = cloudShadowCoordinates(clouds, ray.origin, ray.direction, distance, cloudShadowSlot, uvw);
-  if (shadowWeight >= 1.0f)
-  {
-    return CloudShadowSampler.SampleLevel(uvw, 0);
-  }
-  const float integrated = cloudVisibilityTransmittance(clouds, ray.origin, ray.direction, distance,
-    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler);
-  return shadowWeight > 0 ? lerp(integrated, CloudShadowSampler.SampleLevel(uvw, 0), shadowWeight) : integrated;
+  return sceneCloudTransmission(cb.volumeArgs.clouds, ray.origin, ray.direction, distance, cloudShadowSlot);
 }
 
 VisibilityResult traceVisibilityRay<let VisibilityMode : uint>(
@@ -605,7 +597,7 @@ VisibilityResult traceVisibilityRay<let VisibilityMode : uint>(
   VisibilityResult result = traceVisibilityRay<VisibilityMode>(visibilityRay, rayMask, expectedRayPortalIndex, rayOriginPortalSpace, hasRayOriginatedFromViewModel, usePreviousTLAS, clearOpaqueHitAttenuation, cloudShadowSlot);
 
   // We want to calculate the attenuation from the light to the surface - which is why we use targetPosition (light) and neg-direction (light to surface)
-  result.attenuation *= calcVolumetricAttenuation(cb.volumeArgs, none, false, result.hitDistance, targetPosition, -visibilityRay.direction);
+  result.attenuation *= SceneAtmosphereFog.transmittance(cb.volumeArgs, targetPosition, -visibilityRay.direction, result.hitDistance);
 
 #ifdef OPAQUE_MATERIAL_USE_POM
   result.attenuation = result.attenuation * pomAttenuation;

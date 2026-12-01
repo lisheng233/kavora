@@ -3,87 +3,44 @@
 
 import "rtx/algorithm/atmosphere.slang";
 import "rtx/algorithm/fog_medium.slang";
+import "rtx/algorithm/fog_radiance_cache.slang";
 
-// Extend the SDK's volume sampling without copying or changing its source.
-#define calcVolumetricAttenuation calcBaseVolumetricAttenuation
-#define sampleDensityField sampleBaseDensityField
-#include "rtxdi/rtxdi-sdk/include/volumetrics/rtx/algorithm/volume_lighting.slangh"
-#undef sampleDensityField
-#undef calcVolumetricAttenuation
+#include "rtx/utility/procedural_noise.slangh"
 
-float sampleDensityField(VolumeArgs args, VolumeDefinitionCamera camera,
-  float3 from, float3 to, float distance, float timeMS)
+float3 incidentVolumeIrradiance(Sampler3D<float4> y, Sampler3D<float2> chroma, VolumeArgs args, float3 position)
 {
-  if (args.heightFogFalloff <= 0.0f && args.heightFogLowerFalloff == 0)
-  {
-    return sampleBaseDensityField(args, camera, from, to, distance, timeMS);
-  }
+  return fogIncidentRadiance(args, y, chroma, position).irradiance();
+}
+
+float3 phaseWeightedVolumeRadiance(Sampler3D<float4> y, Sampler3D<float2> chroma, VolumeArgs args,
+  float3 position, float3 direction, float anisotropy)
+{
+  return fogIncidentRadiance(args, y, chroma, position).evaluate(projectFogPhase(anisotropy, direction));
+}
+
+float fogSegmentDensity(VolumeArgs args, float3 from, float3 to, float distance)
+{
   if (!args.enableNoiseFieldDensity)
   {
-    return sampleBaseDensityField(args, camera, from, to, distance, timeMS)
-      * heightFogBetween(args, translatedWorldToWorld(camera, from), translatedWorldToWorld(camera, to));
+    return heightFogBetween(args, from, to);
   }
-  // Sample noise and height together, keeping the SDK's bounded sampling cost.
-  uint steps = uint(clamp(ceil(distance / max(args.noiseFieldSubStepSize, 0.001f)), 1.0f, 10.0f));
-  VolumeArgs noiseArgs = args;
-  noiseArgs.enableAtmosphere = false;
-  float sum = 0.0f;
-  for (uint i = 0; i < steps; i++)
-  {
-    float3 a = lerp(from, to, float(i) / float(steps));
-    float3 b = lerp(from, to, float(i + 1) / float(steps));
-    float3 midpoint = (a + b) * 0.5f;
-    float noise = sampleBaseDensityField(noiseArgs, camera, midpoint, midpoint, 0.0f, timeMS);
-    sum += noise * evalAtmosphericDensityBetween(args, camera, a, b)
-      * heightFogBetween(args, translatedWorldToWorld(camera, a), translatedWorldToWorld(camera, b));
-  }
-  return sum / float(steps);
-}
 
-float fogSegmentDensity(VolumeArgs args, float3 fromWorld, float3 toWorld, float distance)
-{
-  if (args.enableNoiseFieldDensity)
+  const uint steps = uint(clamp(ceil(distance / max(args.noiseFieldSubStepSize, 1e-3f)), 1.0f, 10.0f));
+  const float time = args.densityTimeMS * 0.001f * args.noiseFieldTimeScale;
+  const float3 origin = float3(args.fogSceneOrigin.x, 0, args.fogSceneOrigin.y);
+  float density = 0;
+  [loop]
+  for (uint step = 0; step < steps; step++)
   {
-    VolumeArgs densityArgs = args;
-    densityArgs.enableAtmosphere = false;
-    VolumeDefinitionCamera densityCamera = args.cameras[froxelVolumeMain];
-    return sampleDensityField(densityArgs, densityCamera, worldToTranslatedWorld(densityCamera, fromWorld),
-      worldToTranslatedWorld(densityCamera, toWorld), distance, args.densityTimeMS);
+    const float3 a = lerp(from, to, float(step) / float(steps));
+    const float3 b = lerp(from, to, float(step + 1) / float(steps));
+    const float4 point = float4(origin + (a + b) * 0.5f, time);
+    const float noise = fractalBrownianNoise<4, ValueNoiseSource<false>>(
+      point, args.noiseFieldOctaves, args.noiseFieldInitialFrequency, args.noiseFieldLacunarity, args.noiseFieldGain, false);
+    const float modulation = saturate(pow(saturate(noise) * args.noiseFieldDensityScale, args.noiseFieldDensityExponent));
+    density += modulation * heightFogBetween(args, a, b);
   }
-  return heightFogBetween(args, fromWorld, toWorld);
-}
-
-FogMedium fogOpticalDepth(VolumeArgs args, Optional<VolumeDefinitionCamera> camera,
-  bool infinitelyDistant, float hitDistance, float3 origin, float3 direction, bool densityKnown, float density)
-{
-  float3 fromWorld = camera == none ? origin : translatedWorldToWorld(camera.value, origin);
-  float2 interval;
-  if (!fogInterval(args, fromWorld, direction, infinitelyDistant ? floatMax : hitDistance, interval))
-  {
-    return {};
-  }
-  fromWorld += direction * interval.x;
-  float distance = interval.y - interval.x;
-  float3 toWorld = fromWorld + direction * distance;
-  if (!densityKnown)
-  {
-    density = fogSegmentDensity(args, fromWorld, toWorld, distance);
-  }
-  FogMedium medium = fogSegmentMedium(args, ValueNoiseSampler, fromWorld, toWorld, distance, density);
-  return { medium.extinction * distance, medium.scattering * distance };
-}
-
-float3 calcVolumetricAttenuation(VolumeArgs args, Optional<VolumeDefinitionCamera> camera,
-  bool infinitelyDistant, float hitDistance, float3 origin, float3 direction)
-{
-  return exp(-fogOpticalDepth(args, camera, infinitelyDistant, hitDistance, origin, direction, false, 0).extinction);
-}
-
-// An explicit base density already includes the authored fog's height and noise field.
-float3 calcVolumetricAttenuation(VolumeArgs args, Optional<VolumeDefinitionCamera> camera,
-  bool infinitelyDistant, float hitDistance, float3 origin, float3 direction, float density)
-{
-  return exp(-fogOpticalDepth(args, camera, infinitelyDistant, hitDistance, origin, direction, true, density).extinction);
+  return density / float(steps);
 }
 
 struct SceneAtmosphereFog : IAtmosphereFog
@@ -97,13 +54,20 @@ struct SceneAtmosphereFog : IAtmosphereFog
   [ForceInline]
   static FogMedium sampleMedium(VolumeArgs args, float3 from, float3 to, float distance)
   {
-    const float density = fogSegmentDensity(args, from, to, distance);
-    return fogSegmentMedium(args, ValueNoiseSampler, from, to, distance, density);
+    return fogSegmentMedium(args, ValueNoiseSampler, from, to, distance, fogSegmentDensity(args, from, to, distance));
   }
 
   [ForceInline]
   static float3 transmittance(VolumeArgs args, float3 origin, float3 direction, float distance)
   {
-    return calcVolumetricAttenuation(args, none, false, distance, origin, direction);
+    float2 range;
+    if (!interval(args, origin, direction, distance, range))
+    {
+      return 1;
+    }
+    const float span = range.y - range.x;
+    const float3 start = origin + direction * range.x;
+    const float3 end = origin + direction * range.y;
+    return exp(-sampleMedium(args, start, end, span).extinction * span);
   }
 };

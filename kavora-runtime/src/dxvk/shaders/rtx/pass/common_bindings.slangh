@@ -149,6 +149,8 @@ layout(binding = BINDING_CLOUD_LOCAL_LIGHT_INPUT)
 Sampler3D<float2> CloudLocalLightSampler;
 layout(binding = BINDING_CLOUD_NEURAL_LIGHT_INPUT)
 Sampler3D<float4> CloudNeuralLightSampler;
+layout(binding = BINDING_AIR_SHADOW_DEPTH_INPUT)
+Texture2DArray<float> AirShadowDepth;
 
 layout(binding = BINDING_SAMPLER_READBACK_BUFFER) 
 RWStructuredBuffer<uint32_t> SamplerFeedbackBuffer;

@@ -2,11 +2,14 @@
 #pragma once
 
 #include "rtx/algorithm/scene_air.slangh"
+#define AIR_SHADOW_HAS_GEOMETRY
 #include "rtx/algorithm/scene_air_shadow.slangh"
+#undef AIR_SHADOW_HAS_GEOMETRY
 #include "rtx/algorithm/scene_cloud_lighting.slangh"
 #include "rtx/algorithm/environment_radiance.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
 #include "rtx/algorithm/cloud_camera_samples.slangh"
+#include "rtx/utility/noise.slangh"
 import "rtx/concept/camera/camera.slang";
 import "rtx/algorithm/clouds.slang";
 import "rtx/algorithm/cloud_sky.slang";
@@ -80,8 +83,10 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool = false>(floa
   uint2 cameraPixel = uint2(0))
 {
   const VolumeArgs volume = cb.volumeArgs;
+  const uint2 lightingPixel = CameraRadiance ? cameraPixel : getDispatchRaysIndex().xy;
+  const float lightingOffset = volumeLightingSampleOffset(lightingPixel, cb.frameIdx);
   AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, origin, direction,
-    volumeHint, mediumExtinction, cloudAngularFootprint);
+    volumeHint, mediumExtinction, cloudAngularFootprint, lightingOffset);
   const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(volume.clouds) : float3(0);
   float cachedBegin;
   float2 cachedUV;
@@ -92,16 +97,15 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool = false>(floa
   const float end = useTail ? cachedBegin : distance;
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
   const CloudLightingCache lighting = sceneCloudLightingCache();
-  // The camera passes share the density march and haze with RR disabled.
-  // Cache consumers still specialize to dense scattering at compile time.
+  prepareDirectFog<SceneAtmosphereFog, SceneAirVisibility>(volume, air, ray, end);
   const bool sampled = CameraRadiance && cb.enableDLSSRR;
   CloudCameraSamples samples = {};
   if (sampled && ray.hasCloud)
   {
     samples = CloudCameraSamples(cameraPixel, cb.frameIdx);
   }
-  const FroxelFogRadiance fog = FroxelFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg);
-  typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, FroxelFogRadiance, SceneAirVisibility>;
+  const NeuralFogRadiance fog = NeuralFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg);
+  typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility>;
   AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, CameraRadiance>(volume, Haze(fog), cloudViewSampleOffset(direction),
     CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, end, ambient, air,
     sampled, samples.seed, samples.scramble);

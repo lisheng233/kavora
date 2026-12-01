@@ -5,10 +5,10 @@ import "rtx/algorithm/air_medium.slang";
 import "rtx/algorithm/atmosphere.slang";
 import "rtx/algorithm/fog_medium.slang";
 import "rtx/algorithm/fog_radiance_cache.slang";
-import "rtx/algorithm/fog_froxel_sampling.slang";
 import "rtx/algorithm/cloud_lighting_cache.slang";
 import "rtx/pass/air_parameters.slang";
 import "rtx/pass/volume_parameters.slang";
+#include "rtx/utility/volume_integral.h"
 
 ConstantBuffer<AirArgs> Air;
 StructuredBuffer<float4> Origins;
@@ -40,12 +40,12 @@ void fogSky(uint index : SV_DispatchThreadID)
   volume.froxelDepthSlices = 48;
   volume.froxelDepthSliceDistributionExponent = 2;
   volume.froxelMaxDistance = 256;
-  FogRayProjection ray = {};
-  ray.projectionOrigin = float3(0, 0, 1);
-  ray.projectionDirection = float3(Directions[index].x, 0, 1);
-  ray.directionDepth = 1;
+  volume.cameras[0].translatedWorldToView = float4x4(1, 0, 0, 0, 0, 1, 0, 0,
+    0, 0, 1, 0, 0, 0, 0, 1);
+  volume.cameras[0].translatedWorldToProjectionJittered = float4x4(1, 0, 0, 0, 0, 1, 0, 0,
+    0, 0, 1, 0, 0, 0, 1, 1);
   const FogRadianceSample field = fogIncidentRadiance(volume, Sampler3D<float4>(Volume),
-    Sampler3D<float2>(Chroma), 0, ray, Directions[index].w);
+    Sampler3D<float2>(Chroma), float3(Directions[index].x, 0, 1) * Directions[index].w, 0);
   Results[index] = float4(mean.x, directional.x, field.evaluate(float4(0, 0, 0, 1), 0).x, 0);
 }
 
@@ -129,7 +129,23 @@ void integrate(uint index : SV_DispatchThreadID) { probeTransport<UnobstructedAi
 
 struct Roof : IAirLightVisibility
 {
-  static float visibility(AirArgs args, uint light, float3 position) { return float(position.x >= 32); }
+  static float3 directIntegral(AirArgs args, uint light, float3 origin, float3 direction,
+    float2 interval, float3 extinction, float3 unshadowed, float sampleOffset)
+  {
+    if (direction.x == 0)
+    {
+      return origin.x >= 32 ? unshadowed : float3(0);
+    }
+    const float crossing = clamp((32.0f - origin.x) / direction.x, interval.x, interval.y);
+    const float2 lit = direction.x > 0.0f ? float2(crossing, interval.y) : float2(interval.x, crossing);
+    const float distance = lit.y - lit.x;
+    const float3 transmission = volumeTransmittance(extinction, distance);
+    return volumeTransmittance(extinction, lit.x - interval.x)
+      * float3(volumeSourceIntegral(extinction.x, distance, transmission.x),
+        volumeSourceIntegral(extinction.y, distance, transmission.y),
+        volumeSourceIntegral(extinction.z, distance, transmission.z));
+  }
+  static float cloudTransmission(uint light, float3 position, float3 direction) { return 1; }
   static float3 diffuseIncident(float3 exterior, float3 position) { return exterior; }
 }
 

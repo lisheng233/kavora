@@ -1,0 +1,208 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 GBwater
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "rtx/algorithm/visibility.slangh"
+#include "rtx/algorithm/volume_lighting.slangh"
+#include "rtx/algorithm/volume_visibility.slangh"
+#include "rtx/algorithm/rtxdi/rtxdi.slangh"
+#include "rtx/concept/light/spherical_harmonics.slangh"
+#include "rtx/concept/surface_material/surface_material.slangh"
+#include "rtx/pass/volumetrics/volume_sky_sampling.h"
+import "rtx/algorithm/air_medium.slang";
+
+Ray volumeNrcRay(float3 origin, float3 direction, float distance)
+{
+  Ray ray = rayCreateEmpty();
+  ray.origin = origin;
+  ray.direction = direction;
+  ray.tMax = distance;
+  return ray;
+}
+
+float3 volumeNrcVisibleLight(Ray ray, bool cloudTransportAlreadyIncluded, uint cloudShadowSlot)
+{
+  RayQuery<0> query = RayQuery<0>();
+  const VisibilityResult visibility = traceVisibilityRay<visibilityModeDisableCulling | visibilityModeLeanOpaqueHits>(
+    query, ray, OBJECT_MASK_OPAQUE | OBJECT_MASK_ALPHA_BLEND, invalidRayPortalIndex, PORTAL_SPACE_NONE,
+    false, false, true, !cloudTransportAlreadyIncluded, cloudShadowSlot);
+  if (visibility.hasOpaqueHit)
+  {
+    return 0;
+  }
+  float3 transmission = visibility.attenuation;
+  if (cb.volumeArgs.hasTranslucentGeometry)
+  {
+    transmission *= volumeTranslucentVisibility(ray);
+  }
+  return transmission * SceneAtmosphereFog.transmittance(cb.volumeArgs, ray.origin, ray.direction, ray.tMax);
+}
+
+struct VolumeNrcLight
+{
+  float3 direction;
+  float3 weightedRadiance;
+  float distance;
+  uint cloudShadowSlot;
+};
+
+VolumeNrcLight volumeNrcLocalLight(float3 position, bool includeCelestial, inout RAB_RandomSamplerState random)
+{
+  VolumeNrcLight light = {};
+  if (cb.lightCount == 0)
+  {
+    return light;
+  }
+  const uint index = min(uint(RAB_GetNextRandom(random) * cb.lightCount), cb.lightCount - 1);
+  const float2 uv = float2(RAB_GetNextRandom(random), RAB_GetNextRandom(random));
+  RAB_VolumeInteraction receiver;
+  receiver.volumeInteraction = volumeInteractionCreate(position);
+  const LightSample sample = RAB_GetLightSample(index, uv, receiver);
+  if (sample.solidAnglePdf <= 0 || (!includeCelestial && sample.isDistant
+      && isCelestialLight(cb.volumeArgs.air, -sample.normal)))
+  {
+    return light;
+  }
+  const float3 delta = sample.position - position;
+  const float distance = length(delta);
+  if (distance <= 0.0f)
+  {
+    return light;
+  }
+  light.direction = delta / distance;
+  light.distance = distance;
+  light.weightedRadiance = sample.radiance * (float(cb.lightCount) / sample.solidAnglePdf);
+  light.cloudShadowSlot = lightCloudShadowSlot(sample);
+  return light;
+}
+
+VolumeNrcLight volumeNrcSkyLight(Texture2D<float4> skySamples, inout RAB_RandomSamplerState random)
+{
+  const uint index = min(uint(RAB_GetNextRandom(random) * VOLUME_SKY_SAMPLE_COUNT), VOLUME_SKY_SAMPLE_COUNT - 1);
+  return { skySamples[uint2(index, 0)].xyz, skySamples[uint2(index, 1)].rgb, floatMax, 0 };
+}
+
+float volumeNrcPhase(float cosine, float anisotropy)
+{
+  const float denominator = max(1.0f + anisotropy * (anisotropy - 2.0f * cosine), 1e-6f);
+  const float inverse = rsqrt(denominator);
+  return (1.0f - anisotropy * anisotropy) * inverse * inverse * inverse / fourPi;
+}
+
+struct VolumeNrcVertex
+{
+  float3 position;
+  float3 direction;
+  float3 normal;
+  float3 throughput;
+  bool scattered;
+};
+
+VolumeNrcVertex volumeNrcContinuation(float3 position, inout RAB_RandomSamplerState random)
+{
+  VolumeNrcVertex vertex = {};
+  float pdf;
+  const float3 direction = calcUniformSphereDirectionSample(float2(RAB_GetNextRandom(random), RAB_GetNextRandom(random)), pdf);
+  vertex.direction = direction;
+  Ray ray = volumeNrcRay(position, direction, 128.0f);
+  ray.spreadAngle = 0.01f;
+  RayDesc trace;
+  trace.Origin = position;
+  trace.Direction = direction;
+  trace.TMin = 0;
+  trace.TMax = ray.tMax;
+  const RayHitInfo hit = traceOrderedIntersection(trace, 0, OBJECT_MASK_OPAQUE, 0, ray.spreadAngle);
+  // Select the reflected endpoint or the intervening scattering integral.
+  // The two estimators partition transport on this continuation ray.
+  const VolumeArgs args = cb.volumeArgs;
+  vertex.scattered = args.enable && RAB_GetNextRandom(random) < 0.5f;
+  const float inverseChoice = args.enable ? 2.0f : 1.0f;
+  if (vertex.scattered)
+  {
+    ray.tMax = hit.hasHit ? hit.hitDistance : ray.tMax;
+    float2 interval;
+    if (!SceneAtmosphereFog.interval(args, position, direction, ray.tMax, interval))
+    {
+      return vertex;
+    }
+    const float u = RAB_GetNextRandom(random);
+    const float length = interval.y - interval.x;
+    ray.tMax = interval.x + length * u * u;
+    vertex.position = position + direction * ray.tMax;
+    vertex.throughput = SceneAtmosphereFog.sampleMedium(args, vertex.position, vertex.position, 0).scattering
+      * (2.0f * length * u * inverseChoice / pdf);
+  }
+  else
+  {
+    if (!hit.hasHit || hit.hitDistance <= 0)
+    {
+      return vertex;
+    }
+    const RayInteraction interaction = rayInteractionCreate(ray, hit);
+    if (interaction.materialType != surfaceMaterialTypeOpaque)
+    {
+      return vertex;
+    }
+    const Surface surface = surfaces[uint(interaction.surfaceIndex)];
+    SurfaceInteraction si = surfaceInteractionCreateWithoutMotion<SurfaceGenerateTangents>(surface, interaction, ray, false);
+    if (dot(si.geometryNormal, -direction) <= 0)
+    {
+      return vertex;
+    }
+    const MemoryPolymorphicSurfaceMaterial material = surfaceMaterials[surface.surfaceMaterialIndex];
+    const OpaqueSurfaceMaterialInteraction diffuse = opaqueSurfaceMaterialInteractionCreateImpl<false>(
+      opaqueSurfaceMaterialCreate(material), surface, si, interaction);
+    vertex.normal = si.geometryNormal;
+    vertex.position = rayOffsetSurfaceOriginHelper(si, false);
+    vertex.throughput = diffuse.albedo * (inverseChoice / (pi * pdf));
+    ray.tMax = asfloat(asuint(hit.hitDistance) - 1);
+  }
+  if (any(vertex.throughput > 0))
+  {
+    vertex.throughput *= volumeNrcVisibleLight(ray, false, 0);
+  }
+  return vertex;
+}
+
+void volumeNrcTraceTarget(float3 position, Texture2D<float4> skySamples,
+  inout RAB_RandomSamplerState random, out float target[VOLUME_NRC_OUTPUTS])
+{
+  SphericalHarmonic radiance = SphericalHarmonic::create();
+  VolumeNrcVertex vertex = { position, 0, 0, float3(1), false };
+  // Share the same local-light and sky visibility evaluation between both
+  // vertices. Keeping it inside the loop limits driver code duplication.
+  [loop]
+  for (uint proposal = 0; proposal < 4; proposal++)
+  {
+    const bool continuation = proposal >= 2;
+    if (proposal == 2)
+    {
+      vertex = volumeNrcContinuation(position, random);
+      if (!any(vertex.throughput > 0))
+      {
+        break;
+      }
+    }
+    const bool sky = (proposal & 1) != 0;
+    // Direct sun and moon at the origin are integrated on the view ray.
+    const VolumeNrcLight light = sky ? volumeNrcSkyLight(skySamples, random)
+      : volumeNrcLocalLight(vertex.position, continuation, random);
+    if (any(light.weightedRadiance > 0))
+    {
+      const float response = !continuation ? 1.0f : vertex.scattered
+        ? volumeNrcPhase(dot(vertex.direction, light.direction), cb.volumeArgs.volumetricFogAnisotropy)
+        : saturate(dot(vertex.normal, light.direction));
+      if (response > 0.0f)
+      {
+        // The sky bank already includes cloud transport.
+        const Ray ray = volumeNrcRay(vertex.position, light.direction, light.distance);
+        const float3 transmission = volumeNrcVisibleLight(ray, sky, light.cloudShadowSlot);
+        const float3 value = vertex.throughput * light.weightedRadiance * transmission * response;
+        radiance.addRadiance(sanitize(value, float3(0)), continuation ? vertex.direction : light.direction);
+      }
+    }
+  }
+  const float4 y = radiance.getY();
+  const float2 chroma = radiance.getCoCg();
+  target = { y.x, y.y, y.z, y.w, chroma.x, chroma.y };
+}

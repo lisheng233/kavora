@@ -36,11 +36,7 @@ final class KavoraAtmosphereChecks {
                     "rtx.volumetrics.transmittanceColor", "rtx.volumetrics.transmittanceMeasurementDistanceMeters",
                     "rtx.volumetrics.singleScatteringAlbedo", "rtx.volumetrics.anisotropy",
                     "rtx.volumetrics.heightFogBaseHeightMeters", "rtx.volumetrics.heightFogFalloffMeters",
-                    "rtx.volumetrics.enableHeterogeneousFog", "rtx.volumetrics.enableReferenceMode",
-                    "rtx.volumetrics.maxAccumulationFrames", "rtx.rngSeedWithFrameIndex",
-                    "rtx.volumetrics.froxelGridResolutionScale", "rtx.volumetrics.froxelDepthSlices",
-                    "rtx.volumetrics.enableInitialVisibility", "rtx.volumetrics.visibilityReuse",
-                    "rtx.volumetrics.enableTemporalResampling", "rtx.volumetrics.enableSpatialResampling",
+                    "rtx.volumetrics.enableHeterogeneousFog", "rtx.rngSeedWithFrameIndex",
                     "rtx.debugView.debugViewIdx",
                     "rtx.debugView.maxValue", "rtx.debugView.replaceCompositeOutput"}) {
                 result.put(key, KavoraMod.renderer.getRemixApi().getConfigVariableResolved(key));
@@ -106,12 +102,11 @@ final class KavoraAtmosphereChecks {
             captureForestSweep(context);
             captureTransport(context, "forest");
             context.runOnClient(client -> LoggerFactory.getLogger(KavoraAtmosphereChecks.class).info(
-                    "Forest mist layers={}, extinction={}, enabled={}, cacheDistance={}",
+                    "Forest mist layers={}, extinction={}, enabled={}",
                     KavoraMod.renderer.getConfLayerDriver().snapshot().stream()
                             .filter(layer -> layer.name().equals(LogicChannels.WEATHER_MIST)).toList(),
                     KavoraMod.renderer.getRemixApi().getConfigVariableResolved("rtx.volumetrics.groundMistExtinctionPerMeter"),
-                    KavoraMod.renderer.getRemixApi().getConfigVariableResolved("rtx.volumetrics.enable"),
-                    KavoraMod.renderer.getRemixApi().getConfigVariableResolved("rtx.volumetrics.froxelMaxDistanceMeters")));
+                    KavoraMod.renderer.getRemixApi().getConfigVariableResolved("rtx.volumetrics.enable")));
             context.runOnClient(client -> KavoraMod.renderer.getRemixApi().setConfigVariable("rtx.volumetrics.enable", "false"));
             context.waitTicks(20);
             KavoraWorldGameTest.captureCompletedFrame(context, "atmosphere-forest-no-fog");
@@ -130,7 +125,6 @@ final class KavoraAtmosphereChecks {
             context.runOnClient(client -> {
                 var api = KavoraMod.renderer.getRemixApi();
                 api.setConfigVariable("rtx.volumetrics.enable", "true");
-                api.setConfigVariable("rtx.volumetrics.maxAccumulationFrames", original.get("rtx.volumetrics.maxAccumulationFrames"));
             });
             waitPresentedFrames(context, 64);
             KavoraWorldGameTest.captureCompletedFrame(context, "atmosphere-forest-later");
@@ -165,40 +159,11 @@ final class KavoraAtmosphereChecks {
             });
             context.waitTicks(60);
             KavoraWorldGameTest.assertWorldRenders(context, world, "atmosphere-cave");
-            context.runOnClient(client -> KavoraMod.renderer.getRemixApi()
-                    .setConfigVariable("rtx.rngSeedWithFrameIndex", "false"));
-            waitPresentedFrames(context, 8);
-            var production = captureTransport(context, "cave");
-            context.runOnClient(client -> KavoraMod.renderer.getRemixApi()
-                    .setConfigVariable("rtx.volumetrics.enableReferenceMode", "true"));
-            context.waitTicks(40);
-            var reference = captureTransport(context, "cave-reference");
-            requireComparableScattering(production.get("shared"), reference.get("shared"));
-            context.runOnClient(client -> {
-                var api = KavoraMod.renderer.getRemixApi();
-                api.setConfigVariable("rtx.volumetrics.enableReferenceMode", "false");
-                api.setConfigVariable("rtx.rngSeedWithFrameIndex", "true");
-            });
-            context.runOnClient(client -> KavoraMod.renderer.getRemixApi()
-                    .setConfigVariable("rtx.volumetrics.maxAccumulationFrames", original.get("rtx.volumetrics.maxAccumulationFrames")));
+            captureTransport(context, "cave");
             waitPresentedFrames(context, 128);
             KavoraWorldGameTest.captureCompletedFrame(context, "atmosphere-cave-final");
             context.runOnClient(client -> KavoraMod.renderer.getRemixApi()
-                    .setConfigVariable("rtx.volumetrics.froxelDepthSlices", "128"));
-            waitPresentedFrames(context, 128);
-            KavoraWorldGameTest.captureCompletedFrame(context, "atmosphere-cave-depth-grid");
-            context.runOnClient(client -> {
-                var api = KavoraMod.renderer.getRemixApi();
-                api.setConfigVariable("rtx.volumetrics.froxelGridResolutionScale", "4");
-            });
-            waitPresentedFrames(context, 128);
-            KavoraWorldGameTest.captureCompletedFrame(context, "atmosphere-cave-fine-grid");
-            context.runOnClient(client -> {
-                var api = KavoraMod.renderer.getRemixApi();
-                api.setConfigVariable("rtx.volumetrics.froxelGridResolutionScale", original.get("rtx.volumetrics.froxelGridResolutionScale"));
-                api.setConfigVariable("rtx.volumetrics.froxelDepthSlices", original.get("rtx.volumetrics.froxelDepthSlices"));
-                api.setConfigVariable("rtx.volumetrics.transmittanceColor", "0.97, 0.97, 0.97");
-            });
+                    .setConfigVariable("rtx.volumetrics.transmittanceColor", "0.97, 0.97, 0.97"));
             waitPresentedFrames(context, 128);
             KavoraWorldGameTest.captureCompletedFrame(context, "atmosphere-cave-subtle");
             context.runOnClient(client -> KavoraMod.renderer.getRemixApi().setConfigVariable("rtx.volumetrics.enable", "false"));
@@ -211,8 +176,6 @@ final class KavoraAtmosphereChecks {
             waitPresentedFrames(context, 16);
             Path secondStable = KavoraWorldGameTest.captureCompletedFrame(context, "atmosphere-cave-stable-b");
             logTemporalNoise(firstStable, secondStable);
-            setDebugView(context, 68);
-            KavoraWorldGameTest.captureCompletedFrame(context, "atmosphere-cave-history");
             setDebugView(context, 0);
             for (int x = 1; x <= 3; x++) {
                 int offset = x;
@@ -269,7 +232,6 @@ final class KavoraAtmosphereChecks {
         var captures = new LinkedHashMap<String, Path>();
         context.runOnClient(client -> {
             var api = KavoraMod.renderer.getRemixApi();
-            api.setConfigVariable("rtx.volumetrics.maxAccumulationFrames", "1");
             api.setConfigVariable("rtx.debugView.maxValue", "1");
             api.setConfigVariable("rtx.debugView.replaceCompositeOutput", "false");
         });
@@ -303,28 +265,6 @@ final class KavoraAtmosphereChecks {
         context.waitFor(client -> KavoraFrameProbe.presents >= first + count, 400);
     }
 
-    private static void requireComparableScattering(Path production, Path reference) {
-        try {
-            var actual = ImageIO.read(production.toFile());
-            var expected = ImageIO.read(reference.toFile());
-            long a = 0, b = 0;
-            int pixels = 0;
-            for (int y = 200; y < 600; y++) for (int x = 600; x < 1000; x++) {
-                int e = expected.getRGB(x, y);
-                int eSum = (e >>> 16 & 255) + (e >>> 8 & 255) + (e & 255);
-                if (eSum < 96) continue;
-                int p = actual.getRGB(x, y);
-                a += (p >>> 16 & 255) + (p >>> 8 & 255) + (p & 255);
-                b += eSum;
-                pixels++;
-            }
-            KavoraWorldGameTest.require(pixels > 1000, "Reference fixture has no light shaft");
-            KavoraWorldGameTest.require(a > b * 0.65 && a < b * 1.35,
-                    "Reused volume lighting disagrees with the all-light reference: " + a + " / " + b);
-        } catch (IOException error) {
-            throw new AssertionError("Cannot compare volumetric lighting", error);
-        }
-    }
 
     private static void logTemporalNoise(Path first, Path second) {
         try {

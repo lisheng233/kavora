@@ -167,18 +167,13 @@ namespace dxvk {
         {DEBUG_VIEW_FRACTAL_SIMPLEX_NOISE, "Fractal Simplex Noise"},
 
         {DEBUG_VIEW_PIXEL_CHECKERBOARD, "Pixel Checkerboard"},
-        {DEBUG_VIEW_VOLUME_RADIANCE_DEPTH_LAYERS, "Volume Radiance Depth Layers",
-                                                    "Parameterize via:\n"
-                                                    "Debug Knob [0]: Value selects mode: 1) average irradiance, 2) luminance DC component, 3) luminance linear coefficients, 4) chrominance values"},
+        {DEBUG_VIEW_VOLUME_RADIANCE_DEPTH_LAYERS, "Volume NRC Horizontal Slices",
+          "Debug Knob [0]: Cascade index (0 = nearest)"},
         {DEBUG_VIEW_SURFACE_VOLUME_RADIANCE, "Surface Volume Radiance"},
-        {DEBUG_VIEW_VOLUME_RESERVOIR_DEPTH_LAYERS, "Volume Reservoir Depth Layers"},
-        {DEBUG_VIEW_VOLUME_PREINTEGRATION, "Volume Preintegration Result"},
         {DEBUG_VIEW_PRIMARY_VOLUME_TRANSMITTANCE, "Primary Volume Transmittance"},
         {DEBUG_VIEW_CLOUD_TRANSMITTANCE, "Cloud Transmittance"},
         {DEBUG_VIEW_CLOUD_LIGHT_IRRADIANCE, "Cloud Base Light Irradiance"},
-        {DEBUG_VIEW_VOLUME_RESERVOIR_WEIGHTS, "Volume Reservoir Weights"},
         {DEBUG_VIEW_LIGHT_HISTORY_VALIDITY, "Light History Validity"},
-        {DEBUG_VIEW_VOLUME_HISTORY, "Volume History Age"},
 
         {DEBUG_VIEW_COMPOSITE_OUTPUT, "Composite Output"},
         {DEBUG_VIEW_COMPOSITE_SECONDARY_RADIANCE, "Composite: Weighted Secondary Radiance"},
@@ -614,10 +609,6 @@ namespace dxvk {
         TEXTURE2D(DEBUG_VIEW_BINDING_RTXDI_CONFIDENCE_INPUT)
         TEXTURE2D(DEBUG_VIEW_BINDING_RENDER_OUTPUT_INPUT)
         TEXTURE2D(DEBUG_VIEW_BINDING_TERRAIN_INPUT)
-        TEXTURE3D(DEBUG_VIEW_BINDING_VOLUME_RESERVOIRS_INPUT)
-        SAMPLER3D(DEBUG_VIEW_BINDING_VOLUME_AGE_INPUT)
-        SAMPLER3D(DEBUG_VIEW_BINDING_VOLUME_RADIANCE_Y_INPUT)
-        SAMPLER3D(DEBUG_VIEW_BINDING_VOLUME_RADIANCE_COCG_INPUT)
         SAMPLER3D(DEBUG_VIEW_BINDING_VALUE_NOISE_SAMPLER)
         SAMPLER3D(DEBUG_VIEW_BINDING_CLOUD_BASE_SAMPLER)
         SAMPLER3D(DEBUG_VIEW_BINDING_CLOUD_DETAIL_SAMPLER)
@@ -1386,13 +1377,6 @@ namespace dxvk {
     Resources::Resource terrain = common.getSceneManager().getTerrainBaker().getTerrainTexture(terrainTextureType);
     ctx->bindResourceView(DEBUG_VIEW_BINDING_TERRAIN_INPUT, terrain.view, nullptr);
 
-    ctx->bindResourceView(DEBUG_VIEW_BINDING_VOLUME_RESERVOIRS_INPUT, globalVolumetrics.getPreviousVolumeReservoirs().view, nullptr);
-    ctx->bindResourceView(DEBUG_VIEW_BINDING_VOLUME_AGE_INPUT, globalVolumetrics.getCurrentVolumeAccumulatedRadianceAge().view, nullptr);
-    ctx->bindResourceSampler(DEBUG_VIEW_BINDING_VOLUME_AGE_INPUT, linearSampler);
-    ctx->bindResourceView(DEBUG_VIEW_BINDING_VOLUME_RADIANCE_Y_INPUT, globalVolumetrics.getCurrentVolumeAccumulatedRadianceY().view, nullptr);
-    ctx->bindResourceSampler(DEBUG_VIEW_BINDING_VOLUME_RADIANCE_Y_INPUT, linearSampler);
-    ctx->bindResourceView(DEBUG_VIEW_BINDING_VOLUME_RADIANCE_COCG_INPUT, globalVolumetrics.getCurrentVolumeAccumulatedRadianceCoCg().view, nullptr);
-    ctx->bindResourceSampler(DEBUG_VIEW_BINDING_VOLUME_RADIANCE_COCG_INPUT, linearSampler);
     ctx->bindResourceView(DEBUG_VIEW_BINDING_VALUE_NOISE_SAMPLER, common.getResources().getValueNoiseLut(ctx), nullptr);
     Rc<DxvkSampler> valueNoiseSampler = common.getResources().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT);
     ctx->bindResourceSampler(DEBUG_VIEW_BINDING_VALUE_NOISE_SAMPLER, valueNoiseSampler);

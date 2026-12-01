@@ -23,7 +23,6 @@
 #include "rtx_animation_time.h"
 #include "dxvk_device.h"
 #include "rtx/pass/composite/composite_binding_indices.h"
-#include "rtx/pass/volumetrics/air_shadow.h"
 #include "rtx/pass/composite/composite_args.h"
 #include "composite_layout_asserts.h"
 #include "composite_alpha_blend_layout_asserts.h"
@@ -73,7 +72,6 @@ namespace dxvk {
         CONSTANT_BUFFER(COMPOSITE_CONSTANTS_INPUT)
         TEXTURE2D(COMPOSITE_BSDF_FACTOR_INPUT)
         TEXTURE2D(COMPOSITE_BSDF_FACTOR2_INPUT)
-        SAMPLER3D(COMPOSITE_VOLUME_FILTERED_RADIANCE_AGE_INPUT)
         SAMPLER3D(COMPOSITE_VOLUME_FILTERED_RADIANCE_Y_INPUT)
         SAMPLER3D(COMPOSITE_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT)
         TEXTURE2D(COMPOSITE_ALPHA_GBUFFER_INPUT)
@@ -122,7 +120,6 @@ namespace dxvk {
         TEXTURE2D(COMPOSITE_BSDF_FACTOR_INPUT)
         TEXTURE2D(COMPOSITE_BSDF_FACTOR2_INPUT)
         TEXTURE2D(COMPOSITE_PIXEL_SAMPLING_RATE_INPUT)
-        SAMPLER3D(COMPOSITE_VOLUME_FILTERED_RADIANCE_AGE_INPUT)
         SAMPLER3D(COMPOSITE_VOLUME_FILTERED_RADIANCE_Y_INPUT)
         SAMPLER3D(COMPOSITE_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT)
         TEXTURE2D(COMPOSITE_ALPHA_GBUFFER_INPUT)
@@ -140,7 +137,8 @@ namespace dxvk {
         TEXTURE2D(COMPOSITE_AIR_TRANSMITTANCE_INPUT)
         TEXTURE2D(COMPOSITE_AIR_SCATTERING_INPUT)
         SAMPLER(COMPOSITE_AIR_LINEAR_SAMPLER)
-        TEXTURE2DARRAY(AIR_SHADOW_DEPTH_BINDING)
+        TEXTURE2DARRAY(COMPOSITE_AIR_SHADOW_DEPTH_INPUT)
+        SAMPLER2DARRAY(COMPOSITE_CLOUD_SHADOW_SAMPLER)
         SAMPLER3D(COMPOSITE_CLOUD_LOCAL_LIGHT_INPUT)
         SAMPLER3D(COMPOSITE_CLOUD_NEURAL_LIGHT_INPUT)
         SAMPLER2D(COMPOSITE_CLOUD_PHASE_SAMPLER)
@@ -385,9 +383,7 @@ namespace dxvk {
     ctx->bindResourceSampler(COMPOSITE_AIR_LINEAR_SAMPLER, linearSampler);
 
     const RtxGlobalVolumetrics& globalVolumetrics = ctx->getCommonObjects()->metaGlobalVolumetrics();
-    ctx->bindResourceView(AIR_SHADOW_DEPTH_BINDING, globalVolumetrics.getAirShadowDepth(), nullptr);
-    ctx->bindResourceView(COMPOSITE_VOLUME_FILTERED_RADIANCE_AGE_INPUT, globalVolumetrics.getCurrentVolumeAccumulatedRadianceAge().view, nullptr);
-    ctx->bindResourceSampler(COMPOSITE_VOLUME_FILTERED_RADIANCE_AGE_INPUT, linearSampler);
+    ctx->bindResourceView(COMPOSITE_AIR_SHADOW_DEPTH_INPUT, globalVolumetrics.getAirShadowDepth(), nullptr);
     ctx->bindResourceView(COMPOSITE_VOLUME_FILTERED_RADIANCE_Y_INPUT, globalVolumetrics.getFilteredRadianceY().view, nullptr);
     ctx->bindResourceSampler(COMPOSITE_VOLUME_FILTERED_RADIANCE_Y_INPUT, linearSampler);
     ctx->bindResourceView(COMPOSITE_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT, globalVolumetrics.getFilteredRadianceCoCg().view, nullptr);
@@ -425,6 +421,8 @@ namespace dxvk {
     const auto cloudDepthSampler = ctx->getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST,
       VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
     const auto& cloudVolumes = ctx->getCommonObjects()->metaGlobalVolumetrics();
+    ctx->bindResourceView(COMPOSITE_CLOUD_SHADOW_SAMPLER, cloudVolumes.getCloudShadow(), nullptr);
+    ctx->bindResourceSampler(COMPOSITE_CLOUD_SHADOW_SAMPLER, cloudDepthSampler);
     ctx->bindResourceView(COMPOSITE_CLOUD_LOCAL_LIGHT_INPUT, cloudVolumes.getCloudLocalLight(), nullptr);
     ctx->bindResourceSampler(COMPOSITE_CLOUD_LOCAL_LIGHT_INPUT, valueNoiseSampler);
     ctx->bindResourceView(COMPOSITE_CLOUD_NEURAL_LIGHT_INPUT, cloudVolumes.getCloudNeuralLight(), nullptr);
