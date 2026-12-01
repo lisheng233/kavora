@@ -188,6 +188,21 @@ def check_water_optics(device):
     np.testing.assert_array_equal(optics[2, 1, 3], 1.0)
     np.testing.assert_array_equal(optics[2, 3], [1, 0, 0, 1])
 
+    kernel(device, "water_optics_contracts.comp.slang", "motionJacobian").dispatch(
+        thread_count=[4, 1, 1], vars={"results": results})
+    derivatives = results.to_numpy().view(np.float32).reshape(-1, 4)[:4, :3]
+    for index, measured in enumerate(derivatives):
+        def direction(t):
+            i = np.array([0.8, -0.6, 0]) + t * np.array([0.2, 0.12, -0.5])
+            n = np.array([0, 1, 0]) + t * np.array([0.37, 0, 0.2] if index & 2 else [-0.3, 0, -0.8])
+            i, n = i / np.linalg.norm(i), n / np.linalg.norm(n)
+            cosine = i @ n
+            if index & 1:
+                return eta * i - (eta * cosine + np.sqrt(1 - eta**2 * (1 - cosine**2))) * n
+            return i - 2 * cosine * n
+
+        np.testing.assert_allclose(measured, (direction(1e-5) - direction(-1e-5)) / 2e-5, atol=2e-7)
+
 
 def check_water_footprints(device):
     results = device.create_buffer(element_count=16, struct_size=16, usage=spy.BufferUsage.unordered_access)

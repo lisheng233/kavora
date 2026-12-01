@@ -4,6 +4,28 @@ module ray_differentials;
 
 public static const float kRayDifferentialMinCosine = 1e-4f;
 
+[ForceInline]
+public float3 unitVectorDerivative(float3 unit, float inverseLength, float3 delta)
+{
+  return (delta - unit * dot(unit, delta)) * inverseLength;
+}
+
+// Differentiate the same Snell or mirror direction used by the optical ray.
+// A refracted derivative exists only on the transmitted side of the critical angle.
+[ForceInline]
+public float3 opticalDirectionDerivative(float3 incident, float3 normal, float3 outgoing,
+  float3 di, float3 dn, bool transmission, float eta)
+{
+  const float cosine = dot(incident, normal);
+  if (!transmission)
+  {
+    return di - 2.0f * ((dot(di, normal) + dot(incident, dn)) * normal + cosine * dn);
+  }
+  const float transmittedCosine = dot(outgoing, normal);
+  const float3 tangent = eta * di + (transmittedCosine - eta * cosine) * dn;
+  return tangent - normal * (dot(outgoing, tangent) / transmittedCosine);
+}
+
 // A one-pixel secant. The steps can point backward at an interface edge.
 public struct RayDifferentialAxis
 {

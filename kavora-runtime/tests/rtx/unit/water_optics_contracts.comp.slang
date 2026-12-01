@@ -80,3 +80,19 @@ void footprints(uint index : SV_DispatchThreadID)
   results[index * 2] = float4(delta, float(valid));
   results[index * 2 + 1] = float4(uv, 0, 0);
 }
+
+[shader("compute")]
+[numthreads(4, 1, 1)]
+void motionJacobian(uint index : SV_DispatchThreadID)
+{
+  const float3 ray = float3(0.8f, -0.6f, 0.0f);
+  const float3 normal = float3(0, 1, 0);
+  const float3 raySlope = float3(0.2f, 0.12f, -0.5f);
+  // A previous-frame endpoint can straddle z = 0 in its tangent frame.
+  const float3 slope = (index & 2) ? float3(0.37f, 0, 0.2f) : float3(-0.3f, 0, -0.8f);
+  const bool transmission = (index & 1) != 0;
+  const float eta = 1.0f / 1.333f;
+  const float3 outgoing = transmission ? refract(ray, normal, eta) : reflect(ray, normal);
+  results[index] = float4(opticalDirectionDerivative(ray, normal, outgoing,
+    unitVectorDerivative(ray, 1, raySlope), slope, transmission, eta), 0);
+}
