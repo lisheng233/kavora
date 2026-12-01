@@ -8,6 +8,12 @@ struct CloudCameraSamples
   uint seed;
   float scramble;
 
+  __init()
+  {
+    seed = 0;
+    scramble = 0;
+  }
+
   __init(uint2 pixel, uint frame)
   {
     RNG rng = createRNGStream(pixel, frame, RNGStream::CloudScattering);

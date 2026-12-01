@@ -55,7 +55,7 @@ float4 selectCloudSource(float4 reservoir, float3 position, float weight, float 
   return float4(reservoir.xyz, reservoir.w < 0.0f ? -total : total);
 }
 
-public struct CloudViewTransfer<let SampleScattering : bool> : ICloudViewIntegral
+public struct CloudViewTransfer<let CanSampleScattering : bool> : ICloudViewIntegral
 {
   public float transmission;
   public float2 moments;
@@ -72,6 +72,7 @@ public struct CloudViewTransfer<let SampleScattering : bool> : ICloudViewIntegra
   uint seed;
   uint sampleIndex;
   float scramble;
+  bool sampleScattering;
   float4 source0;
   float4 source1;
   float4 source2;
@@ -79,7 +80,7 @@ public struct CloudViewTransfer<let SampleScattering : bool> : ICloudViewIntegra
 
   public __init(uint layer, float3 ambient, CloudLightingCache lighting,
     CloudRayPhase phase, Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail,
-    uint seed, float scramble)
+    uint seed, float scramble, bool sampleScattering)
   {
     this.layer = layer;
     this.ambient = ambient;
@@ -94,6 +95,7 @@ public struct CloudViewTransfer<let SampleScattering : bool> : ICloudViewIntegra
     this.seed = seed;
     this.sampleIndex = 0;
     this.scramble = scramble;
+    this.sampleScattering = sampleScattering;
     this.source0 = 0;
     this.source1 = 0;
     this.source2 = 0;
@@ -107,7 +109,7 @@ public struct CloudViewTransfer<let SampleScattering : bool> : ICloudViewIntegra
 
   public float3 scatteredRadiance(CloudArgs args)
   {
-    if (!SampleScattering)
+    if (!CanSampleScattering || !sampleScattering)
     {
       return radiance;
     }
@@ -130,7 +132,7 @@ public struct CloudViewTransfer<let SampleScattering : bool> : ICloudViewIntegra
     const float stepTransmission = exp(-sigma * span);
     const float2 cell = cloudCellMoments(sigma, begin, span, cloudMaxViewDistance(args));
     const float weight = transmission * cell.y;
-    if (SampleScattering)
+    if (CanSampleScattering && sampleScattering)
     {
       // Near and far grids share the same four strata. Thin intervals retain
       // a sample at their full integrated weight even if they never fill a stratum.

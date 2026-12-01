@@ -92,22 +92,19 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool = false>(floa
   const float end = useTail ? cachedBegin : distance;
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
   const CloudLightingCache lighting = sceneCloudLightingCache();
-  AtmosphereSegment transfer;
-  if (CameraRadiance && cb.enableDLSSRR && ray.hasCloud)
+  // The camera passes share the density march and haze with RR disabled.
+  // Cache consumers still specialize to dense scattering at compile time.
+  const bool sampled = CameraRadiance && cb.enableDLSSRR;
+  CloudCameraSamples samples = {};
+  if (sampled && ray.hasCloud)
   {
-    const CloudCameraSamples samples = CloudCameraSamples(cameraPixel, cb.frameIdx);
-    const FroxelFogRadiance fog = FroxelFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg);
-    typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, FroxelFogRadiance, SceneAirVisibility>;
-    transfer = integrateAtmosphereWithHaze<Haze, true>(volume, Haze(fog), cloudViewSampleOffset(direction),
-      CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, end, ambient, air,
-      samples.seed, samples.scramble);
+    samples = CloudCameraSamples(cameraPixel, cb.frameIdx);
   }
-  else
-  {
-    transfer = integrateAtmosphereRange<SceneAtmosphereFog, SceneAirVisibility>(volume, VolumeFilteredRadianceY,
-      VolumeFilteredRadianceCoCg, CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler,
-      lighting, ray, 0, end, ambient, air);
-  }
+  const FroxelFogRadiance fog = FroxelFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg);
+  typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, FroxelFogRadiance, SceneAirVisibility>;
+  AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, CameraRadiance>(volume, Haze(fog), cloudViewSampleOffset(direction),
+    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, end, ambient, air,
+    sampled, samples.seed, samples.scramble);
   // An opaque prefix has already reached the integral's cutoff. Appending the
   // cached cloud moments here could attribute motion to a cloud behind it.
   if (useTail && any(transfer.transmittance >= kOpaqueCloudTransmittance))
