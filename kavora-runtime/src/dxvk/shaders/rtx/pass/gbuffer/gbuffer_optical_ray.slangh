@@ -78,16 +78,18 @@ void storeGBufferOpticalSeeds(uvec2 pixel, uint packedFlags, bool viewModel, boo
       const TranslucentSurfaceMaterialInteraction waterMaterial = translucentSurfaceMaterialInteractionCreate(material);
       const TranslucentInterface boundary = translucentInterface(waterMaterial, incidentMedium, cb.waterMediumMaterialIndex, surfaceMaterials);
       const bool sampled = translucentPsrUsesWaterLobe(waterMaterial, boundary, cb.screenSpacePixelSpreadHalfAngle);
-      float2 scale = 1.0f;
-      if (sampled && hasReflection && hasTransmission)
+      float2 guideThroughput = float2(hasReflection ? reflection.attenuation.x : 0.0f,
+        hasTransmission ? transmission.attenuation.x : 0.0f);
+      if (sampled)
       {
         const float cosine = dot(snorm2x16ToSphereDirection(water.x), -incident.direction);
         const float fresnel = evalTranslucentSchlickFresnelTIR(boundary.baseReflectivity, boundary.eta, saturate(cosine));
-        const float2 sampledWeight = float2(reflection.attenuation.x, transmission.attenuation.x);
-        scale = float2(fresnel, 1.0f - fresnel) / max(sampledWeight, 1e-6f);
+        guideThroughput = float2(fresnel, 1.0f - fresnel);
       }
+      guideThroughput *= calcBt709Luminance(attenuation);
+      guideThroughput = select(bool2(hasReflection, hasTransmission), guideThroughput, float2(0));
       const uint roughness = f32tof16(sampled ? waterLobeRoughness(waterMaterial.waterReflectionFootprint) : 0.0f);
-      water.zw = (f32tof16(min(scale, 65504.0f)) & ~kWaterEndpointBit) | (roughness << 16);
+      water.zw = (f32tof16(min(guideThroughput, 65504.0f)) & ~kWaterEndpointBit) | (roughness << 16);
       WaterOpticsCurrent[pixel] = water;
     }
   }

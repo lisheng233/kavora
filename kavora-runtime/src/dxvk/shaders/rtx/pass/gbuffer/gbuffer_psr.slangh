@@ -170,9 +170,9 @@ void continuePsrPath(__ref GeometryPSRResolverState state, bool hitViewModel, Ra
   state.viewModelOpticalPath = state.viewModelOpticalPath && hitViewModel;
   state.origin = ray.origin;
   state.coneRadius = ray.coneRadius;
-  state.coneSpreadAngle = ray.spreadAngle;
   state.direction = ray.direction;
   state.attenuation *= sample.attenuation;
+  state.opticalGuideThroughput *= calcBt709Luminance(sample.attenuation);
   state.continuePSRResolving = true;
   state.accumulatedRotation = quaternionMultiply(state.accumulatedRotation, sample.vectorTransform, true);
   if (sample.useAlternateDisocclusionThreshold) {
@@ -203,7 +203,7 @@ void geometryPSRResolverVertex(
   bool raytracedRenderTarget;
   resolveGBufferSegment<GeometryPSRResolverState, VertexMaterialContext, PsrUnorderedResolve, false>(
     rayHitInfo, geometryPSRResolverState, materialContext, geometryPSRResolverState.mediumState,
-    geometryPSRResolverState.coneSpreadAngle, false, false, evaluatePomSilhouette,
+    cb.screenSpacePixelSpreadHalfAngle, false, false, evaluatePomSilhouette,
     geometryPSRResolverState.pomOpaqueSurfaceEncountered, segment,
     ray, interaction, surface, surfaceInteraction, material, stochasticAlpha, raytracedRenderTarget);
 
@@ -264,7 +264,8 @@ void geometryPSRResolverVertex(
     segment.emission += sampleClearBackgroundRadiance(ray.direction, SkyProbe, LinearWrapSampler, ray.spreadAngle) * segment.attenuation;
   }
 
-  const float3 incidentThroughput = geometryPSRResolverState.attenuation;
+  const float incomingGuideThroughput = geometryPSRResolverState.opticalGuideThroughput;
+  geometryPSRResolverState.opticalGuideThroughput *= calcBt709Luminance(segment.attenuation);
   accumulateGBufferSegment(segment, geometryPSRResolverState.radiance, geometryPSRResolverState.attenuation);
 
   // Check if resolving should continue, and if a surface was hit
@@ -313,9 +314,10 @@ void geometryPSRResolverVertex(
         sky = max(0.0f, CloudSkySampler.SampleLevel(float3(uv, kCloudSkyIrradianceLayer), 0).rgb);
         sky = sqrt(sky / (1.0f + max(sky.x, max(sky.y, sky.z))));
       }
-      const float3 guideThroughput = lerp(float3(geometryPSRResolverState.attenuation), incidentThroughput, saturate(segment.cloudMoments.y));
+      const float guideThroughput = lerp(geometryPSRResolverState.opticalGuideThroughput, incomingGuideThroughput,
+        saturate(segment.cloudMoments.y));
       resolveWaterReflectionGuide(pixel, geometryPSRResolverState.isTransmissionPSR,
-        calcBt709Luminance(guideThroughput) * waterSeed.weightScale, depth, motion, matched,
+        guideThroughput, depth, motion, matched,
         float3(0), sqrt(waterSeed.roughness), sky, true);
       if (geometryPSRResolverState.primarySurface)
       {
@@ -459,9 +461,10 @@ void geometryPSRResolverVertex(
       !renderTargetPath && !geometryPSRResolverState.viewModelOpticalPath &&
       WaterOpticsCurrent[geometryPSRResolverState.pixelCoordinate].y != 0;
     float2 waterMotion = 0;
-    const WaterOpticalSeed waterSeed = waterOpticalPath
+    WaterOpticalSeed waterSeed = waterOpticalPath
       ? loadWaterOpticalSeed(geometryPSRResolverState.pixelCoordinate, geometryPSRResolverState.isTransmissionPSR)
-      : WaterOpticalSeed(1.0f, 0.0f);
+      : WaterOpticalSeed(0.0f, 0.0f);
+    waterSeed.guideThroughput = geometryPSRResolverState.opticalGuideThroughput;
     const bool waterHistoryValid = waterOpticalPath && geometryPSRResolverState.isFirstBounce() &&
       solveWaterOpticalMotion(geometryPSRResolverState.pixelCoordinate, ray.direction,
         WaterOpticalEndpoint(surfaceInteraction.position, surfaceInteraction.position + surfaceInteraction.motion,
@@ -606,7 +609,11 @@ GeometryPSRResolverState geometryPSRResolverBegin(ivec2 pixelCoordinate, bool is
   float refractionScale;
   bool viewModel;
   geometryResolverLoadPSRProjectionSeed(uvec2(pixelCoordinate), refractionScale, viewModel);
-  geometryPSRResolverState.coneSpreadAngle = cb.screenSpacePixelSpreadHalfAngle;
+  geometryPSRResolverState.opticalGuideThroughput = 0.0f;
+  if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) && WaterOpticsCurrent[pixelCoordinate].y != 0)
+  {
+    geometryPSRResolverState.opticalGuideThroughput = loadWaterOpticalSeed(uvec2(pixelCoordinate), isTransmissionPSR).guideThroughput;
+  }
   geometryPSRResolverState.segmentHitDistance = 0.0f;
   geometryPSRResolverState.continueResolving = true;
   geometryPSRResolverState.continuePSRResolving = true;

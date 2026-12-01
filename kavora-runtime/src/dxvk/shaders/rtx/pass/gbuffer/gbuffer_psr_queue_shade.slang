@@ -90,7 +90,7 @@ RayHitInfo traceQueuedPSRState(GeometryPSRResolverState state)
   ray.TMin = 0;
   ray.TMax = floatMax;
   const uint flags = RAY_FLAG_FORCE_OPAQUE | (state.insideMedium ? 0 : RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
-  return traceQueuedPSRIntersection(ray, flags, uint(state.rayMask), state.coneRadius, state.coneSpreadAngle);
+  return traceQueuedPSRIntersection(ray, flags, uint(state.rayMask), state.coneRadius, cb.screenSpacePixelSpreadHalfAngle);
 }
 
 [shader("raygeneration")]
@@ -146,7 +146,7 @@ void main()
   Ray ray;
   ray.origin = state.origin;
   ray.coneRadius = state.coneRadius;
-  ray.spreadAngle = state.coneSpreadAngle;
+  ray.spreadAngle = cb.screenSpacePixelSpreadHalfAngle;
   ray.direction = state.direction;
   ray.tMax = floatMax;
   const uint flags = RAY_FLAG_FORCE_OPAQUE | (state.insideMedium ? 0 : RAY_FLAG_CULL_BACK_FACING_TRIANGLES);

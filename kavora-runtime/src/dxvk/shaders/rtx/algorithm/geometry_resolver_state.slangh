@@ -250,7 +250,8 @@ struct GeometryPSRResolverState : IBasePayloadState
   // (if applicable) as an output.
   vec3 _origin;
   float16_t _coneRadius;
-  float coneSpreadAngle;
+  // The stable optical-lobe weight follows the resolved path independently of its sampled radiance weight.
+  float opticalGuideThroughput;
   uint16_t _encodedFlags;
 
   // Note: Radiance, throughput and hit distances are passed in and then written back out
