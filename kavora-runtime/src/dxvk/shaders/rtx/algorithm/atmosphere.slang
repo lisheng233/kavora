@@ -264,15 +264,15 @@ public float3 sampleFogDirectLight<Fog : IAtmosphereFog, Visibility : IAirLightV
     {
       continue;
     }
-    const float3 visible = Visibility.directFogVisibility(args.air, light, position);
+    const float3 visible = Visibility.directFogTransmission(args.air, light, position,
+      Fog.transmittance(args, position, celestial.directionToLight, floatMax));
     if (any(visible > 0))
     {
       const float cloud = Visibility.cloudTransmission(light, position, celestial.directionToLight);
       if (cloud > 0)
       {
         const float phase = fogPhase(args.volumetricFogAnisotropy, dot(direction, celestial.directionToLight));
-        result += (phase * cloud) * visible * irradiance
-          * Fog.transmittance(args, position, celestial.directionToLight, floatMax);
+        result += (phase * cloud) * visible * irradiance;
       }
     }
   }

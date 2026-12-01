@@ -6,6 +6,7 @@
 #include "rtx/concept/surface_material/surface_material.slangh"
 #include "rtx/utility/volume_integral.h"
 #include "rtx/algorithm/material_medium.slangh"
+#include "rtx/algorithm/volume_lighting.slangh"
 import "rtx/algorithm/visibility_material.slang";
 import "rtx/utility/material_optics.slang";
 
@@ -13,7 +14,17 @@ import "rtx/utility/material_optics.slang";
 // segment. Thick boundaries contribute extinction over distance, while
 // sheet materials contribute once at their hit. Specular caustics remain
 // transport paths and are not represented by this connection.
-float3 volumeTranslucentVisibility(Ray ray, uint medium)
+float3 volumeSegmentVisibility<let ApplyAirFog : bool>(Ray ray, float begin, float end, uint medium)
+{
+  const float distance = max(0.0f, end - begin);
+  if (ApplyAirFog && medium == SURFACE_INDEX_INVALID)
+  {
+    return SceneAtmosphereFog.transmittance(cb.volumeArgs, ray.origin + begin * ray.direction, ray.direction, distance);
+  }
+  return volumeTransmittance(materialMediumExtinction(medium), distance);
+}
+
+float3 volumeTranslucentVisibility<let ApplyAirFog : bool>(Ray ray, float distance, inout uint medium)
 {
   RayDesc trace = rayToRayDesc(ray);
   float3 transmission = 1;
@@ -25,16 +36,20 @@ float3 volumeTranslucentVisibility(Ray ray, uint medium)
       ray.coneRadius, ray.spreadAngle);
     if (!hit.hasHit)
     {
-      return transmission * volumeTransmittance(materialMediumExtinction(medium), ray.tMax - previous);
+      break;
     }
     trace.TMin = asfloat(asuint(hit.hitDistance) + 1);
     const RayInteraction interaction = rayInteractionCreate(ray, hit);
     const Surface surface = surfaces[uint(interaction.surfaceIndex)];
     if (surface.isMatchedIorBoundary)
     {
+      if (hit.hitDistance >= distance)
+      {
+        break;
+      }
       float uniformExtinction;
       const SurfaceInteraction boundary = surfaceInteractionCreateMatchedIorBoundary(surface, interaction, ray, uniformExtinction);
-      transmission *= volumeTransmittance(materialMediumExtinction(medium), hit.hitDistance - previous);
+      transmission *= volumeSegmentVisibility<ApplyAirFog>(ray, previous, hit.hitDistance, medium);
       medium = translucentBoundaryMedium(surface.surfaceMaterialIndex, boundary, uniformExtinction);
       previous = hit.hitDistance;
       continue;
@@ -48,6 +63,10 @@ float3 volumeTranslucentVisibility(Ray ray, uint medium)
     const TranslucentSurfaceMaterialInteraction sample = translucentSurfaceMaterialInteractionCreate(material, surface, si, interaction);
     if (material.thicknessOrMeasurementDistance < 0)
     {
+      if (hit.hitDistance >= distance)
+      {
+        break;
+      }
       transmission *= thinTransparentVisibilityAttenuation(
         translucentSurfaceMaterialInteractionGetThinWallThickness(sample), si.geometryNormal,
         ray.direction, sample.transmittanceColor);
@@ -63,7 +82,11 @@ float3 volumeTranslucentVisibility(Ray ray, uint medium)
         // The receiver can be inside the first medium encountered.
         medium = materialMedium;
       }
-      transmission *= volumeTransmittance(materialMediumExtinction(medium), hit.hitDistance - previous);
+      if (hit.hitDistance >= distance)
+      {
+        break;
+      }
+      transmission *= volumeSegmentVisibility<ApplyAirFog>(ray, previous, hit.hitDistance, medium);
       medium = hit.frontHit ? materialMedium : exterior;
       previous = hit.hitDistance;
       const float cosine = abs(dot(si.geometryNormal, ray.direction));
@@ -74,14 +97,16 @@ float3 volumeTranslucentVisibility(Ray ray, uint medium)
       return 0;
     }
   }
-  return transmission;
+  return transmission * volumeSegmentVisibility<ApplyAirFog>(ray, previous, distance, medium);
 }
 
-float3 volumeGeometryVisibility(Ray ray, uint medium = SURFACE_INDEX_INVALID)
+float3 volumePathVisibility<let ApplyAirFog : bool>(Ray ray, float distance, inout uint medium)
 {
+  Ray segment = ray;
+  segment.tMax = distance;
   RayQuery<0> query = RayQuery<0>();
   const VisibilityResult visibility = traceVisibilityRay<visibilityModeDisableCulling | visibilityModeLeanOpaqueHits>(
-    query, ray, OBJECT_MASK_OPAQUE | OBJECT_MASK_ALPHA_BLEND, invalidRayPortalIndex,
+    query, segment, OBJECT_MASK_OPAQUE | OBJECT_MASK_ALPHA_BLEND, invalidRayPortalIndex,
     PORTAL_SPACE_NONE, false, false, true, false, 0);
   if (visibility.hasOpaqueHit)
   {
@@ -89,7 +114,12 @@ float3 volumeGeometryVisibility(Ray ray, uint medium = SURFACE_INDEX_INVALID)
   }
   if (cb.volumeArgs.hasTranslucentGeometry && any(visibility.attenuation > 0))
   {
-    return visibility.attenuation * volumeTranslucentVisibility(ray, medium);
+    return visibility.attenuation * volumeTranslucentVisibility<ApplyAirFog>(ray, distance, medium);
   }
-  return visibility.attenuation * volumeTransmittance(materialMediumExtinction(medium), ray.tMax);
+  return visibility.attenuation * volumeSegmentVisibility<ApplyAirFog>(ray, 0.0f, distance, medium);
+}
+
+float3 volumeGeometryVisibility(Ray ray, uint medium = SURFACE_INDEX_INVALID)
+{
+  return volumePathVisibility<false>(ray, ray.tMax, medium);
 }
