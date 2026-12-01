@@ -348,8 +348,8 @@ public final class ConfLayerDriver {
     }
 
     /**
-     * Strength envelope for the volumetric settling layer. The froxel
-     * radiance cache accumulates over many frames, so when a profile moves
+     * Strength envelope for the volumetric settling layer. The volume radiance
+     * cache learns over multiple frames, so when a profile moves
      * the medium the fog and light shafts would otherwise show the change
      * seconds after the sky does. The envelope is full while any input is in
      * motion, which switches the cache to a short history, and stays full for
@@ -914,7 +914,7 @@ public final class ConfLayerDriver {
             layer.target = weights.getOrDefault(layer.spec.name(), 0.0f);
         }
 
-        // Every other target is a medium the froxel cache integrates; this one
+        // Every other target describes a participating medium. This one
         // tells the cache how much history to trust, so it follows them.
         setTarget(LogicChannels.VOLUMETRICS_SETTLING,
                 settling.advance(weatherMoving || anyInputLayerChanging(), dtSeconds));
