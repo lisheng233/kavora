@@ -44,6 +44,7 @@ static const uint visibilityModeEnableSubsurfaceMaterials = (1 << 3);  // Enable
 static const uint visibilityModeEnablePom = (1 << 4);                  // Enable parallax occlusion mapping visibility
 static const uint visibilityModeOpaqueOnly = (1 << 5);                 // Only query visibility for opaque only, no alphatest/blend
 static const uint visibilityModeLeanOpaqueHits = (1 << 6);             // Evaluate only the opacity of opaque hits, without generating their normals and tangents
+static const uint visibilityModeDetectMediumBoundaries = (1 << 7);    // Defer ordered boundary transport until the connection is known to be visible
 
 // Visibility Helper Functions
 
@@ -315,6 +316,7 @@ struct VisibilityResult {
   float hitDistance;
   bool hasOpaqueHit;
   bool hasPOMHit;
+  bool hasMediumBoundary;
 };
 
 uint lightCloudShadowSlot(LightSample sample)
@@ -343,7 +345,7 @@ VisibilityResult traceVisibilityRay<let VisibilityMode : uint>(
 
   PortalSpace2BitsType portalSpace = rayOriginPortalSpace;  // Assign to local variable since it's being modified
 
-  VisibilityResult result;
+  VisibilityResult result = {};
   result.rayDirection = visibilityRay.direction;
 
   const float originalTMax = visibilityRay.tMax;
@@ -411,6 +413,12 @@ VisibilityResult traceVisibilityRay<let VisibilityMode : uint>(
       {
         RayHitInfo rayHitInfo;
         RAY_HIT_INFO_CREATE_RAY_QUERY_CANDIDATE(rayHitInfo, rayQuery)
+
+        if ((VisibilityMode & visibilityModeDetectMediumBoundaries) && calculateMaterialType(rayHitInfo) == surfaceMaterialTypeTranslucent)
+        {
+          result.hasMediumBoundary = true;
+          continue;
+        }
 
         vec3 surfaceAttenuation = handleVisibilityVertex<VisibilityMode>(visibilityRay, rayHitInfo, usePreviousTLAS);
 
@@ -581,7 +589,7 @@ VisibilityResult traceVisibilityRay<let VisibilityMode : uint>(
     
         if (pomAttenuation <= 0.001f)
         {
-          VisibilityResult result;
+          VisibilityResult result = {};
           result.attenuation = pomAttenuation;
           result.hasOpaqueHit = true;
           result.rayDirection = visibilityRay.direction;

@@ -1344,6 +1344,9 @@ namespace dxvk {
     } else if (currentInstance.m_materialType == MaterialDataType::Translucent) {
       // Translucent (e.g. glass) geometry goes to the primary TLAS as non-opaque geometry with no duplicate hits.
       currentInstance.m_geometryFlags = VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR;
+      // The same BLAS can also be instanced with an opaque material. Visibility
+      // queries must see this instance's medium boundaries as candidates.
+      currentInstance.m_vkInstance.flags |= VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
     } else if (currentInstance.m_materialType == MaterialDataType::RayPortal) {
       // Portals go to the primary TLAS as opaque.
       currentInstance.m_geometryFlags = VK_GEOMETRY_OPAQUE_BIT_KHR;
