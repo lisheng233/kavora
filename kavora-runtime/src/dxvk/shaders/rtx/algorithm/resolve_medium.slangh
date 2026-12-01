@@ -44,6 +44,7 @@ uint portalSpaceToVolumeHint(PortalSpace2BitsType portalSpace)
 #endif
 #ifdef RESOLVER_ATMOSPHERE_CALLABLE
 #include "rtx/pass/gbuffer/atmosphere_call.slangh"
+#include "rtx/pass/gbuffer/psr_fog_query.slangh"
 #else
 #include "rtx/algorithm/scene_atmosphere.slangh"
 #include "rtx/algorithm/water_volume.slangh"
@@ -74,6 +75,7 @@ float3 resolveAtmosphere(float3 origin, float3 direction, float distance, uint v
   data.cameraPixel = getDispatchRaysIndex().xy;
   CallShader(0, data);
   const AtmosphereSegment segment = { data.radiance, data.transmittance, data.cloudMoments };
+  collectPsrFogSample(origin, direction, { data.fogScatterWeight, data.fogScatterDistance }, attenuation);
 #else
   AtmosphereSegment segment;
   if (mediumState != SURFACE_INDEX_INVALID)

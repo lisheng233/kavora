@@ -5,6 +5,7 @@
 #include "rtx/pass/gbuffer/primary_atmosphere.slangh"
 #include "rtx/utility/math.slangh"
 #include "rtx/utility/volume_integral.h"
+#include "rtx/concept/ray/ray.slangh"
 import "rtx/algorithm/air_medium.slang";
 
 uint hazeColumnStride()
@@ -33,7 +34,31 @@ AtmosphereSegment interpolateAtmospherePrefix(AtmosphereSegment from, Atmosphere
 uint hazeColumnOffset(uint2 column)
 {
   const uint2 haze = columnExtent(hazeColumnStride());
-  return primaryTailBase(0) + (column.y * haze.x + column.x) * GBUFFER_HAZE_COLUMN_ENDPOINTS * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS;
+  return primaryTailBase(0) + (column.y * haze.x + column.x) * GBUFFER_HAZE_COLUMN_WORDS;
+}
+
+Ray hazeColumnCameraRay(uint2 column, uint stride)
+{
+  const uint2 begin = column * stride;
+  const uint2 end = min(begin + stride - 1, cb.camera.resolution - 1);
+  const float2 center = 0.5f * float2(begin + end) + 0.5f;
+  return rayCreatePrimary(cb.camera, center / float2(cb.camera.resolution), cb.screenSpacePixelSpreadHalfAngle, true);
+}
+
+void storeHazeScatterQuery(uint base, FogScatterSample sample)
+{
+  const uint offset = base + GBUFFER_HAZE_COLUMN_WORDS - GBUFFER_HAZE_QUERY_WORDS;
+  PathStorage[offset] = asuint(sample.weight.x);
+  PathStorage[offset + 1] = asuint(sample.weight.y);
+  PathStorage[offset + 2] = asuint(sample.weight.z);
+  PathStorage[offset + 3] = asuint(sample.distance);
+}
+
+FogScatterSample loadHazeScatterQuery(uint base)
+{
+  const uint offset = base + GBUFFER_HAZE_COLUMN_WORDS - GBUFFER_HAZE_QUERY_WORDS;
+  return { asfloat(uint3(PathStorage[offset], PathStorage[offset + 1], PathStorage[offset + 2])),
+    asfloat(PathStorage[offset + 3]) };
 }
 
 void storeHazePrefix(uint offset, float distance, AtmosphereSegment prefix)
@@ -117,8 +142,10 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
     return result;
   }
 
-  AtmosphereSegment range(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables)
+  AtmosphereSegment range(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,
+    out FogScatterSample sample)
   {
+    sample = {};
     AtmosphereSegment result = prefix(end, float3(0));
     if (begin > 0)
     {

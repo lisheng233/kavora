@@ -142,6 +142,9 @@ void main()
   resolveVertexUnorderedRng = createRNG(pixel, cb.frameIdx);
   resolveVertexUnorderedRng.seed = seed;
   ++state.bounceIteration;
+  psrFogQuery = cb.volumeArgs.enable ? loadPsrFogQuery(pixelIndex) : PsrFogQuery();
+  psrFogRng = seed ^ (uint(state.bounceIteration) * 0x9e3779b9u) ^ 0xA82D34A0u;
+  psrFogChanged = false;
   state.continuePSRResolving = false;
   Ray ray;
   ray.origin = state.origin;
@@ -154,6 +157,10 @@ void main()
   const uint8_t interactions = resolveRay<GeometryPSRResolverState, EmptyExtraArgs, QueuedPsrResolve, true, true>(
     rayToRayDesc(ray), ray.coneRadius, ray.spreadAngle, firstHit, flags, 0u,
     cb.psrRayMaxInteractions, extraArgs, state);
+  if (psrFogChanged)
+  {
+    storePsrFogQuery(pixelIndex, psrFogQuery);
+  }
   if (GBUFFER_FEATURE_DEBUG_VIEW)
   {
     recordResolveInteractions(state.pixelCoordinate, interactions,

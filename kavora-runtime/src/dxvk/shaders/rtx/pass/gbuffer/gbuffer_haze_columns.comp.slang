@@ -106,6 +106,8 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
   let haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility>(
     NeuralFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg), volume, ray, end, airTables);
   const uint base = hazeColumnOffset(column);
+  FogScatterReservoir reservoir = {};
+  uint scatterRng = asuint(ray.lightingSampleOffset) ^ 0x70f18abbu;
   AtmosphereSegment prefix = emptyAtmosphereSegment();
   float previous = 0;
   for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS; ++i)
@@ -113,11 +115,15 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
     const float next = depths[i];
     if (next > previous)
     {
-      prefix = composeAtmosphereSegments(prefix, haze.range(volume, ray, previous, next, airTables));
+      FogScatterSample sample;
+      const AtmosphereSegment interval = haze.collect(volume, ray, previous, next, airTables, sample);
+      reservoir.add(sample, prefix.transmittance, scatterRng);
+      prefix = composeAtmosphereSegments(prefix, interval);
     }
     storeHazePrefix(base + i * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS, next, prefix);
     previous = next;
   }
+  storeHazeScatterQuery(base, reservoir.result());
 }
 
 [shader("compute")]
@@ -132,8 +138,7 @@ void main(uint2 column : SV_DispatchThreadID)
 
   const uint2 begin = column * stride;
   const uint2 end = min(begin + stride - 1, cb.camera.resolution - 1);
-  const float2 center = 0.5f * float2(begin + end) + 0.5f;
-  const Ray cameraRay = rayCreatePrimary(cb.camera, center / float2(cb.camera.resolution), cb.screenSpacePixelSpreadHalfAngle, true);
+  const Ray cameraRay = hazeColumnCameraRay(column, stride);
   // A column is used by bilinear reconstruction beyond its own tile. Include
   // every pixel with a nonzero weight before shortening the integral.
   const uint padding = stride / 2;

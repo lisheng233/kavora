@@ -42,6 +42,8 @@
 #include <rtx_shaders/gbuffer_primary_trace.h>
 #include <rtx_shaders/gbuffer_primary_atmosphere.h>
 #include <rtx_shaders/gbuffer_haze_columns.h>
+#include <rtx_shaders/gbuffer_haze_radiance.h>
+#include <rtx_shaders/gbuffer_psr_fog_radiance.h>
 #include <rtx_shaders/gbuffer_primary_queue_args.h>
 #include <rtx_shaders/gbuffer_atmosphere.h>
 #include <rtx_shaders/gbuffer_psr_queue_args.h>
@@ -191,6 +193,32 @@ namespace dxvk {
       BEGIN_PARAMETER()
       END_PARAMETER()
     };
+
+    class GbufferHazeRadianceShader : public ManagedShader {
+      SHADER_SOURCE(GbufferHazeRadianceShader, VK_SHADER_STAGE_COMPUTE_BIT, gbuffer_haze_radiance)
+      BEGIN_PARAMETER()
+        COMMON_RAYTRACING_BINDINGS
+        RW_STRUCTURED_BUFFER(GBUFFER_BINDING_PATH_STORAGE)
+        STRUCTURED_BUFFER(GBUFFER_BINDING_VOLUME_NRC_WEIGHTS)
+        SAMPLER3D(GBUFFER_BINDING_VOLUME_NRC_ENCODING)
+      END_PARAMETER()
+    };
+
+    PREWARM_SHADER_PIPELINE(GbufferHazeRadianceShader);
+
+    class GbufferPsrFogRadianceShader : public ManagedShader {
+      SHADER_SOURCE(GbufferPsrFogRadianceShader, VK_SHADER_STAGE_COMPUTE_BIT, gbuffer_psr_fog_radiance)
+      BEGIN_PARAMETER()
+        COMMON_RAYTRACING_BINDINGS
+        STRUCTURED_BUFFER(GBUFFER_BINDING_PATH_STORAGE)
+        STRUCTURED_BUFFER(GBUFFER_BINDING_VOLUME_NRC_WEIGHTS)
+        SAMPLER3D(GBUFFER_BINDING_VOLUME_NRC_ENCODING)
+        RW_TEXTURE2D(GBUFFER_BINDING_SHARED_RADIANCE_RG_OUTPUT)
+        RW_TEXTURE2D(GBUFFER_BINDING_SHARED_RADIANCE_B_OUTPUT)
+      END_PARAMETER()
+    };
+
+    PREWARM_SHADER_PIPELINE(GbufferPsrFogRadianceShader);
 
     class GbufferAtmosphereShader : public ManagedShader {
       SHADER_SOURCE(GbufferAtmosphereShader, VK_SHADER_STAGE_CALLABLE_BIT_KHR, gbuffer_atmosphere)
@@ -596,10 +624,11 @@ namespace dxvk {
     const uint32_t hazeStride = hazeColumnStride(volume);
     const VkDeviceSize hazeColumns = VkDeviceSize(util::ceilDivide(rayDims.width, hazeStride)) * util::ceilDivide(rayDims.height, hazeStride);
     const VkDeviceSize atmosphereWords = volume.enable || volume.clouds.enable || volume.air.enable
-      ? hazeColumns * GBUFFER_HAZE_COLUMN_ENDPOINTS * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS : 0;
+      ? hazeColumns * GBUFFER_HAZE_COLUMN_WORDS : 0;
     const VkDeviceSize primaryWords = pixels * (GBUFFER_PRIMARY_INTERSECTION_WORDS + GBUFFER_PRIMARY_ATMOSPHERE_WORDS)
       + std::max(pixels * GBUFFER_PRIMARY_TAIL_WORDS, atmosphereWords);
-    ensureBuffer(m_pathStorage, std::max(pixels * GBUFFER_PSR_STATE_WORDS, primaryWords) * sizeof(uint32_t),
+    const VkDeviceSize psrWords = pixels * (GBUFFER_PSR_STATE_WORDS + (volume.enable ? GBUFFER_PSR_FOG_QUERY_WORDS : 0));
+    ensureBuffer(m_pathStorage, std::max(psrWords, primaryWords) * sizeof(uint32_t),
       "GBuffer path storage", false);
     const VkDeviceSize queueBytes = (pixels + GBUFFER_PSR_QUEUE_HEADER_WORDS) * sizeof(uint32_t);
     ensureBuffer(m_pathQueues, 2 * queueBytes, "GBuffer path queues", true);
@@ -935,12 +964,18 @@ namespace dxvk {
     if (hasAtmosphere) {
       // Primary consumes the atmospheric transfers and motion guides before PSR reuses the storage.
       ScopedGpuCommandStreamZone(ctx, "Primary Atmosphere");
+      const VkExtent3D columns = { util::ceilDivide(rayDims.width, hazeStride), util::ceilDivide(rayDims.height, hazeStride), 1 };
+      const auto hazeGroups = util::computeBlockCount(columns, VkExtent3D { 8, 8, 1 });
       {
         ScopedGpuProfileZone(ctx, "Integrate Haze Columns");
-        const VkExtent3D columns = { util::ceilDivide(rayDims.width, hazeStride), util::ceilDivide(rayDims.height, hazeStride), 1 };
-        const auto groups = util::computeBlockCount(columns, VkExtent3D { 8, 8, 1 });
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getGbufferHazeColumnsComputeShader());
-        ctx->dispatch(groups.width, groups.height, groups.depth);
+        ctx->dispatch(hazeGroups.width, hazeGroups.height, hazeGroups.depth);
+      }
+      if (volume.enable && args.startInMediumMaterialIndex == SURFACE_INDEX_INVALID) {
+        ScopedGpuProfileZone(ctx, "Resolve Haze Radiance");
+        globalVolumetrics.bindVolumeNrcQuery(ctx, GBUFFER_BINDING_VOLUME_NRC_WEIGHTS, GBUFFER_BINDING_VOLUME_NRC_ENCODING);
+        ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, GbufferHazeRadianceShader::getShader());
+        ctx->dispatch(hazeGroups.width, hazeGroups.height, hazeGroups.depth);
       }
       {
         ScopedGpuCommandStreamZone(ctx, "Integrate Atmosphere Pixels");
@@ -1001,6 +1036,11 @@ namespace dxvk {
       ctx->setFramePassStage(RtxFramePassStage::PSR);
       const uint32_t queueWords = uint32_t(m_pathQueues->info().size / (2 * sizeof(uint32_t)));
       ctx->bindResourceBuffer(GBUFFER_BINDING_PATH_STORAGE, DxvkBufferSlice(m_pathStorage, 0, m_pathStorage->info().size));
+      if (volume.enable) {
+        const VkDeviceSize pixels = VkDeviceSize(rayDims.width) * rayDims.height;
+        ctx->clearBuffer(m_pathStorage, pixels * GBUFFER_PSR_STATE_WORDS * sizeof(uint32_t),
+          pixels * GBUFFER_PSR_FOG_QUERY_WORDS * sizeof(uint32_t), 0);
+      }
 
       const auto argsShader = GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, GbufferRayGenShader, gbuffer_psr_queue_args);
       const auto initialPipeline = getGbufferPSRQueuePipeline(
@@ -1044,6 +1084,13 @@ namespace dxvk {
             std::swap(pushArgs.psrInputOffset, pushArgs.psrOutputOffset);
           }
         });
+      }
+      if (volume.enable) {
+        ScopedGpuProfileZone(ctx, "Resolve PSR Fog Radiance");
+        globalVolumetrics.bindVolumeNrcQuery(ctx, GBUFFER_BINDING_VOLUME_NRC_WEIGHTS, GBUFFER_BINDING_VOLUME_NRC_ENCODING);
+        ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, GbufferPsrFogRadianceShader::getShader());
+        const auto groups = util::computeBlockCount(rayDims, VkExtent3D { 8, 8, 1 });
+        ctx->dispatch(groups.width, groups.height, groups.depth);
       }
     }
   }

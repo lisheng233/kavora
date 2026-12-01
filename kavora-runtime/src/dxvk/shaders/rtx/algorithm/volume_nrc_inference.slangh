@@ -1,0 +1,26 @@
+/* SPDX-License-Identifier: MIT */
+#pragma once
+
+import "rtx/algorithm/volume_nrc_network.slang";
+#include "rtx/concept/light/spherical_harmonics.slangh"
+#include "rtx/utility/common.slangh"
+
+SphericalHarmonic volumeNrcIncident(ByteAddressBuffer weights, Sampler3D<float2> encoding,
+  VolumeArgs volume, float3 position)
+{
+  float4 y;
+  float2 chroma;
+  predictVolumeRadiance(weights, encodeVolumeQuery(volume, encoding, position), y, chroma);
+  y = clamp(sanitize(y, float4(0)), -65504.0f, 65504.0f);
+  chroma = clamp(sanitize(chroma, float2(0)), -65504.0f, 65504.0f);
+  // Bound the first moment by the zeroth and keep its mean colour nonnegative.
+  y.w = max(y.w, 0.0f);
+  const float angularLimit = (SH_C1 / SH_C0) * y.w;
+  y.xyz *= min(1.0f, angularLimit / max(length(y.xyz), 1e-6f));
+  const float3 rgb = yCoCgToRGB(float3(0.0f, chroma * SH_C0));
+  chroma *= min(1.0f, y.w / max(1e-6f, -min(rgb.x, min(rgb.y, rgb.z))));
+  SphericalHarmonic result = SphericalHarmonic::create();
+  result.setY(y);
+  result.setCoCg(chroma);
+  return result;
+}

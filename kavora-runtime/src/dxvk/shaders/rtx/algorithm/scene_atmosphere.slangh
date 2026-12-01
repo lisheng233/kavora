@@ -78,7 +78,8 @@ bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float distan
   return true;
 }
 
-AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool = false>(float3 origin, float3 direction,
+AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog : bool>(float3 origin, float3 direction,
+  out FogScatterSample fogScattering,
   float distance, uint volumeHint, float cloudAngularFootprint = 0,
   uint2 cameraPixel = uint2(0))
 {
@@ -105,10 +106,10 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool = false>(floa
     samples = CloudCameraSamples(cameraPixel, cb.frameIdx);
   }
   const NeuralFogRadiance fog = NeuralFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg);
-  typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility>;
+  typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, DeferFog>;
   AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, CameraRadiance>(volume, Haze(fog, volume, ray, end, air), cloudViewSampleOffset(direction),
     CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, end, ambient, air,
-    sampled, samples.seed, samples.scramble);
+    fogScattering, sampled, samples.seed, samples.scramble);
   // An opaque prefix has already reached the integral's cutoff. Appending the
   // cached cloud moments here could attribute motion to a cloud behind it.
   if (useTail && any(transfer.transmittance >= kOpaqueCloudTransmittance))
@@ -138,4 +139,12 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool = false>(floa
     transfer = composeAtmosphereSegments(transfer, tail);
   }
   return transfer;
+}
+
+AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool = false>(float3 origin, float3 direction,
+  float distance, uint volumeHint, float cloudAngularFootprint = 0, uint2 cameraPixel = uint2(0))
+{
+  FogScatterSample unused;
+  return resolveSceneAtmosphere<CameraRadiance, false>(origin, direction, unused, distance, volumeHint,
+    cloudAngularFootprint, cameraPixel);
 }

@@ -15,4 +15,6 @@ struct AtmosphereCallData
   float3 radiance;
   float3 transmittance;
   float3 cloudMoments;
+  float3 fogScatterWeight;
+  float fogScatterDistance;
 };

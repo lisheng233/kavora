@@ -27,6 +27,7 @@ import "rtx/algorithm/atmosphere.slang";
 void main(inout AtmosphereCallData data)
 {
   AtmosphereSegment segment;
+  FogScatterSample fog = {};
   if (data.medium != SURFACE_INDEX_INVALID)
   {
     const float u = volumeLightingSampleOffset(data.cameraPixel, cb.frameIdx);
@@ -34,10 +35,12 @@ void main(inout AtmosphereCallData data)
   }
   else
   {
-    segment = resolveSceneAtmosphere<true>(data.origin, data.direction, data.distance,
-      data.volumeHint, data.cloudAngularFootprint, data.cameraPixel);
+    segment = resolveSceneAtmosphere<true, true>(data.origin, data.direction, fog,
+      data.distance, data.volumeHint, data.cloudAngularFootprint, data.cameraPixel);
   }
   data.radiance = segment.radiance;
   data.transmittance = segment.transmittance;
   data.cloudMoments = segment.cloudMoments;
+  data.fogScatterWeight = fog.weight;
+  data.fogScatterDistance = fog.distance;
 }

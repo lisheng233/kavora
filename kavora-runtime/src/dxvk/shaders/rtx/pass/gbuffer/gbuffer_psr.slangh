@@ -182,6 +182,7 @@ void continuePsrPath(__ref GeometryPSRResolverState state, bool hitViewModel, Ra
 void geometryPSRResolverVertex(
   RayHitInfo rayHitInfo, __ref GeometryPSRResolverState geometryPSRResolverState)
 {
+  psrFogPrefix = float3(geometryPSRResolverState.attenuation);
   uint8_t psrType = geometryPSRResolverState.isTransmissionPSR ? psrTypeTransmission : psrTypeReflection;
 #ifdef RESOLVE_POM_TRANSMISSION_SILHOUETTES
   const bool evaluatePomSilhouette = cb.pomSilhouettesBehindTranslucency &&

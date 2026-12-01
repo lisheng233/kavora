@@ -1,0 +1,72 @@
+/* SPDX-License-Identifier: MIT */
+#pragma once
+
+import "rtx/algorithm/atmosphere.slang";
+import "rtx/algorithm/volume_optical_sampling.slang";
+#include "rtx/pass/gbuffer/path_storage.slangh"
+#include "rtx/utility/packing.slangh"
+
+struct PsrFogQuery
+{
+  float3 position;
+  uint direction;
+  float3 weight;
+  float total;
+};
+
+uint psrFogQueryOffset(uint pixel)
+{
+  const uint pixels = cb.camera.resolution.x * cb.camera.resolution.y;
+  return pixels * GBUFFER_PSR_STATE_WORDS + pixel * GBUFFER_PSR_FOG_QUERY_WORDS;
+}
+
+PsrFogQuery loadPsrFogQuery(uint pixel)
+{
+  const uint offset = psrFogQueryOffset(pixel);
+  PsrFogQuery result = {};
+  result.total = asfloat(PathStorage[offset + 7]);
+  if (result.total > 0)
+  {
+    result.position = asfloat(uint3(PathStorage[offset], PathStorage[offset + 1], PathStorage[offset + 2]));
+    result.direction = PathStorage[offset + 3];
+    result.weight = asfloat(uint3(PathStorage[offset + 4], PathStorage[offset + 5], PathStorage[offset + 6]));
+  }
+  return result;
+}
+
+#ifdef GBUFFER_PSR_WAVEFRONT
+static PsrFogQuery psrFogQuery;
+static float3 psrFogPrefix;
+static uint psrFogRng;
+static bool psrFogChanged;
+
+void collectPsrFogSample(float3 origin, float3 direction, FogScatterSample sample, float3 segmentPrefix)
+{
+  const float3 weight = sample.weight * segmentPrefix * psrFogPrefix;
+  const float key = max(weight.x, max(weight.y, weight.z));
+  if (key > 0)
+  {
+    psrFogQuery.total += key;
+    if (nextOpticalRandom(psrFogRng) * psrFogQuery.total < key)
+    {
+      psrFogQuery.position = origin + direction * sample.distance;
+      psrFogQuery.direction = sphereDirectionToSnorm2x16(direction);
+      psrFogQuery.weight = weight / key;
+    }
+    psrFogChanged = true;
+  }
+}
+
+void storePsrFogQuery(uint pixel, PsrFogQuery query)
+{
+  const uint offset = psrFogQueryOffset(pixel);
+  PathStorage[offset] = asuint(query.position.x);
+  PathStorage[offset + 1] = asuint(query.position.y);
+  PathStorage[offset + 2] = asuint(query.position.z);
+  PathStorage[offset + 3] = query.direction;
+  PathStorage[offset + 4] = asuint(query.weight.x);
+  PathStorage[offset + 5] = asuint(query.weight.y);
+  PathStorage[offset + 6] = asuint(query.weight.z);
+  PathStorage[offset + 7] = asuint(query.total);
+}
+#endif

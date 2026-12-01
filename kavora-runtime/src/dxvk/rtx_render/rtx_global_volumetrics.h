@@ -272,6 +272,7 @@ namespace dxvk {
     void invalidateVolumeField() { m_volumeNrcReset = true; }
 
     void dispatch(class RtxContext* ctx);
+    void bindVolumeNrcQuery(class RtxContext* ctx, uint32_t weightsBinding, uint32_t encodingBinding) const;
     // Prepares shared cloud lighting and publishes sky radiance, transmittance and opacity moments.
     void dispatchCloudSky(class RtxContext* ctx, const VolumeArgs& volume);
     Rc<DxvkImageView> getCloudLocalLight() const { return m_cloudLocalLight.view; }
@@ -316,8 +317,12 @@ namespace dxvk {
     float m_cloudWetness = 0;
     bool m_cloudHistoryValid = false;
 
-    Rc<DxvkBuffer> m_volumeNrcModels;
+    Rc<DxvkBuffer> m_volumeNrcSkyStats;
+    Rc<DxvkBuffer> m_volumeNrcFeatures;
+    Rc<DxvkBuffer> m_volumeNrcParameters;
+    Rc<DxvkBuffer> m_volumeNrcGradients;
     Rc<DxvkBuffer> m_volumeNrcWeights;
+    Resources::Resource m_volumeNrcEncoding;
     Resources::Resource m_filteredRadianceY;
     Resources::Resource m_filteredRadianceCoCg;
     bool m_volumeNrcReset = true;
