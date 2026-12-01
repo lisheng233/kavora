@@ -86,7 +86,8 @@ void storeGBufferOpticalSeeds(uvec2 pixel, uint packedFlags, bool viewModel, boo
         const float2 sampledWeight = float2(reflection.attenuation.x, transmission.attenuation.x);
         scale = float2(fresnel, 1.0f - fresnel) / max(sampledWeight, 1e-6f);
       }
-      water.zw = (asuint(scale) & ~kWaterEndpointBit) | (sampled ? kWaterSampledLobeBit : 0u);
+      const uint roughness = f32tof16(sampled ? waterLobeRoughness(waterMaterial.waterReflectionFootprint) : 0.0f);
+      water.zw = (f32tof16(min(scale, 65504.0f)) & ~kWaterEndpointBit) | (roughness << 16);
       WaterOpticsCurrent[pixel] = water;
     }
   }

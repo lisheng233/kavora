@@ -4,6 +4,16 @@ module ggx_sampling;
 
 import "rtx/utility/math_constants.slang";
 
+// Eto, Bounded VNDF Sampling for Smith-GGX Reflections, equation 5.
+public float calcBoundedVNDFLowerBoundScalar(float2 roughness, float3 view)
+{
+  const float a = saturate(min(roughness.x, roughness.y));
+  const float s = 1.0f + length(view.xy);
+  const float a2 = a * a;
+  const float s2 = s * s;
+  return (1.0f - a2) * s2 / (s2 + a2 * view.z * view.z);
+}
+
 // [Dupuy 2023, "Sampling Visible GGX Normals with Spherical Caps"]
 // Calculates a new direction based on the visible GGX normal distribution function for a given view direction using
 // the spherical cap method. Lower bound scalar parameter should only be set to 1 in typical use cases, intended to be
