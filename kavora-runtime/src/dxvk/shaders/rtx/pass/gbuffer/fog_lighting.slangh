@@ -17,18 +17,19 @@ ByteAddressBuffer FogWeights;
 layout(binding = GBUFFER_BINDING_VOLUME_NRC_ENCODING)
 Sampler3D<float2> FogEncoding;
 
-float3 resolveFogLighting(float3 position, float3 direction)
+float3 resolveFogLighting(float3 position, float3 direction, bool water)
 {
   const VolumeArgs volume = cb.volumeArgs;
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
-  float3 incident = sampleFogDirectLight<SceneAtmosphereFog, SceneAirVisibility>(volume, air, direction, position);
+  float3 incident = volume.air.enable
+    ? sampleFogDirectLight<SceneAtmosphereFog, SceneAirVisibility>(volume, air, direction, position, water) : float3(0);
   const float coverage = fogRadianceCoverage(volume, position);
-  const float4 phase = projectFogPhase(volume.volumetricFogAnisotropy, direction);
+  const float4 phase = projectFogPhase(water ? volume.waterAnisotropy : volume.volumetricFogAnisotropy, direction);
   if (coverage > 0.0f)
   {
     const SphericalHarmonic indirect = volumeNrcIncident(FogWeights, FogEncoding, volume, position);
     incident += coverage * indirect.evaluateHenyeyGreenstein(phase);
-    if (coverage < 1.0f)
+    if (!water && coverage < 1.0f)
     {
       // Beyond the cache this sky term is already integrated in the transfer.
       incident += (1.0f - coverage) * evaluateFogSky(phase);

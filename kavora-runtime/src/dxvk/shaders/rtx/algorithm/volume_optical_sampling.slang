@@ -34,3 +34,13 @@ public float nextOpticalRandom(inout uint state)
   const uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
   return float(((word >> 22u) ^ word) >> 9u) * 0x1.0p-23f;
 }
+
+// Channels with zero scattering do not constrain the proposal. The weight
+// already includes sigma_s, so callers can resolve its incident light later.
+public OpticalSample sampleWaterScattering(float3 extinction, float3 scattering, float length, float u)
+{
+  if (length <= 0 || !any(scattering > 0)) return {};
+  OpticalSample sample = sampleOpticalInterval(select(scattering > 0, extinction, floatMax), length, u);
+  sample.weight *= scattering;
+  return sample;
+}

@@ -135,17 +135,18 @@ VolumeNrcVertex volumeNrcContinuation(float3 position, inout RAB_RandomSamplerSt
   // Select the reflected endpoint or the intervening scattering integral.
   // The two estimators partition transport on this continuation ray.
   const VolumeArgs args = cb.volumeArgs;
-  vertex.scattered = args.enable && RAB_GetNextRandom(random) < 0.5f;
-  const float inverseChoice = args.enable ? 2.0f : 1.0f;
+  const bool canScatter = args.enable || args.waterScatters;
+  vertex.scattered = canScatter && RAB_GetNextRandom(random) < 0.5f;
+  const float inverseChoice = canScatter ? 2.0f : 1.0f;
   float sampleDistance;
+  float2 airRange = 0;
   if (vertex.scattered)
   {
     ray.tMax = hit.hasHit ? hit.hitDistance : ray.tMax;
-    float2 interval;
-    if (!SceneAtmosphereFog.interval(args, position, direction, ray.tMax, interval))
-    {
-      return vertex;
-    }
+    if (!SceneAtmosphereFog.interval(args, position, direction, ray.tMax, airRange)) airRange = 0;
+    // A water segment can lie outside the height fog, or exist with air fog disabled.
+    const float2 interval = args.waterScatters ? float2(0, ray.tMax) : airRange;
+    if (interval.y <= interval.x) return vertex;
     const float u = RAB_GetNextRandom(random);
     const float length = interval.y - interval.x;
     sampleDistance = interval.x + length * u * u;
@@ -193,7 +194,7 @@ VolumeNrcVertex volumeNrcContinuation(float3 position, inout RAB_RandomSamplerSt
       vertex.medium = medium;
       const float3 scattering = isWaterMedium(medium, cb.waterMediumMaterialIndex)
         ? args.waterScattering
-        : (medium == SURFACE_INDEX_INVALID
+        : (medium == SURFACE_INDEX_INVALID && sampleDistance >= airRange.x && sampleDistance < airRange.y
           ? SceneAtmosphereFog.sampleMedium(args, vertex.position, vertex.position, 0).scattering : float3(0));
       vertex.throughput *= scattering;
     }
@@ -247,11 +248,12 @@ VolumeNrcObservation volumeNrcTraceTarget(float3 position, Texture2D<float4> sky
       // In the trained domain the previous network supplies the full
       // non-celestial continuation. The next light proposal adds the beam
       // that the cache excludes at each query point.
-      if (vertex.scattered && vertex.medium == SURFACE_INDEX_INVALID &&
-          allowBootstrap && fogRadianceContains(cb.volumeArgs, vertex.position))
+      if (vertex.scattered && allowBootstrap && fogRadianceContains(cb.volumeArgs, vertex.position))
       {
         const SphericalHarmonic incident = volumeNrcIncident(weights, encoding, cb.volumeArgs, vertex.position);
-        const float3 value = incident.evaluateHenyeyGreenstein(vertex.direction, cb.volumeArgs.volumetricFogAnisotropy);
+        const float g = isWaterMedium(vertex.medium, cb.waterMediumMaterialIndex)
+          ? cb.volumeArgs.waterAnisotropy : cb.volumeArgs.volumetricFogAnisotropy;
+        const float3 value = incident.evaluateHenyeyGreenstein(vertex.direction, g);
         radiance.addRadiance(vertex.throughput * value, vertex.direction);
         learnedVolumeTail = true;
       }

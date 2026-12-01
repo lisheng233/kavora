@@ -9,66 +9,19 @@ import "rtx/algorithm/volume_optical_sampling.slang";
 
 // Sample a homogeneous water segment in optical depth. The profile controls
 // scattering, while the material adds its own absorption to the same segment.
-float4 sampleWaterInscatter(Ray ray, uint medium, float3 extinction, float u, SamplerState airSampler)
-{
-  const float3 scattering = cb.volumeArgs.waterScattering;
-  if (!any(scattering > 0) || ray.tMax <= 0)
-  {
-    return 0;
-  }
-
-  // Channels without scattering carry no source and do not determine the PDF.
-  const OpticalSample sample = sampleOpticalInterval(select(scattering > 0, extinction, floatMax), ray.tMax, u);
-  const float3 position = ray.origin + ray.direction * sample.distance;
-  const float g = cb.volumeArgs.waterAnisotropy;
-  float3 incident = phaseWeightedVolumeRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg,
-    cb.volumeArgs, position, ray.direction, g);
-  const AirArgs air = cb.volumeArgs.air;
-  if (air.enable)
-  {
-    const AirTables tables = sceneAirTables(air, airSampler);
-    [unroll]
-    for (uint light = 0; light < 2; light++)
-    {
-      const AirLight celestial = air.lights[light];
-      if (!any(celestial.irradiance > 0))
-      {
-        continue;
-      }
-      const float3 irradiance = celestialIrradiance(air, tables, celestial, position);
-      if (!any(irradiance > 0))
-      {
-        continue;
-      }
-      Ray shadow = rayCreateEmpty();
-      shadow.origin = position;
-      shadow.direction = celestial.directionToLight;
-      shadow.tMax = floatMax;
-      uint shadowMedium = medium;
-      const float3 visible = volumePathVisibility<true>(shadow, shadow.tMax, shadowMedium);
-      if (any(visible > 0))
-      {
-        const float cloud = SceneAirVisibility.cloudTransmission(light, position, shadow.direction);
-        const float phase = evalHenyeyGreensteinPhaseFunction(g, dot(ray.direction, shadow.direction));
-        incident += irradiance * visible * (cloud * phase);
-      }
-    }
-  }
-  return float4(scattering * sample.weight * incident, sample.distance);
-}
-
-AtmosphereSegment waterTransfer(float distance, float3 extinction, float4 sample)
-{
-  return { sample.w <= distance ? sample.xyz : float3(0), volumeTransmittance(extinction, distance), float3(0) };
-}
-
 AtmosphereSegment integrateWaterSegment(float3 origin, float3 direction, float distance, uint medium,
   float u, SamplerState airSampler)
 {
-  Ray ray = rayCreateEmpty();
-  ray.origin = origin;
-  ray.direction = direction;
-  ray.tMax = distance;
+  const VolumeArgs volume = cb.volumeArgs;
   const float3 extinction = materialMediumExtinction(medium);
-  return waterTransfer(distance, extinction, sampleWaterInscatter(ray, medium, extinction, u, airSampler));
+  const OpticalSample sample = sampleWaterScattering(extinction, volume.waterScattering, distance, u);
+  const float3 position = origin + direction * sample.distance;
+  float3 incident = phaseWeightedVolumeRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg,
+    volume, position, direction, volume.waterAnisotropy);
+  if (volume.air.enable)
+  {
+    incident += sampleFogDirectLight<SceneAtmosphereFog, SceneAirVisibility>(volume,
+      sceneAirTables(volume.air, airSampler), direction, position, true);
+  }
+  return {sample.weight * incident, volumeTransmittance(extinction, distance), float3(0)};
 }

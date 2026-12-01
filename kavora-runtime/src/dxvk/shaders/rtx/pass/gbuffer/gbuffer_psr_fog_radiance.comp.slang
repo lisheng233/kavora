@@ -22,7 +22,7 @@ void main(uint2 pixel : SV_DispatchThreadID)
     return;
   }
   const float3 direction = snorm2x16ToSphereDirection(query.direction);
-  const float3 radiance = (query.total * query.weight) * resolveFogLighting(query.position, direction);
+  const float3 radiance = (query.total * query.weight) * resolveFogLighting(query.position, direction, query.water);
   SharedRadianceRG[pixel] += radiance.rg;
   SharedRadianceB[pixel] += radiance.b;
 }

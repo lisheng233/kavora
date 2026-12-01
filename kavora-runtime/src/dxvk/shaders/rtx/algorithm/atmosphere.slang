@@ -248,7 +248,7 @@ struct AtmosphereDirectProposal
 };
 
 public float3 sampleFogDirectLight<Fog : IAtmosphereFog, Visibility : IAirLightVisibility>(
-  VolumeArgs args, AirTables airTables, float3 direction, float3 position)
+  VolumeArgs args, AirTables airTables, float3 direction, float3 position, bool water = false)
 {
   float3 result = 0;
   [unroll]
@@ -265,13 +265,14 @@ public float3 sampleFogDirectLight<Fog : IAtmosphereFog, Visibility : IAirLightV
       continue;
     }
     const float3 visible = Visibility.directFogTransmission(args.air, light, position,
-      Fog.transmittance(args, position, celestial.directionToLight, floatMax));
+      Fog.transmittance(args, position, celestial.directionToLight, floatMax), water);
     if (any(visible > 0))
     {
       const float cloud = Visibility.cloudTransmission(light, position, celestial.directionToLight);
       if (cloud > 0)
       {
-        const float phase = fogPhase(args.volumetricFogAnisotropy, dot(direction, celestial.directionToLight));
+        const float phase = fogPhase(water ? args.waterAnisotropy : args.volumetricFogAnisotropy,
+          dot(direction, celestial.directionToLight));
         result += (phase * cloud) * visible * irradiance;
       }
     }

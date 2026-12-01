@@ -8,11 +8,12 @@
 void main(uint2 column : SV_DispatchThreadID)
 {
   const uint stride = hazeColumnStride();
-  if (any(column >= columnExtent(stride)) || cb.startInMediumMaterialIndex != SURFACE_INDEX_INVALID)
+  if (any(column >= columnExtent(stride)))
   {
     return;
   }
-  const uint base = hazeColumnOffset(column);
+  const bool water = cb.startInMediumMaterialIndex != SURFACE_INDEX_INVALID;
+  const uint base = hazeColumnOffset(column, water);
   const FogScatterSample sample = loadHazeScatterQuery(base);
   if (!any(sample.weight > 0))
   {
@@ -20,7 +21,7 @@ void main(uint2 column : SV_DispatchThreadID)
   }
   const Ray ray = hazeColumnCameraRay(column, stride);
   const float3 position = ray.origin + ray.direction * sample.distance;
-  const float3 radiance = sample.weight * resolveFogLighting(position, ray.direction);
+  const float3 radiance = sample.weight * resolveFogLighting(position, ray.direction, water);
   // This slot changes from a query weight to a resolved radiance at the same depth.
   storeHazeScatterQuery(base, { radiance, sample.distance });
 }

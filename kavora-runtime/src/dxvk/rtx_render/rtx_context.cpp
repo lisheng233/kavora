@@ -1336,6 +1336,9 @@ namespace dxvk {
     constants.volumeArgs.hasTranslucentGeometry = getSceneManager().hasTranslucentSurfaces();
     constants.startInMediumMaterialIndex = getSceneManager().getStartInMediumMaterialIndex();
     constants.waterMediumMaterialIndex = getSceneManager().getWaterMediumMaterialIndex();
+    const auto& scattering = constants.volumeArgs.waterScattering;
+    constants.volumeArgs.waterScatters = constants.waterMediumMaterialIndex != SURFACE_INDEX_INVALID
+      && std::max({ scattering.x, scattering.y, scattering.z }) > 0.0f;
     OpaqueMaterialOptions::fillShaderParams(constants.opaqueMaterialArgs);
     TranslucentMaterialOptions::fillShaderParams(constants.translucentMaterialArgs);
     ViewDistanceOptions::fillShaderParams(constants.viewDistanceArgs, RtxOptions::getMeterToWorldUnitScale());

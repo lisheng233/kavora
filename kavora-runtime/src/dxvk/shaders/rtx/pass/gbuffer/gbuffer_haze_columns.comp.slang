@@ -7,9 +7,7 @@ import "rtx/concept/surface_material/translucent_medium.slang";
 #include "rtx/pass/common_bindings.slangh"
 #include "rtx/concept/ray/ray.slangh"
 #include "rtx/algorithm/scene_air.slangh"
-#define AIR_SHADOW_HAS_GEOMETRY
 #include "rtx/algorithm/scene_air_shadow.slangh"
-#undef AIR_SHADOW_HAS_GEOMETRY
 #include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
 #include "rtx/utility/brdf.slangh"
 #include "rtx/utility/noise.slangh"
@@ -17,14 +15,11 @@ import "rtx/concept/surface_material/translucent_medium.slang";
 
 layout(binding = GBUFFER_BINDING_LINEAR_WRAP_SAMPLER)
 SamplerState LinearWrapSampler;
-layout(binding = GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_Y_INPUT)
-Sampler3D<float4> VolumeFilteredRadianceY;
-layout(binding = GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT)
-Sampler3D<float2> VolumeFilteredRadianceCoCg;
 
 #include "rtx/pass/gbuffer/primary_haze_cache.slangh"
 #include "rtx/algorithm/fog_sky.slangh"
-#include "rtx/algorithm/water_volume.slangh"
+#include "rtx/algorithm/material_medium.slangh"
+import "rtx/algorithm/volume_optical_sampling.slang";
 
 float2 hazeSceneDepths(uint2 begin, uint2 end, out bool sky)
 {
@@ -68,14 +63,6 @@ void sortHazeDepths(inout float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS], float end
       depths[i] = near;
     }
   }
-}
-
-void integrateWaterColumn(uint2 column, Ray ray, uint medium, float2 scene, bool sky, float u)
-{
-  ray.tMax = sky ? floatMax : scene.y;
-  const float3 extinction = materialMediumExtinction(medium);
-  const float4 sample = sampleWaterInscatter(ray, medium, extinction, u, LinearWrapSampler);
-  storeHazeScatterQuery(hazeColumnOffset(column, true), { sample.xyz, sample.w });
 }
 
 void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky, VolumeArgs volume)
@@ -140,7 +127,9 @@ void main(uint2 column : SV_DispatchThreadID)
   {
     if (isWaterMedium(medium, cb.waterMediumMaterialIndex) && any(cb.volumeArgs.waterScattering > 0))
     {
-      integrateWaterColumn(column, cameraRay, medium, scene, sky, u);
+      const OpticalSample sample = sampleWaterScattering(materialMediumExtinction(medium),
+        cb.volumeArgs.waterScattering, sky ? floatMax : scene.y, u);
+      storeHazeScatterQuery(hazeColumnOffset(column, true), { sample.weight, sample.distance });
     }
     return;
   }

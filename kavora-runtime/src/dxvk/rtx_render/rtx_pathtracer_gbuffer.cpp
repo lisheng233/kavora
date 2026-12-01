@@ -641,7 +641,8 @@ namespace dxvk {
       ? hazeColumns * GBUFFER_HAZE_COLUMN_WORDS : 0;
     const VkDeviceSize primaryWords = pixels * (GBUFFER_PRIMARY_INTERSECTION_WORDS + GBUFFER_PRIMARY_ATMOSPHERE_WORDS)
       + std::max(pixels * GBUFFER_PRIMARY_TAIL_WORDS, atmosphereWords);
-    const VkDeviceSize psrWords = pixels * (GBUFFER_PSR_STATE_WORDS + (volume.enable ? GBUFFER_PSR_FOG_QUERY_WORDS : 0));
+    const VkDeviceSize psrWords = pixels * (GBUFFER_PSR_STATE_WORDS
+      + (volume.enable || volume.waterScatters ? GBUFFER_PSR_FOG_QUERY_WORDS : 0));
     ensureBuffer(m_pathStorage, std::max(psrWords, primaryWords) * sizeof(uint32_t),
       "GBuffer path storage", false);
     const VkDeviceSize queueBytes = (pixels + GBUFFER_PSR_QUEUE_HEADER_WORDS) * sizeof(uint32_t);
@@ -1015,7 +1016,9 @@ namespace dxvk {
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getGbufferHazeColumnsComputeShader());
         ctx->dispatch(hazeGroups.width, hazeGroups.height, hazeGroups.depth);
       }
-      if (volume.enable && args.startInMediumMaterialIndex == SURFACE_INDEX_INVALID) {
+      const bool resolveScattering = args.startInMediumMaterialIndex == SURFACE_INDEX_INVALID ? volume.enable
+        : volume.waterScatters && args.startInMediumMaterialIndex == args.waterMediumMaterialIndex;
+      if (resolveScattering) {
         ScopedGpuProfileZone(ctx, "Resolve Haze Radiance");
         globalVolumetrics.bindVolumeNrcQuery(ctx, GBUFFER_BINDING_VOLUME_NRC_WEIGHTS, GBUFFER_BINDING_VOLUME_NRC_ENCODING);
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, GbufferHazeRadianceShader::getShader());
@@ -1080,7 +1083,7 @@ namespace dxvk {
       ctx->setFramePassStage(RtxFramePassStage::PSR);
       const uint32_t queueWords = uint32_t(m_pathQueues->info().size / (2 * sizeof(uint32_t)));
       ctx->bindResourceBuffer(GBUFFER_BINDING_PATH_STORAGE, DxvkBufferSlice(m_pathStorage, 0, m_pathStorage->info().size));
-      if (volume.enable) {
+      if (volume.enable || volume.waterScatters) {
         const VkDeviceSize pixels = VkDeviceSize(rayDims.width) * rayDims.height;
         ctx->clearBuffer(m_pathStorage, pixels * GBUFFER_PSR_STATE_WORDS * sizeof(uint32_t),
           pixels * GBUFFER_PSR_FOG_QUERY_WORDS * sizeof(uint32_t), 0);
@@ -1129,7 +1132,7 @@ namespace dxvk {
           }
         });
       }
-      if (volume.enable) {
+      if (volume.enable || volume.waterScatters) {
         ScopedGpuProfileZone(ctx, "Resolve PSR Fog Radiance");
         globalVolumetrics.bindVolumeNrcQuery(ctx, GBUFFER_BINDING_VOLUME_NRC_WEIGHTS, GBUFFER_BINDING_VOLUME_NRC_ENCODING);
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, GbufferPsrFogRadianceShader::getShader());

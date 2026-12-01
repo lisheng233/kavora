@@ -21,7 +21,8 @@ SamplerCube<float3> SkyProbe;
 #include "rtx/pass/gbuffer/atmosphere_call.slangh"
 import "rtx/algorithm/atmosphere.slang";
 #include "rtx/algorithm/scene_atmosphere.slangh"
-#include "rtx/algorithm/water_volume.slangh"
+import "rtx/algorithm/volume_optical_sampling.slang";
+#include "rtx/algorithm/material_medium.slangh"
 
 [shader("callable")]
 void main(inout AtmosphereCallData data)
@@ -31,7 +32,11 @@ void main(inout AtmosphereCallData data)
   if (data.medium != SURFACE_INDEX_INVALID)
   {
     const float u = volumeLightingSampleOffset(data.cameraPixel, cb.frameIdx);
-    segment = integrateWaterSegment(data.origin, data.direction, data.distance, data.medium, u, LinearWrapSampler);
+    const float3 extinction = materialMediumExtinction(data.medium);
+    const OpticalSample sample = sampleWaterScattering(extinction, cb.volumeArgs.waterScattering, data.distance, u);
+    fog = { sample.weight, sample.distance };
+    segment = emptyAtmosphereSegment();
+    segment.transmittance = volumeTransmittance(extinction, data.distance);
   }
   else
   {

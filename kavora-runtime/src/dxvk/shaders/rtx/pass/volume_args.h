@@ -86,7 +86,7 @@ VOLUME_PARAMETER struct VolumeArgs {
   VOLUME_PARAMETER vec3 waterExtinction;
   VOLUME_PARAMETER float waterAnisotropy;
   VOLUME_PARAMETER vec3 waterScattering;
-  VOLUME_PARAMETER uint paddingWaterVolume;
+  VOLUME_PARAMETER uint waterScatters;
 };
 
 #undef VOLUME_PARAMETER

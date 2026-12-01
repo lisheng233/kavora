@@ -12,6 +12,7 @@ struct PsrFogQuery
   uint direction;
   float3 weight;
   float total;
+  bool water;
 };
 
 uint psrFogQueryOffset(uint pixel)
@@ -24,7 +25,9 @@ PsrFogQuery loadPsrFogQuery(uint pixel)
 {
   const uint offset = psrFogQueryOffset(pixel);
   PsrFogQuery result = {};
-  result.total = asfloat(PathStorage[offset + 7]);
+  const uint packed = PathStorage[offset + 7];
+  result.water = (packed >> 31) != 0;
+  result.total = asfloat(packed & 0x7fffffffu);
   if (result.total > 0)
   {
     result.position = asfloat(uint3(PathStorage[offset], PathStorage[offset + 1], PathStorage[offset + 2]));
@@ -40,7 +43,7 @@ static float3 psrFogPrefix;
 static uint psrFogRng;
 static bool psrFogChanged;
 
-void collectPsrFogSample(float3 origin, float3 direction, FogScatterSample sample, float3 segmentPrefix)
+void collectPsrFogSample(float3 origin, float3 direction, FogScatterSample sample, float3 segmentPrefix, bool water)
 {
   const float3 weight = sample.weight * segmentPrefix * psrFogPrefix;
   const float key = max(weight.x, max(weight.y, weight.z));
@@ -52,6 +55,7 @@ void collectPsrFogSample(float3 origin, float3 direction, FogScatterSample sampl
       psrFogQuery.position = origin + direction * sample.distance;
       psrFogQuery.direction = sphereDirectionToSnorm2x16(direction);
       psrFogQuery.weight = weight / key;
+      psrFogQuery.water = water;
     }
     psrFogChanged = true;
   }
@@ -67,6 +71,6 @@ void storePsrFogQuery(uint pixel, PsrFogQuery query)
   PathStorage[offset + 4] = asuint(query.weight.x);
   PathStorage[offset + 5] = asuint(query.weight.y);
   PathStorage[offset + 6] = asuint(query.weight.z);
-  PathStorage[offset + 7] = asuint(query.total);
+  PathStorage[offset + 7] = asuint(query.total) | (uint(query.water) << 31);
 }
 #endif

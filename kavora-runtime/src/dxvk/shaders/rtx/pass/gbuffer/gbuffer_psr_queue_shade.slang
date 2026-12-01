@@ -142,7 +142,7 @@ void main()
   resolveVertexUnorderedRng = createRNG(pixel, cb.frameIdx);
   resolveVertexUnorderedRng.seed = seed;
   ++state.bounceIteration;
-  psrFogQuery = cb.volumeArgs.enable ? loadPsrFogQuery(pixelIndex) : PsrFogQuery();
+  psrFogQuery = (cb.volumeArgs.enable || cb.volumeArgs.waterScatters) ? loadPsrFogQuery(pixelIndex) : PsrFogQuery();
   psrFogRng = seed ^ (uint(state.bounceIteration) * 0x9e3779b9u) ^ 0xA82D34A0u;
   psrFogChanged = false;
   state.continuePSRResolving = false;

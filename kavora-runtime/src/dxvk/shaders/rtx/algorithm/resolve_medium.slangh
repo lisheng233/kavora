@@ -75,7 +75,8 @@ float3 resolveAtmosphere(float3 origin, float3 direction, float distance, uint v
   data.cameraPixel = getDispatchRaysIndex().xy;
   CallShader(0, data);
   const AtmosphereSegment segment = { data.radiance, data.transmittance, data.cloudMoments };
-  collectPsrFogSample(origin, direction, { data.fogScatterWeight, data.fogScatterDistance }, attenuation);
+  collectPsrFogSample(origin, direction, { data.fogScatterWeight, data.fogScatterDistance }, attenuation,
+    mediumState != SURFACE_INDEX_INVALID);
 #else
   AtmosphereSegment segment;
   if (mediumState != SURFACE_INDEX_INVALID)
