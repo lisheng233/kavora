@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: MIT */
+#pragma once
+
+#include "rtx/utility/noise.slangh"
+
+struct CloudCameraSamples
+{
+  uint seed;
+  float scramble;
+
+  __init(uint2 pixel, uint frame)
+  {
+    RNG rng = createRNGStream(pixel, frame, RNGStream::CloudScattering);
+    seed = uintHash(uint3(pixel, frame + 0x42e095dfu));
+    scramble = getNextSampleBlueNoise(rng);
+  }
+};

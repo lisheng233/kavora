@@ -19,7 +19,7 @@ ConstantBuffer<GbufferPushConstants> push;
 #include "rtx/pass/gbuffer/primary_haze_cache.slangh"
 #include "rtx/algorithm/environment_radiance.slangh"
 #include "rtx/algorithm/scene_cloud_lighting.slangh"
-#include "rtx/utility/noise.slangh"
+#include "rtx/algorithm/cloud_camera_samples.slangh"
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -43,13 +43,11 @@ void main(uint2 invocation : SV_DispatchThreadID)
   const AirTables air = sceneAirTables(cb.volumeArgs.air, LinearWrapSampler);
   const CloudLightingCache light = sceneCloudLightingCache();
   AtmosphereSegment transfer;
-  if (cb.enableDLSSRR && cb.volumeArgs.clouds.enable)
+  if (cb.enableDLSSRR && ray.hasCloud)
   {
-    RNG rng = createRNGStream(pixel, cb.frameIdx, RNGStream::CloudScattering);
-    const float scramble = ray.hasCloud ? getNextSampleBlueNoise(rng) : 0.0f;
-    const uint seed = uintHash(uint3(pixel, cb.frameIdx + 0x42e095dfu));
+    const CloudCameraSamples samples = CloudCameraSamples(pixel, cb.frameIdx);
     transfer = integrateAtmosphereWithHaze<CachedAtmosphereHaze, true>(cb.volumeArgs, haze, sampleOffset,
-      CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, light, ray, 0, endpoint, ambient, air, seed, scramble);
+      CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, light, ray, 0, endpoint, ambient, air, samples.seed, samples.scramble);
   }
   else
   {

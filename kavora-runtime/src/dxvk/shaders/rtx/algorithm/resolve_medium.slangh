@@ -60,11 +60,17 @@ float3 resolveAtmosphere(float3 origin, float3 direction, float distance, uint v
   data.mediumExtinction = mediumExtinction;
   data.allowFarTail = mediumState == SURFACE_INDEX_INVALID;
   data.cloudAngularFootprint = cloudAngularFootprint;
+  data.cameraPixel = getDispatchRaysIndex().xy;
   CallShader(0, data);
   const AtmosphereSegment segment = { data.radiance, data.transmittance, data.cloudMoments };
 #else
+#if defined(RESOLVER_PRECOMPUTED_PRIMARY_ATMOSPHERE) && GBUFFER_FEATURE_DLSSRR
+  const AtmosphereSegment segment = resolveSceneAtmosphere<true>(origin, direction, distance, volumeHint,
+    mediumExtinction, mediumState == SURFACE_INDEX_INVALID, cloudAngularFootprint, getDispatchRaysIndex().xy);
+#else
   const AtmosphereSegment segment = resolveSceneAtmosphere(origin, direction, distance, volumeHint,
     mediumExtinction, mediumState == SURFACE_INDEX_INVALID, cloudAngularFootprint);
+#endif
 #endif
   radiance += attenuation * segment.radiance;
   attenuation *= segment.transmittance;
