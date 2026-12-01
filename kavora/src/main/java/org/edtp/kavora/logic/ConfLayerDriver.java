@@ -145,6 +145,12 @@ public final class ConfLayerDriver {
     private static final float ZONE_BLEND_THRESHOLD = 0.01f;
     private static final float PLAYER_FOG_PRIORITY = 19000f;
     private static final float UNDERWATER_PRIORITY = 20000f;
+    private static final Map<String, String> WATER_VOLUME_KEYS = Map.of(
+            "enable", "waterVolumeEnabled",
+            "transmittanceColor", "waterTransmittanceColor",
+            "transmittanceMeasurementDistanceMeters", "waterTransmittanceMeasurementDistanceMeters",
+            "singleScatteringAlbedo", "waterSingleScatteringAlbedo",
+            "anisotropy", "waterAnisotropy");
     private static final LayerSpec PLAYER_UNDERWATER_FOG = new LayerSpec(
             LogicChannels.UNDERWATER, "fog-underwater", UNDERWATER_PRIORITY + 1f, 0.5f, false, LayerSource.PLAYER);
     // World profiles sit just above their mod counterparts, so a map's file
@@ -488,7 +494,9 @@ public final class ConfLayerDriver {
     }
 
     public Properties underwaterFogDefaults() {
-        return readFogDefaults("confs/water.conf");
+        Properties defaults = new Properties();
+        defaults.putAll(waterVolumeOptions(readFogDefaults("confs/water.conf")));
+        return defaults;
     }
 
     public int weatherVisibility(WeatherVisibility weather) {
@@ -518,12 +526,32 @@ public final class ConfLayerDriver {
     }
 
     private long acquireAuthoredLayer(LayerSpec spec, Path path, int visibility) throws IOException {
+        if (spec.name().equals(LogicChannels.UNDERWATER) && Files.isRegularFile(path)) {
+            Properties authored = new Properties();
+            try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+                authored.load(reader);
+            }
+            var optics = waterVolumeOptions(authored);
+            if (!authored.stringPropertyNames().equals(optics.keySet())) {
+                return acquireFogProfile(spec, optics);
+            }
+        }
         if (visibility == 0) return configLayerApi.acquireConfigLayer(path.toString(), spec.priority(), spec.blendThreshold());
         Properties authored = new Properties();
         try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
             authored.load(reader);
         }
         return acquireFogProfile(spec, WeatherVisibility.calibrated(authored, visibility));
+    }
+
+    private static Map<String, String> waterVolumeOptions(Properties authored) {
+        Map<String, String> optics = new LinkedHashMap<>();
+        WATER_VOLUME_KEYS.forEach((previous, current) -> {
+            String key = "rtx.volumetrics." + current;
+            String value = authored.getProperty(key, authored.getProperty("rtx.volumetrics." + previous));
+            if (value != null) optics.put(key, value);
+        });
+        return optics;
     }
 
     private Properties readFogDefaults(String confPath) {

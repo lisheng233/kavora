@@ -652,6 +652,24 @@ class ConfLayerDriverTest {
     }
 
     @Test
+    void legacyWaterProfileCannotOverrideAtmosphericFog(@TempDir Path gameDir) throws IOException {
+        Path authored = gameDir.resolve("rtx-remix/mods/minecraft-logic/confs/water.conf");
+        Files.createDirectories(authored.getParent());
+        Files.writeString(authored, "rtx.volumetrics.enable = True\n"
+                + "rtx.volumetrics.transmittanceMeasurementDistanceMeters = 27\n"
+                + "rtx.volumetrics.enableAtmosphere = false\n");
+
+        var api = new FakeConfigLayerApi();
+        var driver = new ConfLayerDriver();
+        assertTrue(driver.acquireAll(api, gameDir));
+        String distance = "rtx.volumetrics.waterTransmittanceMeasurementDistanceMeters";
+        assertEquals("27", driver.underwaterFogDefaults().getProperty(distance));
+        assertTrue(api.waterLayer.contains(distance + " = 27"));
+        assertFalse(api.waterLayer.contains("rtx.volumetrics.enable"));
+        assertFalse(api.waterLayer.contains("rtx.volumetrics.transmittanceMeasurementDistanceMeters"));
+    }
+
+    @Test
     void weatherVisibilitySetsContrastWithoutChangingAuthoredTint() {
         var authored = new Properties();
         authored.setProperty(WeatherVisibility.COLOR, "0.95, 0.97, 0.99");
@@ -711,10 +729,18 @@ class ConfLayerDriverTest {
         private long nextHandle = 1L;
         boolean failDusk;
         boolean failWater;
+        String waterLayer;
 
         @Override
         public long acquireConfigLayer(String path, float priority, float blendThreshold) {
             String normalized = path.replace('\\', '/');
+            if (Path.of(path).getFileName().toString().startsWith("kavora-water.conf-")) {
+                try {
+                    waterLayer = Files.readString(Path.of(path));
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
             if (failDusk && normalized.endsWith("confs/time/dusk.conf")) {
                 throw new RemixException("simulated dusk acquire failure");
             }
