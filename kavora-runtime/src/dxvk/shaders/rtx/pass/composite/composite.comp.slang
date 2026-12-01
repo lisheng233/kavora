@@ -446,7 +446,7 @@ void applyAlphaBlendForeground(
         const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance() : float3(0);
         const float3 exterior = cb.volumeArgs.air.enable ? CloudAmbientInput.Load(int3(kExteriorAmbientTexel, 0, 0)).rgb : float3(0);
         const AirTables air = { AirTransmittanceInput, AirScatteringInput, AirLinearSampler, exterior };
-        prepareDirectFog<SceneAtmosphereFog, SceneAirVisibility>(cb.volumeArgs, air, ray, surface.hitT);
+        prepareDirectFog<SceneAtmosphereFog, SceneAirVisibility>(cb.volumeArgs, air, ray, surface.hitT, false);
         AtmosphereSegment atmosphere = integrateAtmosphereRange<SceneAtmosphereFog, SceneAirVisibility>(cb.volumeArgs, VolumeFilteredRadianceY,
           VolumeFilteredRadianceCoCg,
           CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, sceneCloudLightingCache(), ray, 0, surface.hitT, ambient, air);

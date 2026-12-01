@@ -287,10 +287,10 @@ float3 evaluateFogDirectSample<Fog : IAtmosphereFog, Visibility : IAirLightVisib
   return result;
 }
 
-// Prepare and shade two optically weighted fog samples on the whole ray. The
-// density traversal uses the exact prefix attenuation at each selected depth.
+// One optically weighted sample is sufficient for camera radiance with RR.
+// Other consumers use two strata of the same whole-ray proposal.
 public void prepareDirectFog<Fog : IAtmosphereFog, Visibility : IAirLightVisibility>(
-  VolumeArgs args, AirTables airTables, inout AtmosphereRay ray, float endpoint)
+  VolumeArgs args, AirTables airTables, inout AtmosphereRay ray, float endpoint, bool reconstructCameraRadiance)
 {
   ray.sampleDirectFog = true;
   const float fogScale = max(0.25f, 0.125f / max(max(args.attenuationCoefficient.x,
@@ -300,16 +300,18 @@ public void prepareDirectFog<Fog : IAtmosphereFog, Visibility : IAirLightVisibil
   {
     return;
   }
+  const uint count = reconstructCameraRadiance ? 1u : 2u;
+  const float inverseCount = rcp(float(count));
   [loop]
-  for (uint i = 0; i < 2; i++)
+  for (uint i = 0; i < count; i++)
   {
-    const float u = 0.5f * (float(i) + ray.lightingSampleOffset);
+    const float u = inverseCount * (float(i) + ray.lightingSampleOffset);
     const float distance = fog.sample(u);
     const float pdf = fog.pdf(distance);
     if (pdf > 0)
     {
       const float3 radiance = evaluateFogDirectSample<Fog, Visibility>(args, airTables, ray, distance);
-      ray.directLighting[i] = float4(0.5f * radiance / pdf, distance);
+      ray.directLighting[i] = float4(inverseCount * radiance / pdf, distance);
     }
   }
 }
@@ -388,32 +390,35 @@ struct FogScatterEstimate
   }
 };
 
+struct HazeRayGrid
+{
+  FogTransportGrid fog;
+  AirRayGrid air;
+  AirOpticalDepthRay airOpticalDepth;
+  float2 fogRadianceSupport;
+  float3 fogAmbient;
+};
+
 // Air and fog share the view transmittance. The celestial geometry integral
 // resolves shadow boundaries independently from the smooth lighting samples.
 AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosphereFogRadiance, Visibility : IAirLightVisibility>(VolumeArgs args,
-  FogRadiance fogRadiance, AtmosphereRay ray, float rangeBegin, float rangeEnd, AirTables airTables)
+  FogRadiance fogRadiance, HazeRayGrid grid, AtmosphereRay ray, float rangeBegin, float rangeEnd, AirTables airTables)
 {
   AtmosphereSegment result = emptyAtmosphereSegment();
   const float3 origin = ray.origin;
   const float3 direction = ray.direction;
   FogScatterEstimate fogEstimate = {};
   uint fogRng = asuint(ray.lightingSampleOffset) ^ asuint(rangeBegin);
-  const float2 fog = ray.fogInterval;
-  const float2 cache = fog.y > fog.x ? fogRadiance.support(args, origin, direction) : float2(0);
-  const float3 fogAmbient = fogRadiance.ambient(args);
-  const FogTransportGrid fogGrid = FogTransportGrid(fog, args.air.worldToKilometers);
-  const AirRayGrid airGrid = { ray.airInterval };
+  const FogTransportGrid fogGrid = grid.fog;
+  const AirRayGrid airGrid = grid.air;
+  const float2 fog = fogGrid.range;
+  const float2 cache = grid.fogRadianceSupport;
   const float limit = min(rangeEnd, max(fog.y, airGrid.interval.y));
-  AirOpticalDepthRay airOptics = {};
+  const AirOpticalDepthRay airOptics = grid.airOpticalDepth;
   float3 previousAirDepth = 0;
-  const float airEnd = min(limit, airGrid.interval.y);
-  if (airEnd > max(rangeBegin, airGrid.interval.x))
+  if (rangeBegin > airGrid.interval.x && rangeBegin < min(limit, airGrid.interval.y))
   {
-    airOptics = createAirOpticalDepthRay(args.air, airTables, origin, direction, float2(ray.airInterval.x, airEnd));
-    if (rangeBegin > airGrid.interval.x)
-    {
-      previousAirDepth = airOptics.prefix(args.air, airTables, direction, rangeBegin);
-    }
+    previousAirDepth = airOptics.prefix(args.air, airTables, direction, rangeBegin);
   }
   float previousEnd = rangeBegin;
 
@@ -495,7 +500,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
       float3 incoming = airMedium.diffuseSource * airDensityCorrection * integral;
       if (scatteringFog)
       {
-        incoming += fogMedium.scattering * integral * fogAmbient;
+        incoming += fogMedium.scattering * integral * grid.fogAmbient;
         const float2 supported = float2(max(previous, cache.x), min(next, cache.y));
         if (supported.y > supported.x)
         {
@@ -603,15 +608,28 @@ public interface IAtmosphereHaze
 public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmosphereFogRadiance, Visibility : IAirLightVisibility> : IAtmosphereHaze
 {
   FogRadiance fogRadiance;
+  HazeRayGrid grid;
 
-  public __init(FogRadiance fogRadiance)
+  public __init(FogRadiance fogRadiance, VolumeArgs args, AtmosphereRay ray, float endpoint, AirTables airTables)
   {
     this.fogRadiance = fogRadiance;
+    grid.fog = FogTransportGrid(ray.fogInterval, args.air.worldToKilometers);
+    grid.air = { ray.airInterval };
+    grid.fogRadianceSupport = ray.fogInterval.y > ray.fogInterval.x
+      ? fogRadiance.support(args, ray.origin, ray.direction) : float2(0);
+    grid.fogAmbient = fogRadiance.ambient(args);
+    const float airEnd = min(endpoint, ray.airInterval.y);
+    grid.airOpticalDepth = {};
+    if (airEnd > ray.airInterval.x)
+    {
+      grid.airOpticalDepth = createAirOpticalDepthRay(args.air, airTables, ray.origin, ray.direction,
+        float2(ray.airInterval.x, airEnd));
+    }
   }
 
   public AtmosphereSegment range(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables)
   {
-    return integrateHazeRange<Fog, FogRadiance, Visibility>(args, fogRadiance, ray, begin, end, airTables);
+    return integrateHazeRange<Fog, FogRadiance, Visibility>(args, fogRadiance, grid, ray, begin, end, airTables);
   }
 };
 
@@ -682,7 +700,7 @@ public AtmosphereSegment integrateAtmosphereRange<Fog : IAtmosphereFog, FogRadia
   AtmosphereRay ray, float rangeBegin, float rangeEnd, float3 cloudAmbient, AirTables airTables)
 {
   return integrateAtmosphereWithHaze<IntegratedAtmosphereHaze<Fog, FogRadiance, Visibility>, false>(
-    args, IntegratedAtmosphereHaze<Fog, FogRadiance, Visibility>(fogRadiance), cloudViewSampleOffset(ray.direction),
+    args, IntegratedAtmosphereHaze<Fog, FogRadiance, Visibility>(fogRadiance, args, ray, rangeEnd, airTables), cloudViewSampleOffset(ray.direction),
     weather, base, detail, cloudLighting, ray, rangeBegin, rangeEnd, cloudAmbient, airTables);
 }
 
