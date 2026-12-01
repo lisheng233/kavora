@@ -33,6 +33,7 @@
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
+#include "rtx/pass/volumetrics/volume_sky_sampling.h"
 #include "rtx/pass/gbuffer/gbuffer_water_bindings.h"
 #include "rtx/pass/gbuffer/primary_haze_cache.h"
 #include "rtx/concept/surface_material/surface_material_hitgroup.h"
@@ -88,7 +89,7 @@ namespace dxvk {
 
         SAMPLER3D(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_Y_INPUT)
         SAMPLER3D(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT)
-        TEXTURE2D(GBUFFER_BINDING_VOLUME_SKY_SAMPLES)
+        TEXTURE2D(VOLUME_FOG_SKY_MOMENTS_BINDING)
 
         RW_STRUCTURED_BUFFER(GBUFFER_BINDING_BINDING_SHARC_HASH_ENTRIES_INPUT_OUTPUT)
         RW_STRUCTURED_BUFFER(GBUFFER_BINDING_BINDING_SHARC_ACCUMULATION_INPUT_OUTPUT)
@@ -204,7 +205,7 @@ namespace dxvk {
         RW_STRUCTURED_BUFFER(GBUFFER_BINDING_PATH_STORAGE)
         STRUCTURED_BUFFER(GBUFFER_BINDING_VOLUME_NRC_WEIGHTS)
         SAMPLER3D(GBUFFER_BINDING_VOLUME_NRC_ENCODING)
-        TEXTURE2D(GBUFFER_BINDING_VOLUME_SKY_SAMPLES)
+        TEXTURE2D(VOLUME_FOG_SKY_MOMENTS_BINDING)
       END_PARAMETER()
     };
 
@@ -219,7 +220,7 @@ namespace dxvk {
         STRUCTURED_BUFFER(GBUFFER_BINDING_PATH_STORAGE)
         STRUCTURED_BUFFER(GBUFFER_BINDING_VOLUME_NRC_WEIGHTS)
         SAMPLER3D(GBUFFER_BINDING_VOLUME_NRC_ENCODING)
-        TEXTURE2D(GBUFFER_BINDING_VOLUME_SKY_SAMPLES)
+        TEXTURE2D(VOLUME_FOG_SKY_MOMENTS_BINDING)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_RADIANCE_RG_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_RADIANCE_B_OUTPUT)
       END_PARAMETER()
@@ -701,7 +702,7 @@ namespace dxvk {
     ctx->bindResourceSampler(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_Y_INPUT, linearClampSampler);
     ctx->bindResourceView(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT, globalVolumetrics.getFilteredRadianceCoCg().view, nullptr);
     ctx->bindResourceSampler(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT, linearClampSampler);
-    ctx->bindResourceView(GBUFFER_BINDING_VOLUME_SKY_SAMPLES, globalVolumetrics.getSkySamples(), nullptr);
+    ctx->bindResourceView(VOLUME_FOG_SKY_MOMENTS_BINDING, globalVolumetrics.getSkySamples(), nullptr);
 
     ctx->bindResourceView(GBUFFER_BINDING_SKYMATTE, ctx->getResourceManager().getSkyMatte(ctx).view, nullptr);
     ctx->bindResourceSampler(GBUFFER_BINDING_SKYMATTE, linearClampSampler);

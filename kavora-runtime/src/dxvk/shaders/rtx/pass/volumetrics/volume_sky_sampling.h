@@ -12,6 +12,9 @@
 #define VOLUME_SKY_PROBE_BINDING 42
 #define VOLUME_SKY_PROBE_SAMPLER_BINDING 43
 
+// Shared by the G-buffer and indirect path integrators.
+#define VOLUME_FOG_SKY_MOMENTS_BINDING 191
+
 #if VOLUME_SKY_CDF_BINDING <= COMMON_MAX_BINDING
 #error "Volume sky sampling bindings overlap common bindings."
 #endif

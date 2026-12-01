@@ -8,7 +8,7 @@ import "rtx/algorithm/fog_radiance_cache.slang";
 #define AIR_SHADOW_HAS_GEOMETRY
 #include "rtx/algorithm/scene_air_shadow.slangh"
 #undef AIR_SHADOW_HAS_GEOMETRY
-#include "rtx/pass/gbuffer/fog_sky.slangh"
+#include "rtx/algorithm/fog_sky.slangh"
 
 layout(binding = GBUFFER_BINDING_LINEAR_WRAP_SAMPLER)
 SamplerState LinearWrapSampler;

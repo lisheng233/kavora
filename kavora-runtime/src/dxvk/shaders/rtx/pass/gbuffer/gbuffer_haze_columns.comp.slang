@@ -23,7 +23,7 @@ layout(binding = GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT)
 Sampler3D<float2> VolumeFilteredRadianceCoCg;
 
 #include "rtx/pass/gbuffer/primary_haze_cache.slangh"
-#include "rtx/pass/gbuffer/fog_sky.slangh"
+#include "rtx/algorithm/fog_sky.slangh"
 #include "rtx/algorithm/water_volume.slangh"
 
 float2 hazeSceneDepths(uint2 begin, uint2 end, out bool sky)

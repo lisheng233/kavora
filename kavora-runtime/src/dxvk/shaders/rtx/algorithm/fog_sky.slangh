@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 #pragma once
 
-#include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
 #include "rtx/algorithm/volume_nrc_inference.slangh"
+#include "rtx/pass/volumetrics/volume_sky_sampling.h"
 
-layout(binding = GBUFFER_BINDING_VOLUME_SKY_SAMPLES)
+layout(binding = VOLUME_FOG_SKY_MOMENTS_BINDING)
 Texture2D<float4> FogSkySamples;
 
 float3 evaluateFogSky(float4 projectedPhase)
