@@ -50,6 +50,7 @@
 #include <rtx_shaders/generate_cloud_shadow.h>
 #include <rtx_shaders/generate_cloud_sky.h>
 #include <rtx_shaders/volume_sky_cdf.h>
+#include <rtx_shaders/volume_sky_moments.h>
 #include <rtx_shaders/volume_sky_samples.h>
 
 #include "dxvk_scoped_annotation.h"
