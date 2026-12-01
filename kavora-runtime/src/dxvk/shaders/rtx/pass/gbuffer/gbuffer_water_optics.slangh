@@ -15,7 +15,6 @@ static const uint kWaterSkyEndpoint = 1;
 static const uint kWaterCloudEndpoint = 2;
 static const uint kWaterEndpointDepthBits = 20;
 static const uint kWaterEndpointDepthMask = (1u << kWaterEndpointDepthBits) - 1;
-static const uint kWaterSampledLobeBit = 0x80000000u;
 static const uint kWaterEndpointBit = 1u;
 
 struct WaterOpticalEndpoint
@@ -28,14 +27,20 @@ struct WaterOpticalEndpoint
 struct WaterOpticalSeed
 {
   float weightScale;
-  bool sampledLobe;
+  float roughness;
 };
 
 WaterOpticalSeed loadWaterOpticalSeed(uint2 pixel, bool transmission)
 {
   const uint4 data = WaterOpticsCurrent[pixel];
   const uint seed = transmission ? data.w : data.z;
-  return { asfloat(seed & ~kWaterSampledLobeBit), (seed & kWaterSampledLobeBit) != 0 };
+  return { f16tof32(seed & 0xfffeu), f16tof32(seed >> 16) };
+}
+
+float waterReflectedGuideRoughness(float surfacePerceptualRoughness, float waterRoughness)
+{
+  const float surfaceRoughness = surfacePerceptualRoughness * surfacePerceptualRoughness;
+  return sqrt(length(float2(surfaceRoughness, waterRoughness)));
 }
 
 uint waterSurfaceEndpointKey(Surface surface)

@@ -516,7 +516,7 @@ void geometryResolverOutputSurfaceDynamic(
   uint mediumState, float virtualHitDistance, float apparentHitDistance, bool directionAltered,
   bool useAlternateDisocclusionThreshold, bool isViewModel, bool viewModelOpticalPath,
   bool renderTargetPath, bool cameraHistoryValid, vec3 previousScreenPoint, bool waterOpticalPath,
-  bool waterHistoryValid, float2 waterMotion, float waterGuideScale)
+  bool waterHistoryValid, float2 waterMotion, WaterOpticalSeed waterSeed)
 {
   // Note: Virtual hit distance and motion account for the ray traversing ray portals and PSR interactions.
   vec3 virtualMotion = quaternionTransformVector(accumulatedRotation, surfaceInteraction.motion, true);
@@ -555,8 +555,8 @@ void geometryResolverOutputSurfaceDynamic(
     const float3 normal = rrVirtualNormal(float3(rrMaterial.worldShadingNormal), accumulatedRotation,
       directionAltered && cb.enableCalculateVirtualShadingNormals);
     resolveWaterReflectionGuide(pixelCoordinate, primarySurface && push.psrTransmission,
-      calcBt709Luminance(attenuation) * waterGuideScale, projection.depth, waterMotion, waterHistoryValid && !surface.hasMaterialChanged,
-      normal, rrMaterial.perceptualRoughness, rrMaterial.albedo, false);
+      calcBt709Luminance(attenuation) * waterSeed.weightScale, projection.depth, waterMotion, waterHistoryValid && !surface.hasMaterialChanged,
+      normal, waterReflectedGuideRoughness(rrMaterial.perceptualRoughness, waterSeed.roughness), rrMaterial.albedo, false);
 
     if (waterHistoryValid)
     {

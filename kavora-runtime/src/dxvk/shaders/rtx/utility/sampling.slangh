@@ -224,21 +224,6 @@ vec3 calcGGXVisibleNormalDistributionSample(vec2 anisotropicRoughness, vec3 outp
 }
 
 // [Eto 2023, "Bounded VNDF Sampling for Smith-GGX Reflections"]
-// Calculates the lower bound scaling constant to apply to bounded VNDF sampling, k, from Equation 5.
-float calcBoundedVNDFLowerBoundScalar(vec2 anisotropicRoughness, vec3 outputDirection)
-{
-  const float a = saturate(min(anisotropicRoughness.x, anisotropicRoughness.y));
-  // Note: Sign omitted from Equation 4 as this never applies when a <= 1 (which is always the case with our requirements on
-  // how roughness is parameterized).
-  const float s = 1.0f + length(outputDirection.xy);
-  const float a2 = square(a);
-  const float s2 = square(s);
-  const float k = (1.0f - a2) * s2 / (s2 + a2 * square(outputDirection.z));
-
-  return k;
-}
-
-// [Eto 2023, "Bounded VNDF Sampling for Smith-GGX Reflections"]
 // Calculates a new direction based on the visible GGX normal distribution function for a given view direction using
 // bounded VNDF sampling. Unlike normal VNDF sampling, this bounded approach eliminates many (not all) "invalid" microfacet
 // normals which when reflected across would result in a direction outside the visible hemisphere. This method should eliminate
