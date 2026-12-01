@@ -52,16 +52,21 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
 {
   const float2 air = ray.airInterval;
   const float2 fog = ray.fogInterval;
-  const float end = max(air.y, fog.y);
+  const float mediaEnd = max(air.y, fog.y);
+  const float end = sky ? mediaEnd : min(mediaEnd, scene.y);
   const AirTables airTables = sceneAirTables(volume.air, LinearWrapSampler);
-  prepareDirectFog<SceneAtmosphereFog, SceneAirVisibility>(volume, airTables, ray,
-    sky ? end : min(scene.y, end), cb.enableDLSSRR);
+  prepareDirectFog<SceneAtmosphereFog, SceneAirVisibility>(volume, airTables, ray, end, cb.enableDLSSRR);
   const float finiteNear = scene.x == floatMax ? 0.0f : min(scene.x, end);
   const float finiteFar = scene.x == floatMax ? end : min(scene.y, end);
   // Keep scene depths, the fog boundaries and depth samples through the air.
   // The uppermost anchor covers the end of all radiance-producing media.
   float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS] = { finiteNear, finiteFar, fog.x, fog.y,
     lerp(air.x, air.y, 0.03125f), lerp(air.x, air.y, 0.125f), lerp(air.x, air.y, 0.5f), end };
+  [unroll]
+  for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS; ++i)
+  {
+    depths[i] = min(depths[i], end);
+  }
   [unroll]
   for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS; ++i)
   {
@@ -109,7 +114,12 @@ void main(uint2 column : SV_DispatchThreadID)
   volume.clouds.enable = 0;
   const AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, cameraRay.origin, cameraRay.direction,
     0, medium, 0, volumeLightingSampleOffset(column, cb.frameIdx));
+  // A column is used by bilinear reconstruction beyond its own tile. Include
+  // every pixel with a nonzero weight before shortening the integral.
+  const uint padding = stride / 2;
+  const uint2 supportBegin = uint2(max(int2(begin) - int(padding), 0));
+  const uint2 supportEnd = min(end + padding, cb.camera.resolution - 1);
   bool sky;
-  const float2 scene = hazeSceneDepths(begin, end, sky);
+  const float2 scene = hazeSceneDepths(supportBegin, supportEnd, sky);
   integrateHazeColumn(column, ray, scene, sky, volume);
 }
