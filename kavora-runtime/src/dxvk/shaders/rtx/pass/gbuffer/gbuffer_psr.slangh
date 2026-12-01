@@ -318,7 +318,7 @@ void geometryPSRResolverVertex(
           geometryPSRResolverState.refractionScale, motion, dominantHistory);
       const CloudArgs clouds = cb.volumeArgs.clouds;
       float3 sky = 0;
-      if (clouds.enable && !geometryPSRResolverState.isTransmissionPSR)
+      if ((clouds.enable || cb.volumeArgs.air.enable) && !geometryPSRResolverState.isTransmissionPSR)
       {
         const float2 uv = cloudSkyUv(clouds, ray.direction);
         sky = rrStableSkyAlbedo(CloudSkySampler.SampleLevel(float3(uv, kCloudSkyIrradianceLayer), 0).rgb);

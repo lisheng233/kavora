@@ -9,6 +9,11 @@ Texture2D<float4> FogSkySamples;
 
 float3 evaluateFogSky(float4 projectedPhase)
 {
-  const SphericalHarmonic sky = volumeSkyMoments(FogSkySamples);
-  return sky.evaluateHenyeyGreenstein(projectedPhase);
+  float3 result;
+  [unroll]
+  for (uint c = 0; c < 3; c++)
+  {
+    result[c] = dot(FogSkySamples[uint2(VOLUME_SKY_RGB_MOMENTS_BEGIN + c, VOLUME_SKY_MOMENTS_ROW)], projectedPhase);
+  }
+  return max(result, 0.0f);
 }

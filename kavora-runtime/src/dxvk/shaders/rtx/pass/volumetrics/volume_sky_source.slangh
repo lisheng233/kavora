@@ -19,7 +19,7 @@ static const float kVolumeSkyAngle = 3.141592653589793f / kVolumeSkyHeight;
 float3 volumeSkyTexel(uint2 texel)
 {
   const float2 uv = (float2(texel) + 0.5f) / float2(kVolumeSkyWidth, kVolumeSkyHeight);
-  if (cb.volumeArgs.clouds.enable)
+  if (cb.volumeArgs.clouds.enable || cb.volumeArgs.air.enable)
   {
     return max(CloudSkySampler.SampleLevel(float3(uv, kCloudSkyIrradianceLayer), 0).rgb, float3(0));
   }

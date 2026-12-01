@@ -723,7 +723,7 @@ void main(uint2 threadIndex : SV_DispatchThreadID, uint2 localIndex : SV_GroupTh
 
   FinalOutput[pixelCoordinate] = accumulate(pixelCoordinate, finalOutput, cb.accumulationArgs, true, AccumulatedFinalOutput);
 
-  if (cb.useRayReconstruction && primaryMiss && cb.volumeArgs.clouds.enable)
+  if (cb.useRayReconstruction && primaryMiss && (cb.volumeArgs.clouds.enable || cb.volumeArgs.air.enable))
   {
     // The directional sky cache uses full scattering quadrature. Feed its
     // stable RGB to RR without copying the stochastic color into a guide.

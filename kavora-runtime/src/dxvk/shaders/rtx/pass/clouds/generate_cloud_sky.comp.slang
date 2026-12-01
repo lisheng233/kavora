@@ -32,23 +32,23 @@ void main(uint2 pixel : SV_DispatchThreadID)
   const float3 origin = cameraGetWorldPosition(cb.camera);
   const AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(volume, CloudPhaseSampler, origin, direction,
     floatMax, 0, kCloudSkyTexelAngle, volumeLightingSampleOffset(pixel, cb.frameIdx));
-  const float split = cloudSkyTailStart(volume);
+  const float split = volume.clouds.enable ? cloudSkyTailStart(volume) : floatMax;
   const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(volume.clouds) : float3(0);
   const CloudLightingCache lighting = sceneCloudLightingCache();
   const AirTables air = sceneAirTables(volume.air, CloudAirSampler);
-  const AtmosphereSegment tail = integrateAtmosphereRange<ClearAtmosphereFog, ClearFogRadiance, SceneAirVisibility>(volume, {},
-    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, split, floatMax, ambient, air);
-  CloudSky[uint3(pixel, kCloudSkyTailRadianceLayer)] = float4(tail.radiance, tail.cloudMoments.y);
-  CloudSky[uint3(pixel, kCloudSkyTailTransmittanceLayer)] = float4(tail.transmittance, tail.cloudMoments.x);
-
-  // Fog samples the incident sky before applying its own ray attenuation.
-  // The near integration ends where the shared far transfer begins.
-  if (volume.enable || cb.enableDLSSRR)
+  AtmosphereSegment tail = emptyAtmosphereSegment();
+  if (volume.clouds.enable)
   {
-    const AtmosphereSegment near = integrateAtmosphereRange<ClearAtmosphereFog, ClearFogRadiance, SceneAirVisibility>(volume, {},
-      CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, split, ambient, air);
-    const float3 boundary = sampleIndirectEnvironmentRadiance(direction, CloudSkyProbe, CloudAirSampler);
-    const float3 radiance = near.radiance + near.transmittance * (tail.radiance + tail.transmittance * boundary);
-    CloudSky[uint3(pixel, kCloudSkyIrradianceLayer)] = float4(radiance, 0);
+    tail = integrateAtmosphereRange<ClearAtmosphereFog, ClearFogRadiance, SceneAirVisibility>(volume, {},
+      CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, split, floatMax, ambient, air);
+    CloudSky[uint3(pixel, kCloudSkyTailRadianceLayer)] = float4(tail.radiance, tail.cloudMoments.y);
+    CloudSky[uint3(pixel, kCloudSkyTailTransmittanceLayer)] = float4(tail.transmittance, tail.cloudMoments.x);
   }
+  // The sky bank samples this layer every frame, including clear skies and
+  // underwater transport when camera fog and Ray Reconstruction are off.
+  const AtmosphereSegment near = integrateAtmosphereRange<ClearAtmosphereFog, ClearFogRadiance, SceneAirVisibility>(volume, {},
+    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, split, ambient, air);
+  const float3 boundary = sampleIndirectEnvironmentRadiance(direction, CloudSkyProbe, CloudAirSampler);
+  const float3 radiance = near.radiance + near.transmittance * (tail.radiance + tail.transmittance * boundary);
+  CloudSky[uint3(pixel, kCloudSkyIrradianceLayer)] = float4(radiance, 0);
 }

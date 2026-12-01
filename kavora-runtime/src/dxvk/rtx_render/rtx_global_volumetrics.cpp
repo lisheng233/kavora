@@ -831,10 +831,6 @@ namespace dxvk {
       ctx->dispatch(uint32_t(clouds.enable != 0) + uint32_t(volume.air.enable != 0), 1, 1);
       ctx->bindResourceView(BINDING_CLOUD_AMBIENT_INPUT, m_cloudAmbient.view, nullptr);
     }
-    if (!clouds.enable) {
-      m_cloudSky.reset();
-      return;
-    }
     ScopedGpuProfileZone(ctx, "Cloud Sky Generation");
     constexpr VkExtent3D extent { CLOUD_SKY_RESOLUTION * 2, CLOUD_SKY_RESOLUTION, 1 };
     if (!m_cloudSky.isValid()) {
