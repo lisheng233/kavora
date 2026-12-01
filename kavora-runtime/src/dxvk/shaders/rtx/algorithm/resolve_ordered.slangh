@@ -144,10 +144,10 @@ struct VertexMaterialContext : IVertexMaterialContext
 // function should return and continue attempting to resolve an interaction. If false, the Ray Interaction can then be checked
 // for a hit and hit logic can be performed.
 // Returns only the opacity transmittance of skipped approximation hits.
-float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext>(
+float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint : ISurfaceFootprint>(
   uint8_t resolveMode,
   RayHitInfo rayHitInfo, inout T resolveVertexState,
-  inout M materialContext,
+  inout M materialContext, Footprint footprint,
   inout Ray ray, inout RayInteraction rayInteraction,
   inout Surface surface, inout SurfaceInteraction surfaceInteraction,
   inout PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction,
@@ -208,7 +208,7 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext>(
     }
     else
     {
-      surfaceInteraction = surfaceInteractionCreate<SurfaceGenerateTangents>(surface, rayInteraction, ray);
+      surfaceInteraction = surfaceInteractionCreateWithFootprint<Footprint>(surface, rayInteraction, ray, footprint);
     }
 
     surfaceClipped = isSurfaceClipped(surface, surfaceInteraction) && resolveVertexState.continueResolving;

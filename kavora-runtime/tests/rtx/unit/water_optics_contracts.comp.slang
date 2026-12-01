@@ -3,6 +3,7 @@
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/utility/shared_constants.h"
+import "rtx/concept/ray/ray_differentials.slang";
 import "rtx/concept/surface_material/material_scattering.slang";
 import "rtx/concept/surface_material/surface_material_types.slang";
 import "rtx/concept/surface_material/translucent_bsdf.slang";
@@ -46,4 +47,36 @@ void main(uint index : SV_DispatchThreadID)
   results[index * 4 + 2] = float4(transmission.performPSR ? transmission.inputDirection : float3(0),
     transmission.performPSR ? transmission.attenuation.x : 0.0f);
   results[index * 4 + 3] = float4(float(reflection.performPSR), float(transmission.performPSR), float(penetrate), float(medium == 7u));
+}
+
+[shader("compute")]
+[numthreads(8, 1, 1)]
+void footprints(uint index : SV_DispatchThreadID)
+{
+  const float3 up = float3(0, 1, 0);
+  const float3 incident = -up;
+  const float3 viewNeighbor = normalize(float3(0.01f, -1, 0.003f));
+  const float3 originDelta = coplanarRayOriginDelta(incident, viewNeighbor, 2.0f,
+    viewNeighbor.y, viewNeighbor.y - incident.y);
+  const float distance = index == 7 ? 0.01f : 3.0f;
+  const float3 outgoing = up;
+  const float3 normal = index == 4 ? normalize(float3(0.4f, 1, -0.2f)) :
+    (index == 7 ? normalize(float3(1, 1, 0)) : up);
+  float3 neighbor = reflect(viewNeighbor, up);
+  if (index == 1) neighbor = normalize(float3(0.03f, 1, 0.01f));
+  if (index == 2) neighbor = normalize(up - originDelta / distance);
+  if (index == 3) neighbor = normalize(float3(-0.01f, 1, -0.003f));
+  if (index == 5) neighbor = normalize(float3(1, 1e-6f, 0));
+  if (index == 6) neighbor = normalize(float3(1, -0.1f, 0));
+  const RayDifferentialAxis axis = {
+    index == 3 ? -originDelta : originDelta, neighbor - outgoing, index == 3 ? -1.0f : 1.0f
+  };
+  float3 delta;
+  const bool valid = projectRayDifferential(axis, outgoing, distance, normal, dot(normal, outgoing), delta);
+  const float3 u = float3(2, -2 * normal.x / normal.y, 0);
+  const float3 v = float3(0, -4 * normal.z / normal.y, 4);
+  const float3 nOverArea = cross(u, v) / dot(cross(u, v), cross(u, v));
+  const float2 uv = triangleTextureGradient(delta, nOverArea, u, v, float2(3, 1), float2(-1, 2));
+  results[index * 2] = float4(delta, float(valid));
+  results[index * 2 + 1] = float4(uv, 0, 0);
 }

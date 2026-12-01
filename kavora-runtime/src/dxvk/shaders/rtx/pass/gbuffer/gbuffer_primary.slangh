@@ -179,8 +179,8 @@ void geometryResolverVertex(
   bool stochasticAlpha;
   bool raytracedRenderTarget;
   const float opacityTransmittance = resolveGBufferSegment<
-    GeometryResolverState, PrimaryMaterialContext, PrimaryUnorderedResolve, true>(
-    rayHitInfo, geometryResolverState, materialContext, geometryResolverState.mediumState,
+    GeometryResolverState, PrimaryMaterialContext, PrimaryUnorderedResolve, RayConeFootprint, true>(
+    rayHitInfo, geometryResolverState, materialContext, RayConeFootprint(), geometryResolverState.mediumState,
     cb.screenSpacePixelSpreadHalfAngle, cb.forceFirstHitInGBufferPass, extraArgs.firstSegment, false,
     geometryResolverState.pomOpaqueSurfaceEncountered, segment,
     ray, interaction, surface, surfaceInteraction, material, stochasticAlpha, raytracedRenderTarget);
@@ -403,7 +403,7 @@ void geometryResolverVertex(
   }
 
   // Note: Virtual hit distance and motion account for the ray traversing ray portals and PSR interactions.
-  recordWaterOpticalInterface(geometryResolverState.pixelCoordinate, surface, surfaceInteraction, material,
+  recordWaterOpticalInterface(geometryResolverState.pixelCoordinate, interaction.surfaceIndex, surface, surfaceInteraction, material,
     !geometryResolverState.directionAltered && !geometryResolverState.isViewModelSurface &&
     geometryResolverState.portalSpace == PORTAL_SPACE_NONE);
   const vec3 virtualMotion = quaternionTransformVector(geometryResolverState.accumulatedRotation, surfaceInteraction.motion, true);
@@ -585,9 +585,12 @@ void geometryResolverVertex(
 
 void preprocessPrimaryRayState(inout Ray originalCameraRay, inout GeometryResolverState geometryResolverState)
 {
-  if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0)
+  if (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_INTERFACE)
   {
     WaterOpticsCurrent[geometryResolverState.pixelCoordinate] = uint2(0);
+  }
+  if (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD)
+  {
     WaterEndpointCurrent[geometryResolverState.pixelCoordinate] = uint2(0);
     RrReflectionGuide[geometryResolverState.pixelCoordinate] = uint4(0);
   }

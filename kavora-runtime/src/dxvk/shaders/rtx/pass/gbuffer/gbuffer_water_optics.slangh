@@ -8,6 +8,8 @@ layout(rg32ui, binding = GBUFFER_BINDING_WATER_OPTICS_CURRENT)
 RWTexture2D<uint2> WaterOpticsCurrent;
 layout(binding = GBUFFER_BINDING_WATER_OPTICS_PREVIOUS)
 Texture2D<uint2> WaterOpticsPrevious;
+layout(r32ui, binding = GBUFFER_BINDING_WATER_SURFACE_ID)
+RWTexture2D<uint> WaterSurfaceId;
 layout(rg32ui, binding = GBUFFER_BINDING_WATER_ENDPOINT_CURRENT)
 RWTexture2D<uint2> WaterEndpointCurrent;
 layout(binding = GBUFFER_BINDING_WATER_ENDPOINT_PREVIOUS)
@@ -73,10 +75,10 @@ float waterOpticalElevation(float3 position)
   return cb.isZUp ? position.z : position.y;
 }
 
-void recordWaterOpticalInterface(uint2 pixel, Surface surface, SurfaceInteraction hit,
+void recordWaterOpticalInterface(uint2 pixel, uint surfaceIndex, Surface surface, SurfaceInteraction hit,
   PolymorphicSurfaceMaterialInteraction material, bool cameraSegment)
 {
-  if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) == 0)
+  if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_INTERFACE) == 0)
   {
     return;
   }
@@ -87,6 +89,8 @@ void recordWaterOpticalInterface(uint2 pixel, Surface surface, SurfaceInteractio
     const float height = waterOpticalElevation(hit.position);
     WaterOpticsCurrent[pixel] = uint2(sphereDirectionToSnorm2x16(material.shadingNormal),
       asuint(height == 0.0f ? 0.0f : height) ^ 0x80000000u);
+    const float2 lateralNormal = cb.isZUp ? hit.triangleNormal.xy : hit.triangleNormal.xz;
+    WaterSurfaceId[pixel] = all(lateralNormal == 0.0f) ? surfaceIndex : SURFACE_INDEX_INVALID;
   }
 }
 
@@ -95,22 +99,10 @@ float3 waterOpticalRay(float3 incident, float3 normal, bool transmission, float 
   return transmission ? refract(incident, normal, eta) : reflect(incident, normal);
 }
 
-// The primary pass has finished writing the interface image before PSR
-// starts. Endpoint writes go to a separate image.
-void waterReflectionDifferentials(uint2 pixel, uint2 water, out float3 dx, out float3 dy)
+bool waterOpticalDirectionMatches(float3 predicted, float3 traced)
 {
-  const float3 view = cameraPixelCoordinateToDirection(cb.camera, pixel).worldDirection;
-  const float3 normal = snorm2x16ToSphereDirection(water.x);
-  const float3 reflected = reflect(view, normal);
-  const int2 step = select(pixel + 1 < cb.camera.resolution, int2(1), int2(-1));
-  const int2 nextX = int2(pixel) + int2(step.x, 0);
-  const int2 nextY = int2(pixel) + int2(0, step.y);
-  const uint2 waterX = WaterOpticsCurrent[max(nextX, 0)];
-  const uint2 waterY = WaterOpticsCurrent[max(nextY, 0)];
-  const float3 normalX = waterX.y == water.y ? snorm2x16ToSphereDirection(waterX.x) : normal;
-  const float3 normalY = waterY.y == water.y ? snorm2x16ToSphereDirection(waterY.x) : normal;
-  dx = (reflect(cameraPixelCoordinateToDirection(cb.camera, nextX).worldDirection, normalX) - reflected) * float(step.x);
-  dy = (reflect(cameraPixelCoordinateToDirection(cb.camera, nextY).worldDirection, normalY) - reflected) * float(step.y);
+  // The direction and the interface normal each use 16-bit octahedral encoding.
+  return length(predicted - traced) <= 0.0003f;
 }
 
 bool waterPreviousNormal(float2 center, uint plane, out float3 normal)
@@ -200,8 +192,7 @@ bool solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing, WaterOpticalEn
   }
   const float tolerance = max(0.5f * view.spreadAngle, 0.0002f);
   const float3 predicted = waterOpticalRay(view.direction, snorm2x16ToSphereDirection(water.x), transmission, eta);
-  // The direction and the interface normal each use 16-bit octahedral encoding.
-  if (length(predicted - currentOutgoing) > 0.0003f)
+  if (!waterOpticalDirectionMatches(predicted, currentOutgoing))
   {
     return false;
   }

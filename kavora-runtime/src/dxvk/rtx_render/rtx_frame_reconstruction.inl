@@ -31,6 +31,7 @@
 #include "dxvk_scoped_annotation.h"
 #include "rtx_ray_reconstruction.h"
 #include "rtx_scene_manager.h"
+#include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
 #include "rtx/pass/raytrace_args.h"
 #include "rtx/utility/debug_view_indices.h"
 #include "../util/util_global_time.h"
@@ -85,7 +86,7 @@ namespace dxvk {
         ctx.takeScreenshot("rrSpecularGuide", compacted ? rtOutput.m_primarySpecularAlbedoDLSSRR.image : rtOutput.m_primarySpecularAlbedo.image(Resources::AccessType::Read));
         ctx.takeScreenshot("rrNormalGuide", rtOutput.m_primaryWorldShadingNormalDLSSRR.image(Resources::AccessType::Read));
         ctx.takeScreenshot("rrDepthGuide", rtOutput.m_primaryDepthDLSSRR.image(Resources::AccessType::Read));
-        const auto& motion = rtOutput.m_raytraceArgs.waterOpticsMode
+        const auto& motion = (rtOutput.m_raytraceArgs.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD)
           ? rtOutput.m_rayReconstructionPrimaryMotion
           : rtOutput.m_primaryScreenSpaceMotionVector;
         ctx.takeScreenshot("rrMotionGuide", motion.image);
@@ -114,7 +115,7 @@ namespace dxvk {
       .debugView = args.debugView,
       .debugKnob = args.debugKnob,
       .frameIdx = args.frameIdx,
-      .useOpticalGuides = args.waterOpticsMode != 0,
+      .useOpticalGuides = (args.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0,
       .sparseRenderingArgs = args.sparseRenderingArgs,
     }, {
       .resetHistory = ctx.m_resetHistory,

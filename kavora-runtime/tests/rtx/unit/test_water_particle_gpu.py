@@ -189,6 +189,30 @@ def check_water_optics(device):
     np.testing.assert_array_equal(optics[2, 3], [1, 0, 0, 1])
 
 
+def check_water_footprints(device):
+    results = device.create_buffer(element_count=16, struct_size=16, usage=spy.BufferUsage.unordered_access)
+    kernel(device, "water_optics_contracts.comp.slang", "footprints").dispatch(
+        thread_count=[8, 1, 1], vars={"results": results})
+    footprints = results.to_numpy().view(np.float32).reshape(8, 2, 4)
+    np.testing.assert_array_equal(footprints[:, 0, 3], [1, 1, 1, 1, 1, 0, 0, 0])
+    flat = np.array([0.05, 0, 0.015])
+    np.testing.assert_allclose(footprints[0, 0, :3], flat, atol=1e-7)
+    np.testing.assert_allclose(footprints[1, 0, :3], [0.11, 0, 0.036], atol=1e-7)
+    np.testing.assert_allclose(footprints[2, 0, :3], 0.0, atol=1e-7)
+    np.testing.assert_allclose(footprints[3, 0, :3], flat, atol=1e-7)
+
+    for index, plane in [(0, [0, 1, 0]), (4, [0.4, 1, -0.2])]:
+        normal = np.array(plane)
+        first = np.array([0.02, 0.0, 0.006])
+        adjacent_ray = np.array([0.01, 1, 0.003])
+        hit = np.array([0.0, 3.0, 0.0])
+        neighbor_hit = first + adjacent_ray * (np.dot(normal, hit - first) / np.dot(normal, adjacent_ray))
+        delta = neighbor_hit - hit
+        np.testing.assert_allclose(footprints[index, 0, :3], delta, atol=2e-7)
+        uv = delta[0] / 2 * np.array([3, 1]) + delta[2] / 4 * np.array([-1, 2])
+        np.testing.assert_allclose(footprints[index, 1, :2], uv, atol=2e-7)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiled-shaders", type=Path)
@@ -204,5 +228,7 @@ if __name__ == "__main__":
     print("PASS: animated rings, independent spray and sludge channels, and impact decay")
     check_water_optics(gpu)
     print("PASS: projected footprint, deterministic optical directions, Fresnel split and total internal reflection")
+    check_water_footprints(gpu)
+    print("PASS: flat, divergent, convergent and backward optical footprints, oblique UV maps and grazing rejection")
     check_particles(gpu)
     print("PASS: GPU prefix scan and 6,000 area samples, screen sizing, and temporal history policy")

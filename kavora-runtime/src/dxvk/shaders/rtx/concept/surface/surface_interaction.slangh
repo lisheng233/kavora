@@ -28,6 +28,7 @@
 #include "rtx/concept/surface/eye.slangh"
 #include "rtx/pass/common_bindings.slangh"
 #include "rtx/utility/debug_view_indices.h"
+import "rtx/concept/ray/ray_differentials.slang";
 
 // Surface Interaction Constants
 
@@ -369,8 +370,8 @@ vec3 surfaceInteractionCalcVertexNormal(
 // the result, see surfaceInteractionCreateWithoutMotion. That avoids the previous position loads, and lets the interpolated
 // normal be accumulated one vertex at a time instead of holding all three vertex normals live.
 SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let ComputeMotionAndShadowTerminator : bool,
-  let MatchedIorBoundary : bool = false>(
-  Surface surface, RayInteraction rayInteraction, Ray ray,
+  Footprint : ISurfaceFootprint, let MatchedIorBoundary : bool = false>(
+  Surface surface, RayInteraction rayInteraction, Ray ray, Footprint footprint,
   bool usePreviousPositions, uint footprintMode, out float uniformExtinction)
 {
   uniformExtinction = 0.0f;
@@ -812,14 +813,28 @@ SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let
     // than worrying about if the flipped vector could break it)
     if (footprintMode != kFootprintFromTextureCoordDiff)
     {
-      const vec3 positionOffset = surfaceInteraction.position - ray.origin;
-      const vec3 direction = footprintMode == kFootprintFromRayDirection ? ray.direction : normalize(positionOffset);
-      const float coneRadius = footprintMode == kFootprintFromRayDirection ? rayInteraction.coneRadius : rayInteraction.coneRadius + length(positionOffset) * ray.spreadAngle;
+      float3 offsetX;
+      float3 offsetY;
+      if (worldTwoTriangleArea > 0.0f && footprint.project(ray.origin, ray.direction, rayInteraction.hitDistance,
+          triangleNormal, offsetX, offsetY))
+      {
+        const float3 normalOverArea = triangleNormal / worldTwoTriangleArea;
+        const float2 uv01 = texcoords[1] - texcoords[0];
+        const float2 uv02 = texcoords[2] - texcoords[0];
+        surfaceInteraction.textureGradientX = triangleTextureGradient(offsetX, normalOverArea, ab, ac, uv01, uv02);
+        surfaceInteraction.textureGradientY = triangleTextureGradient(offsetY, normalOverArea, ab, ac, uv01, uv02);
+      }
+      else
+      {
+        const vec3 positionOffset = surfaceInteraction.position - ray.origin;
+        const vec3 direction = footprintMode == kFootprintFromRayDirection ? ray.direction : normalize(positionOffset);
+        const float coneRadius = footprintMode == kFootprintFromRayDirection ? rayInteraction.coneRadius : rayInteraction.coneRadius + length(positionOffset) * ray.spreadAngle;
 
-      computeAnisotropicEllipseAxes(
-        interpolateHitAttribute(trianglePositions, bary), triangleNormal, worldTwoTriangleArea, direction,
-        coneRadius, trianglePositions, texcoords, surfaceInteraction.textureCoordinates,
-        surfaceInteraction.textureGradientX, surfaceInteraction.textureGradientY);
+        computeAnisotropicEllipseAxes(
+          interpolateHitAttribute(trianglePositions, bary), triangleNormal, worldTwoTriangleArea, direction,
+          coneRadius, trianglePositions, texcoords, surfaceInteraction.textureCoordinates,
+          surfaceInteraction.textureGradientX, surfaceInteraction.textureGradientY);
+      }
 
       if (footprintMode == kFootprintFromRayOriginClamped)
       {
@@ -943,8 +958,16 @@ SurfaceInteraction surfaceInteractionCreate<let GenerateTangents : bool>(
   bool usePreviousPositions = false, uint footprintMode = kFootprintFromRayDirection)
 {
   float unusedExtinction;
-  return surfaceInteractionCreateImpl<GenerateTangents, true>(
-    surface, rayInteraction, ray, usePreviousPositions, footprintMode, unusedExtinction);
+  return surfaceInteractionCreateImpl<GenerateTangents, true, RayConeFootprint>(
+    surface, rayInteraction, ray, RayConeFootprint(), usePreviousPositions, footprintMode, unusedExtinction);
+}
+
+SurfaceInteraction surfaceInteractionCreateWithFootprint<Footprint : ISurfaceFootprint>(
+  Surface surface, RayInteraction rayInteraction, Ray ray, Footprint footprint)
+{
+  float unusedExtinction;
+  return surfaceInteractionCreateImpl<SurfaceGenerateTangents, true, Footprint>(
+    surface, rayInteraction, ray, footprint, false, kFootprintFromRayDirection, unusedExtinction);
 }
 
 // Creates a surface interaction whose motion and shadow terminator offset are left at zero.
@@ -954,15 +977,15 @@ SurfaceInteraction surfaceInteractionCreateWithoutMotion<let GenerateTangents : 
   bool usePreviousPositions = false, uint footprintMode = kFootprintFromRayDirection)
 {
   float unusedExtinction;
-  return surfaceInteractionCreateImpl<GenerateTangents, false>(
-    surface, rayInteraction, ray, usePreviousPositions, footprintMode, unusedExtinction);
+  return surfaceInteractionCreateImpl<GenerateTangents, false, RayConeFootprint>(
+    surface, rayInteraction, ray, RayConeFootprint(), usePreviousPositions, footprintMode, unusedExtinction);
 }
 
 SurfaceInteraction surfaceInteractionCreateMatchedIorBoundary(Surface surface, RayInteraction interaction, Ray ray,
   out float uniformExtinction)
 {
-  return surfaceInteractionCreateImpl<SurfaceIgnoreTangents, false, true>(
-    surface, interaction, ray, false, kFootprintFromRayDirection, uniformExtinction);
+  return surfaceInteractionCreateImpl<SurfaceIgnoreTangents, false, RayConeFootprint, true>(
+    surface, interaction, ray, RayConeFootprint(), false, kFootprintFromRayDirection, uniformExtinction);
 }
 
 // Todo: Surface interaction construction function from sampled position

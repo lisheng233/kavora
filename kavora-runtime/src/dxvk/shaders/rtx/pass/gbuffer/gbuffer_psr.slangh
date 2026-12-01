@@ -27,6 +27,7 @@ import "rtx/utility/quaternion.slang";
 
 import "rtx/pass/gbuffer/gbuffer_motion.slang";
 #include "rtx/pass/gbuffer/gbuffer_output.slangh"
+#include "rtx/pass/gbuffer/gbuffer_water_footprint.slangh"
 #include "rtx/pass/gbuffer/gbuffer_optical_ray.slangh"
 #include "rtx/pass/gbuffer/gbuffer_shading_cache.slangh"
 #include "rtx/algorithm/geometry_resolver_state.slangh"
@@ -192,6 +193,12 @@ void geometryPSRResolverVertex(
 #endif
 
   VertexMaterialContext materialContext;
+  const uvec2 pixel = geometryPSRResolverState.pixelCoordinate;
+  const bool waterInterface = (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_INTERFACE) &&
+    geometryPSRResolverState.isFirstBounce() && geometryPSRResolverState.portalSpace == PORTAL_SPACE_NONE &&
+    !geometryPSRResolverState.viewModelOpticalPath && !geometryPSRResolverState.renderTargetPath;
+  const WaterOpticalFootprint footprint = WaterOpticalFootprint(pixel, waterInterface,
+    geometryPSRResolverState.isTransmissionPSR, geometryPSRResolverState.refractionScale);
   GBufferSegment segment;
   Ray ray;
   RayInteraction interaction;
@@ -200,8 +207,8 @@ void geometryPSRResolverVertex(
   PolymorphicSurfaceMaterialInteraction material;
   bool stochasticAlpha;
   bool raytracedRenderTarget;
-  resolveGBufferSegment<GeometryPSRResolverState, VertexMaterialContext, PsrUnorderedResolve, false>(
-    rayHitInfo, geometryPSRResolverState, materialContext, geometryPSRResolverState.mediumState,
+  resolveGBufferSegment<GeometryPSRResolverState, VertexMaterialContext, PsrUnorderedResolve, WaterOpticalFootprint, false>(
+    rayHitInfo, geometryPSRResolverState, materialContext, footprint, geometryPSRResolverState.mediumState,
     cb.screenSpacePixelSpreadHalfAngle, false, false, evaluatePomSilhouette,
     geometryPSRResolverState.pomOpaqueSurfaceEncountered, segment,
     ray, interaction, surface, surfaceInteraction, material, stochasticAlpha, raytracedRenderTarget);
@@ -246,7 +253,6 @@ void geometryPSRResolverVertex(
   }
 #endif
 
-  const uvec2 pixel = geometryPSRResolverState.pixelCoordinate;
   const bool hasHit = rayInteractionHasHit(interaction);
   if (hasHit)
   {
@@ -261,21 +267,15 @@ void geometryPSRResolverVertex(
   }
   else
   {
-    float3 differentialX = 0;
-    float3 differentialY = 0;
-    if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) && geometryPSRResolverState.isFirstBounce() &&
-        !geometryPSRResolverState.isTransmissionPSR && !geometryPSRResolverState.viewModelOpticalPath &&
-        !geometryPSRResolverState.renderTargetPath && any(segment.attenuation > 0.0f) &&
-        cb.domeLightArgs.backgroundTextureIndex != cb.domeLightArgs.textureIndex)
+    if (any(segment.attenuation > 0.0f))
     {
-      const uint2 water = WaterOpticsCurrent[pixel];
-      if (water.y)
-      {
-        waterReflectionDifferentials(pixel, water, differentialX, differentialY);
-      }
+      RayDifferentials differentials = {};
+      const bool hasDifferentials = cb.domeLightArgs.backgroundTextureIndex != cb.domeLightArgs.textureIndex &&
+        footprint.load(ray.origin, ray.direction, differentials);
+      segment.emission += samplePsrBackgroundRadiance(ray.direction, SkyProbe, LinearWrapSampler, SkyBackgroundSampler,
+        ray.spreadAngle, hasDifferentials, differentials.x.directionDelta * differentials.x.step,
+        differentials.y.directionDelta * differentials.y.step) * segment.attenuation;
     }
-    segment.emission += samplePsrBackgroundRadiance(ray.direction, SkyProbe, LinearWrapSampler,
-      SkyBackgroundSampler, ray.spreadAngle, differentialX, differentialY) * segment.attenuation;
   }
 
   const vec3 incomingThroughput = geometryPSRResolverState.attenuation;

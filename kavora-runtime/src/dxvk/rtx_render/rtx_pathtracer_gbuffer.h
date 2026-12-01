@@ -129,6 +129,7 @@ namespace dxvk {
       Resources::Resource endpoints;
     };
     std::array<WaterOpticsFrame, 2> m_waterOptics;
+    Resources::Resource m_waterSurfaceId;
     uint32_t m_waterOpticsFrame = ~0u;
     Rc<DxvkBuffer> m_pathQueues;
     size_t m_loggedDispatchHash[2] = {};

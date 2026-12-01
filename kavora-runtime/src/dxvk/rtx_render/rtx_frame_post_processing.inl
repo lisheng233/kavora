@@ -31,6 +31,7 @@
 #include "dxvk_scoped_annotation.h"
 #include "rtx_debug_view.h"
 #include "rtx_scene_manager.h"
+#include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
 #include "rtx/utility/debug_view_indices.h"
 #include "../util/util_global_time.h"
 
@@ -106,7 +107,8 @@ namespace dxvk {
       autoExposure.enabled());
 
     const bool useRayReconstructionGuides = ctx.m_currentUpscaler == RtxContext::InternalUpscaler::DLSS_RR;
-    const bool useOpticalGuides = useRayReconstructionGuides && rtOutput.m_raytraceArgs.waterOpticsMode;
+    const bool useOpticalGuides = useRayReconstructionGuides &&
+      (rtOutput.m_raytraceArgs.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD);
     if (dlssNr.dispatch(&ctx, ctx.m_execBarriers, DlssNeuralRenderingFrame(rtOutput), ctx.m_resetHistory,
         useRayReconstructionGuides, useOpticalGuides)) {
       toneMapper.dispatchInverseToneMapping(

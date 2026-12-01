@@ -86,16 +86,16 @@ float3 sampleClearBackgroundRadiance(float3 direction, SamplerCube<float3> probe
   return lerp(center, 0.25f * filtered, weight);
 }
 
-float2 latLongGradient(float3 direction, float3 differential, float radius)
+float2 latLongGradient(float3 direction, float3 differential, float sinTheta)
 {
-  const float sinThetaSquared = max(dot(direction.xy, direction.xy), radius * radius);
+  differential -= direction * dot(differential, direction);
   return float2(
-    (direction.y * differential.x - direction.x * differential.y) / (twoPi * sinThetaSquared),
-    -differential.z / (pi * sqrt(sinThetaSquared)));
+    (direction.y * differential.x - direction.x * differential.y) / (twoPi * sinTheta * sinTheta),
+    -differential.z / (pi * sinTheta));
 }
 
 float3 samplePsrBackgroundRadiance(float3 direction, SamplerCube<float3> probe, SamplerState sampler,
-  SamplerState footprintSampler, float angularRadius, float3 differentialX, float3 differentialY)
+  SamplerState footprintSampler, float angularRadius, bool hasDifferentials, float3 differentialX, float3 differentialY)
 {
   const DomeLightArgs dome = cb.domeLightArgs;
   const uint index = cb.volumeArgs.air.enable ? dome.backgroundBoundaryTextureIndex : dome.backgroundTextureIndex;
@@ -108,12 +108,30 @@ float3 samplePsrBackgroundRadiance(float3 direction, SamplerCube<float3> probe, 
   // radiance integrates the same emitter once, with the traced miss's transmittance.
   const float3x3 worldToDome = float3x3(dome.worldToLightTransform);
   const float3 local = normalize(mul(worldToDome, direction));
-  float2 dx = latLongGradient(local, mul(worldToDome, differentialX), angularRadius);
-  float2 dy = latLongGradient(local, mul(worldToDome, differentialY), angularRadius);
-  if (!any(dx) || !any(dy))
+  const float sinTheta = length(local.xy);
+  float2 dx;
+  float2 dy;
+  if (hasDifferentials)
   {
-    const float sinTheta = max(length(local.xy), angularRadius);
-    dx = float2(2.0f * angularRadius / (twoPi * sinTheta), 0);
+    const float3 localX = mul(worldToDome, differentialX);
+    const float3 localY = mul(worldToDome, differentialY);
+    const float diameter = length(localX.xy) + length(localY.xy);
+    if (diameter > 0.0f && sinTheta <= 0.5f * diameter)
+    {
+      // A footprint that straddles a pole covers all longitudes.
+      dx = float2(1.0f, 0.0f);
+      dy = float2(0.0f, diameter / pi);
+    }
+    else
+    {
+      // The local angular Jacobian is continuous across the wrapped seam.
+      dx = latLongGradient(local, localX, max(sinTheta, 1e-8f));
+      dy = latLongGradient(local, localY, max(sinTheta, 1e-8f));
+    }
+  }
+  else
+  {
+    dx = float2(2.0f * angularRadius / (twoPi * max(sinTheta, angularRadius)), 0);
     dy = float2(0, 2.0f * angularRadius / pi);
   }
   return dome.radiance * textures[nonuniformEXT(index)].SampleGrad(footprintSampler,

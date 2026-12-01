@@ -1377,10 +1377,13 @@ namespace dxvk {
     constants.setLogValueForDisocclusionMaskForDLSSRR = DxvkRayReconstruction::enableDisocclusionMaskBlur();
     constants.invalidateHistoryForAnimatedWater = DxvkRayReconstruction::invalidateHistoryForAnimatedWater();
     constants.water = m_common->waterSimulation().shaderArgs(sceneOrigin.x, RtxOptions::zUp() ? 0 : sceneOrigin.y);
-    if (useRR && getSceneManager().hasSimulatedWater()) {
-      constants.waterOpticsMode = GBUFFER_WATER_OPTICS_RECORD;
-      if (!m_resetHistory && m_common->metaPathtracerGbuffer().waterOpticsHistoryValid(m_device->getCurrentFrameId())) {
-        constants.waterOpticsMode |= GBUFFER_WATER_OPTICS_HISTORY;
+    if ((constants.enablePSRR || constants.enablePSTR) && getSceneManager().hasSimulatedWater()) {
+      constants.waterOpticsMode = GBUFFER_WATER_OPTICS_INTERFACE;
+      if (useRR) {
+        constants.waterOpticsMode |= GBUFFER_WATER_OPTICS_RECORD;
+        if (!m_resetHistory && m_common->metaPathtracerGbuffer().waterOpticsHistoryValid(m_device->getCurrentFrameId())) {
+          constants.waterOpticsMode |= GBUFFER_WATER_OPTICS_HISTORY;
+        }
       }
     }
     constants.rainGround = getSceneManager().rainGroundArgs();
