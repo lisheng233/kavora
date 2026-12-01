@@ -51,8 +51,9 @@ def check_bindings(directory, spirv_dis):
         "WaterRings": ("WATER_RINGS", "TEXTURE2D"),
         "WaterImpacts": ("WATER_IMPACTS", "TEXTURE2D"),
         "WaterTileSampler": ("WATER_TILE_SAMPLER", "SAMPLER"),
+        "WaterClipSampler": ("WATER_CLIP_SAMPLER", "SAMPLER"),
     }
-    assert slots.keys() == expected.keys(), slots
+    assert expected.keys() <= slots.keys(), slots
     for name, (binding, descriptor) in expected.items():
         macro = "GBUFFER_BINDING_" + binding
         assert re.search(rf"#define\s+{macro}\s+{slots[name]}\b", header), (macro, slots[name])
@@ -82,7 +83,7 @@ def check_wind(device):
     scratch = device.create_buffer(element_count=2 * size * size, struct_size=16,
                                    usage=spy.BufferUsage.shader_resource | spy.BufferUsage.unordered_access)
     output = device.create_texture(type=spy.TextureType.texture_2d_array,
-                                   format=spy.Format.rgba16_float, width=size, height=size, array_length=2,
+                                   format=spy.Format.rg16_float, width=size, height=size, array_length=2,
                                    usage=spy.TextureUsage.unordered_access)
     rows = kernel(device, WATER + "water_wind_fft.comp.slang")
     columns = kernel(device, WATER + "water_wind_fft.comp.slang", defines={"WATER_FFT_COLUMNS": "1"})
@@ -99,8 +100,8 @@ def check_wind(device):
             height = h0 * phase + np.conj(h0[np.ix_(opposite, opposite)] * phase)
             k = np.fft.fftfreq(size) * size * (2 * np.pi / tile)
             expected = np.stack([np.fft.ifft2(field).real * size**2 for field in
-                                 (height, 1j * k[None, :] * height, 1j * k[:, None] * height)], axis=-1)
-            np.testing.assert_allclose(output.to_numpy(layer=layer)[..., :3], expected * amplitude, atol=3e-4, rtol=8e-4)
+                                 (1j * k[None, :] * height, 1j * k[:, None] * height)], axis=-1)
+            np.testing.assert_allclose(output.to_numpy(layer=layer), expected * amplitude, atol=3e-4, rtol=8e-4)
 
 
 def check_rings_and_impacts(device):
@@ -164,6 +165,30 @@ def check_particles(device):
     np.testing.assert_array_equal(selections.to_numpy().view(np.uint32), [8, 7])
 
 
+def check_water_optics(device):
+    results = device.create_buffer(element_count=16, struct_size=16, usage=spy.BufferUsage.unordered_access)
+    kernel(device, "water_optics_contracts.comp.slang").dispatch(thread_count=[4, 1, 1], vars={"results": results})
+    optics = results.to_numpy().view(np.float32).reshape(4, 4, 4)
+    np.testing.assert_allclose(optics[:, 0, :], np.tile([1.0, 0.0, 0.0, -0.6], (4, 1)), atol=1e-6)
+    np.testing.assert_array_equal(optics[0], optics[1])
+    np.testing.assert_array_equal(optics[2], optics[3])
+
+    incident = np.array([-0.8, -0.6, 0.0])
+    normal = np.array([-0.04, 1.0, -0.02])
+    normal /= np.linalg.norm(normal)
+    cos_incident = -np.dot(incident, normal)
+    expected_reflection = incident + 2 * cos_incident * normal
+    np.testing.assert_allclose(optics[:, 1, :3], np.tile(expected_reflection, (4, 1)), atol=1e-6)
+    eta = 1.0 / 1.333
+    cos_transmission = np.sqrt(1 - eta**2 * (1 - cos_incident**2))
+    expected_transmission = eta * incident + (eta * cos_incident - cos_transmission) * normal
+    np.testing.assert_allclose(optics[0, 2, :3], expected_transmission, atol=1e-6)
+    np.testing.assert_allclose(optics[0, 1:3, 3].sum(), 1.0, atol=1e-6)
+    np.testing.assert_array_equal(optics[0, 3], [1, 1, 1, 1])
+    np.testing.assert_array_equal(optics[2, 1, 3], 1.0)
+    np.testing.assert_array_equal(optics[2, 3], [1, 0, 0, 1])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiled-shaders", type=Path)
@@ -177,5 +202,7 @@ if __name__ == "__main__":
     print("PASS: two FFT cascades and their slopes match NumPy at two phases")
     check_rings_and_impacts(gpu)
     print("PASS: animated rings, independent spray and sludge channels, and impact decay")
+    check_water_optics(gpu)
+    print("PASS: projected footprint, deterministic optical directions, Fresnel split and total internal reflection")
     check_particles(gpu)
     print("PASS: GPU prefix scan and 6,000 area samples, screen sizing, and temporal history policy")

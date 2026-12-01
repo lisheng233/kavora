@@ -530,10 +530,9 @@ void geometryResolverVertex(
     storeGBufferOpticalSeeds(geometryResolverState.pixelCoordinate,
       geometryFlagsEncode(geometryFlags), geometryResolverState.isViewModelSurface,
       geometryResolverState.performPSRR, geometryResolverState.performPSTR,
-      ray, interaction, surfaceInteraction, surfaceInteraction.triangleNormal,
-      material, geometryResolverState.attenuation, geometryResolverState.accumulatedRotation,
+      ray, interaction, surfaceInteraction, geometryResolverState.attenuation, geometryResolverState.accumulatedRotation,
       surfaceMaterialInteractionReflectionPSRSample, surfaceMaterialInteractionTransmissionPSRSample,
-      geometryResolverState.mediumState, transmissionMediumState, pstrPenetrateSurface, geometryResolverState.rayMask,
+      geometryResolverState.mediumState, transmissionMediumState, pstrPenetrateSurface,
       geometryResolverState.useAlternateDisocclusionThreshold, geometryResolverState.coneRadius);
     geometryResolverStorePSRContinuation(geometryResolverState.pixelCoordinate, geometryResolverState.compactedCoordinate,
       geometryResolverState.accumulatedHitDistance, interaction.coneRadius);
@@ -588,7 +587,8 @@ void preprocessPrimaryRayState(inout Ray originalCameraRay, inout GeometryResolv
 {
   if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0)
   {
-    WaterOpticsCurrent[geometryResolverState.pixelCoordinate] = uint4(0);
+    WaterOpticsCurrent[geometryResolverState.pixelCoordinate] = uint2(0);
+    WaterEndpointCurrent[geometryResolverState.pixelCoordinate] = uint2(0);
     RrReflectionGuide[geometryResolverState.pixelCoordinate] = uint4(0);
   }
   // Recreate the original primary camera ray

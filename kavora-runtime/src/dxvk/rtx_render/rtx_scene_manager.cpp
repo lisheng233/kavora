@@ -2039,6 +2039,11 @@ namespace dxvk {
     trackTexture(translucentMaterialData.getTransmittanceTexture(), transmittanceTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
     trackTexture(translucentMaterialData.getEmissiveColorTexture(), emissiveColorTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
 
+    if (translucentMaterialData.getSimulatedWater()) {
+      reliefSamplerIndex = trackSampler(m_device->getCommon()->getResources().getSampler(
+        VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, 0.0f, true));
+    }
+
     return RtTranslucentSurfaceMaterial{
       normalTextureIndex,
       transmittanceTextureIndex,

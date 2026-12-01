@@ -38,7 +38,9 @@
 #define GBUFFER_BINDING_WATER_RINGS                                            44
 #define GBUFFER_BINDING_WATER_IMPACTS                                          45
 #define GBUFFER_BINDING_WATER_TILE_SAMPLER                                     46
+#define GBUFFER_BINDING_WATER_CLIP_SAMPLER                                     47
 #define GBUFFER_BINDING_RAIN_GROUND_COLUMNS                                    48
+#define GBUFFER_BINDING_SKY_BACKGROUND_SAMPLER                                 49
 // Maps a pixel to its slot in the compacted GBuffer, if the pixel has one.
 #define GBUFFER_BINDING_COMPACTED_PIXEL_INDICES_INPUT                           51
 // The GBuffer seeds radiance cache update paths from this resolved query-pixel map.
@@ -157,9 +159,11 @@
 #define GBUFFER_BINDING_WATER_OPTICS_CURRENT 162
 #define GBUFFER_BINDING_WATER_OPTICS_PREVIOUS 163
 #define GBUFFER_BINDING_RR_REFLECTION_GUIDE 164
+#define GBUFFER_BINDING_WATER_ENDPOINT_CURRENT 165
+#define GBUFFER_BINDING_WATER_ENDPOINT_PREVIOUS 166
 #define GBUFFER_WATER_OPTICS_RECORD 1u
 #define GBUFFER_WATER_OPTICS_HISTORY 2u
-#define GBUFFER_PSR_STATE_WORDS 19
+#define GBUFFER_PSR_STATE_WORDS 18
 #define GBUFFER_PRIMARY_ATMOSPHERE_WORDS 7
 #define GBUFFER_PRIMARY_TAIL_WORDS 7
 #define GBUFFER_PSR_QUEUE_HEADER_WORDS 4

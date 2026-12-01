@@ -4,6 +4,7 @@
 #include "rtx/concept/light/light_helper.slangh"
 import "rtx/pass/cloud_parameters.slang";
 import "rtx/algorithm/cloud_sky.slang";
+import "rtx/utility/lat_long_projection.slang";
 
 // The clear background and the cloud tail represent the same reflected cone.
 // Integrate both with the same four directions and transition to the native texel.
@@ -83,4 +84,38 @@ float3 sampleClearBackgroundRadiance(float3 direction, SamplerCube<float3> probe
     filtered += sampleEnvironmentRadiance(dome, cb.skyBrightness, probe, sampler, footprint.directionAt(direction, tap));
   }
   return lerp(center, 0.25f * filtered, weight);
+}
+
+float2 latLongGradient(float3 direction, float3 differential, float radius)
+{
+  const float sinThetaSquared = max(dot(direction.xy, direction.xy), radius * radius);
+  return float2(
+    (direction.y * differential.x - direction.x * differential.y) / (twoPi * sinThetaSquared),
+    -differential.z / (pi * sqrt(sinThetaSquared)));
+}
+
+float3 samplePsrBackgroundRadiance(float3 direction, SamplerCube<float3> probe, SamplerState sampler,
+  SamplerState footprintSampler, float angularRadius, float3 differentialX, float3 differentialY)
+{
+  const DomeLightArgs dome = cb.domeLightArgs;
+  const uint index = cb.volumeArgs.air.enable ? dome.backgroundBoundaryTextureIndex : dome.backgroundTextureIndex;
+  if (!dome.active || index == BINDING_INDEX_INVALID || dome.backgroundTextureIndex == dome.textureIndex)
+  {
+    return sampleClearBackgroundRadiance(direction, probe, sampler, angularRadius);
+  }
+
+  // The visible dome already contains the celestial textures. Filtering that
+  // radiance integrates the same emitter once, with the traced miss's transmittance.
+  const float3x3 worldToDome = float3x3(dome.worldToLightTransform);
+  const float3 local = normalize(mul(worldToDome, direction));
+  float2 dx = latLongGradient(local, mul(worldToDome, differentialX), angularRadius);
+  float2 dy = latLongGradient(local, mul(worldToDome, differentialY), angularRadius);
+  if (!any(dx) || !any(dy))
+  {
+    const float sinTheta = max(length(local.xy), angularRadius);
+    dx = float2(2.0f * angularRadius / (twoPi * sinTheta), 0);
+    dy = float2(0, 2.0f * angularRadius / pi);
+  }
+  return dome.radiance * textures[nonuniformEXT(index)].SampleGrad(footprintSampler,
+    cartesianDirectionToLatLongSphere(local), dx, dy).rgb;
 }

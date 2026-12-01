@@ -288,7 +288,8 @@ bool resolveOpticalGuide(uint2 pixel)
   InNormalsDLSSRR[pixel] = float4(sky ? float3(0.0f) : snorm2x16ToSphereDirection(guide.z), material.w);
   PrimaryAlbedo[pixel] = float4(material.xyz, 1.0f);
   ResolvedMotion[pixel] = motion;
-  DisocclusionMaskOutput[pixel] = rejected ? 10000.0f : 0.0f;
+  const bool sameLayer = (guide.x & kOpticalGuideSameLayerBit) != 0;
+  DisocclusionMaskOutput[pixel] = rejected || !sameLayer ? 10000.0f : 0.0f;
   return true;
 }
 

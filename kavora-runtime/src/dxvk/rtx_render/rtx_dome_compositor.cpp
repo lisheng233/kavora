@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include <algorithm>
 
+#include <bit>
+
 #include "rtx_dome_compositor.h"
 #include "rtx_context.h"
 #include "rtx_shader_manager.h"
@@ -53,7 +55,7 @@ namespace dxvk {
       extent.width = std::max(extent.width, NightSky::kWidth);
       extent.height = std::max(extent.height, NightSky::kHeight);
     }
-    const auto prepareOutput = [&](Output& output, const char* name) {
+    const auto prepareOutput = [&](Output& output, const char* name, bool filtered = false) {
       if (output.image.ptr() && output.image->info().extent.width == extent.width
           && output.image->info().extent.height == extent.height) {
         return;
@@ -62,13 +64,18 @@ namespace dxvk {
       imageInfo.type = VK_IMAGE_TYPE_2D;
       imageInfo.format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
       imageInfo.extent = extent;
-      imageInfo.mipLevels = 1;
+      imageInfo.mipLevels = filtered ? std::bit_width(std::max(extent.width, extent.height)) : 1;
       imageInfo.numLayers = 1;
       imageInfo.sampleCount = VK_SAMPLE_COUNT_1_BIT;
       imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
       imageInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
       imageInfo.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
       imageInfo.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+      if (filtered) {
+        imageInfo.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        imageInfo.stages |= VK_PIPELINE_STAGE_TRANSFER_BIT;
+        imageInfo.access |= VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+      }
       imageInfo.layout = VK_IMAGE_LAYOUT_UNDEFINED;
       output.image = ctx->getDevice()->createImage(imageInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
         DxvkMemoryStats::Category::RTXRenderTarget, name);
@@ -79,13 +86,16 @@ namespace dxvk {
       viewInfo.numLevels = 1;
       viewInfo.numLayers = 1;
       viewInfo.usage = imageInfo.usage;
-      output.view = ctx->getDevice()->createImageView(output.image, viewInfo);
+      output.baseLevel = ctx->getDevice()->createImageView(output.image, viewInfo);
+      viewInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+      viewInfo.numLevels = imageInfo.mipLevels;
+      output.view = filtered ? ctx->getDevice()->createImageView(output.image, viewInfo) : output.baseLevel;
       ctx->changeImageLayout(output.image, VK_IMAGE_LAYOUT_GENERAL);
       output.texture = TextureRef(output.view);
     };
     prepareOutput(m_environment, "Composed dome lights");
     if (separateBackground) {
-      prepareOutput(m_background, "Visible dome background");
+      prepareOutput(m_background, "Visible dome background", true);
     } else {
       m_background = {};
     }
@@ -100,7 +110,7 @@ namespace dxvk {
     ctx->bindResourceSampler(DOME_COMPOSITE_SOURCE, sampler);
     ctx->bindResourceSampler(DOME_COMPOSITE_TRANSMITTANCE, sampler);
     ctx->bindResourceView(DOME_COMPOSITE_OUTPUT, m_environment.view, nullptr);
-    ctx->bindResourceView(DOME_COMPOSITE_BACKGROUND, m_background.view, nullptr);
+    ctx->bindResourceView(DOME_COMPOSITE_BACKGROUND, m_background.baseLevel, nullptr);
     ctx->bindResourceView(DOME_COMPOSITE_BOUNDARY, m_boundary.view, nullptr);
     if (nightActive) {
       m_nightSky.bind(ctx);
@@ -135,6 +145,21 @@ namespace dxvk {
       ctx->pushConstants(0, sizeof(args), &args);
       ctx->dispatch((extent.width + 7) / 8, (extent.height + 7) / 8, 1);
       first = false;
+    }
+    if (separateBackground) {
+      ScopedGpuProfileZone(ctx, "Filter visible dome");
+      int32_t width = extent.width;
+      int32_t height = extent.height;
+      for (uint32_t level = 1; level < m_background.image->info().mipLevels; ++level) {
+        VkImageBlit region = {};
+        region.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1 };
+        region.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1 };
+        region.srcOffsets[1] = { width, height, 1 };
+        width = std::max(1, width / 2);
+        height = std::max(1, height / 2);
+        region.dstOffsets[1] = { width, height, 1 };
+        ctx->blitImage(m_background.image, {}, m_background.image, {}, region, VK_FILTER_LINEAR);
+      }
     }
     return m_environment.texture;
   }

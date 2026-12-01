@@ -43,6 +43,8 @@ SamplerState WaterTileSampler;
 #endif
 
 #ifdef WATER_SIM_SAMPLE
+[[vk::binding(GBUFFER_BINDING_WATER_CLIP_SAMPLER)]]
+SamplerState WaterClipSampler;
 #include "rtx/pass/gbuffer/gbuffer_water.slangh"
 #endif
 
@@ -63,6 +65,8 @@ Sampler2D<float3> SkyMatte;
 
 layout(binding = GBUFFER_BINDING_SKYPROBE)
 SamplerCube<float3> SkyProbe;
+layout(binding = GBUFFER_BINDING_SKY_BACKGROUND_SAMPLER)
+SamplerState SkyBackgroundSampler;
 
 
 layout(binding = GBUFFER_BINDING_BINDING_SHARC_HASH_ENTRIES_INPUT_OUTPUT)

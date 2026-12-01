@@ -51,7 +51,7 @@ struct GeometryResolverState : IBasePayloadState
   float accumulatedHitDistance;
   uint mediumState;
   
-  f16vec3 _direction;
+  vec3 _direction;
   f16vec3 attenuation;
   uint8_t _rayMask;
   u16vec2 _compactedCoordinate;
@@ -95,7 +95,7 @@ struct GeometryResolverState : IBasePayloadState
   property vec3 direction
   {
     get { return _direction; }
-    set { _direction = f16vec3(newValue); }
+    set { _direction = newValue; }
   }
 
   property uint8_t rayMask 
@@ -250,8 +250,6 @@ struct GeometryPSRResolverState : IBasePayloadState
   // (if applicable) as an output.
   vec3 _origin;
   float16_t _coneRadius;
-  // The stable optical-lobe weight follows the resolved path independently of its sampled radiance weight.
-  float opticalGuideThroughput;
   uint16_t _encodedFlags;
 
   // Note: Radiance, throughput and hit distances are passed in and then written back out
@@ -265,7 +263,7 @@ struct GeometryPSRResolverState : IBasePayloadState
   float refractionScale;
   uint mediumState;
   
-  f16vec3 _direction;
+  vec3 _direction;
   uint8_t _rayMask;
   // Zero before shading. The queue increments this before resolving each bounce.
   uint8_t bounceIteration;
@@ -325,7 +323,7 @@ struct GeometryPSRResolverState : IBasePayloadState
   property vec3 direction
   {
     get { return _direction; }
-    set { _direction = f16vec3(newValue); }
+    set { _direction = newValue; }
   }
 
   property uint8_t rayMask 

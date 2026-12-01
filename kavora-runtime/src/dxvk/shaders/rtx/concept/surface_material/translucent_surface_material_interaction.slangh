@@ -24,7 +24,6 @@
 import "rtx/concept/surface_material/translucent_medium.slang";
 import "rtx/concept/surface_material/translucent_medium_state.slang";
 import "rtx/concept/surface_material/water_normal_coordinates.slang";
-import "rtx/concept/surface_material/water_slope_variance.slang";
 #ifdef WATER_SIM_SAMPLE
 import "rtx/concept/surface_material/water_surface.slang";
 #endif
@@ -69,7 +68,7 @@ vec3 sampleOceanWaveBand(TranslucentSurfaceMaterial material, SurfaceInteraction
   hit.textureGradientX = frameSize * waveCoordinates(hit.textureGradientX * gradientToTile, lattice);
   hit.textureGradientY = frameSize * waveCoordinates(hit.textureGradientY * gradientToTile, lattice);
   hit.textureCoordinateBounds = float4(frameOrigin, frameOrigin + frameSize);
-  const vec2 sample = textureRead(material.normalTextureIndex, material.reliefSamplerIndex, hit, 0.f).xy;
+  const vec2 sample = textureReadWithMipBias(material.normalTextureIndex, material.reliefSamplerIndex, hit, 0.f, 0.f).xy;
   const vec3 first = signedOctahedralToHemisphereVector(sample * 2.f - 1.f, cb.translucentMaterialArgs.normalIntensity);
   if (frameFraction == 0.0f)
   {
@@ -77,16 +76,15 @@ vec3 sampleOceanWaveBand(TranslucentSurfaceMaterial material, SurfaceInteraction
   }
   hit.textureCoordinates = nextOrigin + bandCoordinate;
   hit.textureCoordinateBounds = float4(nextOrigin, nextOrigin + frameSize);
-  const vec2 nextSample = textureRead(material.normalTextureIndex, material.reliefSamplerIndex, hit, 0.f).xy;
+  const vec2 nextSample = textureReadWithMipBias(material.normalTextureIndex, material.reliefSamplerIndex, hit, 0.f, 0.f).xy;
   const vec3 next = signedOctahedralToHemisphereVector(nextSample * 2.f - 1.f, cb.translucentMaterialArgs.normalIntensity);
   return vec3(lerp(first.xy / first.z, next.xy / next.z, frameFraction), 1.0f);
 }
 
 bool sampleTranslucentTangentNormal(TranslucentSurfaceMaterial translucentSurfaceMaterial, Surface surface,
-  inout SurfaceInteraction surfaceInteraction, out vec3 tangentNormal, out float waterReflectionFootprint)
+  inout SurfaceInteraction surfaceInteraction, out vec3 tangentNormal)
 {
   tangentNormal = vec3(0, 0, 1);
-  waterReflectionFootprint = 0;
   if (translucentSurfaceMaterial.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER)
   {
     if (translucentSurfaceMaterial.normalTextureIndex == BINDING_INDEX_INVALID)
@@ -99,20 +97,7 @@ bool sampleTranslucentTangentNormal(TranslucentSurfaceMaterial translucentSurfac
     const uint nextFrame = (uint(framePosition) + 1) % (uint(cols) * uint(rows));
     const float2 nextOrigin = float2(nextFrame % cols, nextFrame / cols) * frameSize;
     const float frameFraction = frac(framePosition);
-    const float2 gradientToTile = surface.spriteSheetFPS ? float2(cols, rows) : float2(1.f);
-    uint width;
-    uint height;
-    textures[nonuniformEXT(uint(translucentSurfaceMaterial.normalTextureIndex))].GetDimensions(width, height);
-    const float2 framePixels = float2(width, height) * frameSize;
-    const float2 dx = surfaceInteraction.textureGradientX * gradientToTile;
-    const float2 dy = surfaceInteraction.textureGradientY * gradientToTile;
-    const float swellVariance = waterSlopeVariance(framePixels * waveCoordinates(dx, swellLattice),
-      framePixels * waveCoordinates(dy, swellLattice)) * dot(swellLattice, swellLattice);
-    const float rippleVariance = waterSlopeVariance(framePixels * waveCoordinates(dx, rippleLattice),
-      framePixels * waveCoordinates(dy, rippleLattice)) * dot(rippleLattice, rippleLattice);
-    // The hemisphere decoder rotates and scales the encoded XY by 1/sqrt(2).
-    waterReflectionFootprint = 1.41421356237f * abs(cb.translucentMaterialArgs.normalIntensity) *
-      sqrt(max(0.0f, swellVariance + 0.18f * 0.18f * rippleVariance));
+    const float2 gradientToTile = surface.spriteSheetFPS ? 2.0f * float2(cols, rows) : float2(2.0f);
     const vec3 swell = sampleOceanWaveBand(translucentSurfaceMaterial, surfaceInteraction, swellLattice, frameSize, frameOrigin,
       nextOrigin, frameFraction, gradientToTile);
     const vec3 ripple = sampleOceanWaveBand(translucentSurfaceMaterial, surfaceInteraction, rippleLattice, frameSize, frameOrigin,
@@ -174,8 +159,7 @@ TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteractionCreat
   TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteraction;
   vec3 normal = surfaceInteraction.geometryNormal;
   vec3 tangentNormal;
-  float waterReflectionFootprint;
-  if (sampleTranslucentTangentNormal(translucentSurfaceMaterial, surface, surfaceInteraction, tangentNormal, waterReflectionFootprint))
+  if (sampleTranslucentTangentNormal(translucentSurfaceMaterial, surface, surfaceInteraction, tangentNormal))
   {
     const f16mat3 tangentToWorld = transpose(f16mat3(surfaceInteraction.geometryTangent, surfaceInteraction.geometryBitangent, surfaceInteraction.geometryNormal));
     normal = normalize(mul(tangentToWorld, tangentNormal));
@@ -189,13 +173,9 @@ TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteractionCreat
   const bool emissiveColorLoaded = surfaceMaterialInteractionTextureReadHelper(translucentSurfaceMaterial.emissiveColorTextureIndex, translucentSurfaceMaterial.samplerIndex, surfaceInteraction, emissiveColorSample);
 
 #ifdef WATER_SIM_SAMPLE
-  float windSlopeVariance;
-  const bool simulatedWater = applyWaterSurfaceNormal<BoundWater>(cb.water.effects, translucentSurfaceMaterial.flags,
+  applyWaterSurfaceNormal<BoundWater>(cb.water.effects, translucentSurfaceMaterial.flags,
     cb.isZUp != 0, surfaceInteraction.position, surfaceInteraction.triangleNormal, minimalRayInteraction.viewDirection,
-    minimalRayInteraction.coneRadius, normal, windSlopeVariance);
-  waterReflectionFootprint = sqrt(waterReflectionFootprint * waterReflectionFootprint + 4.0f * windSlopeVariance);
-#else
-  const bool simulatedWater = false;
+    minimalRayInteraction.coneRadius, normal);
 #endif
 
   // Note: Diffuse layer override encapsulated in if the diffuse layer flag is set or not as this override is able to be done on the CPU.
@@ -245,8 +225,8 @@ TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteractionCreat
 
   // Transform to desired Translucent Material Interaction values
 
-  translucentSurfaceMaterialInteraction.isAnimatedWater = surface.isAnimatedWater || simulatedWater;
-  translucentSurfaceMaterialInteraction.waterReflectionFootprint = waterReflectionFootprint;
+  translucentSurfaceMaterialInteraction.isAnimatedWater = surface.isAnimatedWater ||
+    (translucentSurfaceMaterial.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER);
   translucentSurfaceMaterialInteraction.shadingNormal = getBentNormal(surfaceInteraction.geometryNormal, normal, -minimalRayInteraction.viewDirection);
   translucentSurfaceMaterialInteraction.normalDetail = float(1.0 - dot(float3(translucentSurfaceMaterialInteraction.shadingNormal), float3(surfaceInteraction.geometryNormal)));
   translucentSurfaceMaterialInteraction.baseReflectivity = translucentSurfaceMaterial.baseReflectivity;
@@ -293,7 +273,6 @@ TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteractionCreat
   TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteraction;
   
   translucentSurfaceMaterialInteraction.isAnimatedWater = polymorphicSurfaceMaterialInteraction.isAnimatedWater;
-  translucentSurfaceMaterialInteraction.waterReflectionFootprint = polymorphicSurfaceMaterialInteraction.fdata5;
   translucentSurfaceMaterialInteraction.shadingNormal = polymorphicSurfaceMaterialInteraction.shadingNormal;
   translucentSurfaceMaterialInteraction.emissiveRadiance = polymorphicSurfaceMaterialInteraction.emissiveRadiance;
   translucentSurfaceMaterialInteraction.transmittanceColor = polymorphicSurfaceMaterialInteraction.vdata0;
@@ -351,9 +330,6 @@ TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteractionCreat
 
   const bool useDiffuseLayer = (data0 & (1 << 29)) != 0;
   const float diffuseOpacity = unorm8ToF16(uint8_t(data0 >> SURFACE_INDEX_BIT_COUNT));
-  const bool simulatedWater = (translucentSurfaceMaterial.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER) != 0;
-  translucentSurfaceMaterialInteraction.waterReflectionFootprint = simulatedWater && !useDiffuseLayer
-    ? diffuseOpacity * diffuseOpacity : 0.0f;
   const vec3 gammaVariableColor = r5g6b5ToColor(uint16_t(data1 >> 0));
   const vec3 gammaEmissiveColor = r5g6b5ToColor(uint16_t(data1 >> 16));
   const vec3 variableColor = gammaToLinearFast(gammaVariableColor);

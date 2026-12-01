@@ -124,7 +124,11 @@ namespace dxvk {
     void ensurePathBuffers(const VkExtent3D& rayDims, const VolumeArgs& volume);
 
     Rc<DxvkBuffer> m_pathStorage;
-    std::array<Resources::Resource, 2> m_waterOptics;
+    struct WaterOpticsFrame {
+      Resources::Resource surface;
+      Resources::Resource endpoints;
+    };
+    std::array<WaterOpticsFrame, 2> m_waterOptics;
     uint32_t m_waterOpticsFrame = ~0u;
     Rc<DxvkBuffer> m_pathQueues;
     size_t m_loggedDispatchHash[2] = {};

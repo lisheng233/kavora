@@ -22,6 +22,7 @@ namespace dxvk {
     struct Output {
       Rc<DxvkImage> image;
       Rc<DxvkImageView> view;
+      Rc<DxvkImageView> baseLevel;
       TextureRef texture;
     };
     Output m_environment;

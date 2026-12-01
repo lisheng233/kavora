@@ -194,9 +194,8 @@ void geometryPSRPreparePass(ivec2 pixelCoordinate) {
   float unusedConeRadius = minimalRayInteraction.coneRadius;
   storeGBufferOpticalSeeds(pixelCoordinate, geometryFlagsEncode(geometryFlags), geometryFlags.isViewModel,
     performPSRR, performPSTR, primaryRay,
-    minimalRayInteraction, minimalSurfaceInteraction, minimalSurfaceInteraction.geometryNormal,
-    polymorphicSurfaceMaterialInteraction, attenuation, gbufferLoadPortalRotation(geometryFlags.portalSpace),
-    reflectionPSRSample, transmissionPSRSample, incidentMedium, transmissionMediumState, pstrPenetrateSurface, primaryRayMask(),
+    minimalRayInteraction, minimalSurfaceInteraction, attenuation, gbufferLoadPortalRotation(geometryFlags.portalSpace),
+    reflectionPSRSample, transmissionPSRSample, incidentMedium, transmissionMediumState, pstrPenetrateSurface,
     useAlternateDisocclusionThreshold, unusedConeRadius);
   SecondaryHitDistance[pixelCoordinate] = PrimaryHitDistance[pixelCoordinate];
   PrimaryDisocclusionThresholdMix[pixelCoordinate] = useAlternateDisocclusionThreshold ? 1.0f : 0.0f;

@@ -23,8 +23,8 @@ namespace dxvk {
     RTX_OPTION("rtx.waterSim", bool, windEnabled, false, "Enable FFT wind waves on simulated water.");
     RTX_OPTION("rtx.waterSim", bool, ringsEnabled, false, "Enable droplet rings from rain and splash spray.");
     RTX_OPTION("rtx.waterSim", bool, sludgeEnabled, false, "Open and heal holes in marked floating sludge.");
-    RTX_OPTION("rtx.waterSim", float, rippleStrength, 1.0f, "Scale the height and slopes of nearby splash ripples.");
-    RTX_OPTION("rtx.waterSim", float, windStrength, 1.0f, "Scale the height and slopes of FFT wind waves.");
+    RTX_OPTION("rtx.waterSim", float, rippleStrength, 1.0f, "Scale the slopes of nearby splash ripples.");
+    RTX_OPTION("rtx.waterSim", float, windStrength, 1.0f, "Scale the slopes of FFT wind waves.");
     RTX_OPTION("rtx.waterSim", float, ringStrength, 1.0f, "Scale the slopes of rain and spray rings.");
 
     void addImpulses(const WaterSimImpulse* impulses, uint32_t count, bool reset);
@@ -52,11 +52,17 @@ namespace dxvk {
     void prepareRings(RtxContext* ctx, float time, float strength);
     void prepareImpacts(RtxContext* ctx, ivec2 origin, float delta, uint32_t effects);
 
-    std::array<Resources::Resource, 2> m_state;
-    std::array<Resources::Resource, 2> m_impacts;
-    Resources::Resource m_wind;
-    Rc<DxvkImageView> m_windBaseLevel;
-    Resources::Resource m_rings;
+    struct WaveTexture : Resources::Resource {
+      Rc<DxvkImageView> baseLevel;
+      void create(RtxContext* ctx, const char* name, uint32_t resolution, VkFormat format,
+                  uint32_t layers = 1);
+      void filter(RtxContext* ctx) const;
+    };
+
+    std::array<WaveTexture, 2> m_state;
+    std::array<WaveTexture, 2> m_impacts;
+    WaveTexture m_wind;
+    WaveTexture m_rings;
     std::array<WaterSimImpulse, kWaterSimMaxImpulses> m_impulses{};
     WaterSurfaceArgs m_shaderArgs{};
     Rc<DxvkBuffer> m_impulseBuffer;

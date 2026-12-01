@@ -1,0 +1,49 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kavora contributors
+// SPDX-License-Identifier: MIT
+
+#include "rtx/pass/common_binding_indices.h"
+#include "rtx/utility/shared_constants.h"
+import "rtx/concept/surface_material/material_scattering.slang";
+import "rtx/concept/surface_material/surface_material_types.slang";
+import "rtx/concept/surface_material/translucent_bsdf.slang";
+import "rtx/concept/surface_material/translucent_interface_optics.slang";
+import "rtx/concept/surface_material/translucent_psr.slang";
+import "rtx/concept/surface_material/water_surface.slang";
+
+RWStructuredBuffer<float4> results;
+
+[shader("compute")]
+[numthreads(4, 1, 1)]
+void main(uint index : SV_DispatchThreadID)
+{
+  const bool exiting = index >= 2;
+  const float3 up = float3(0, 1, 0);
+  const float3 view = float3(0.8f, 0.6f, 0);
+  const WaterFootprint footprint = WaterFootprint(view, up, 0.3f, false);
+  const float3 normal = applyWaterSlope(up, float2(0.04f, 0.02f), 1.0f, false);
+  const float eta = exiting ? 1.333f : rcp(1.333f);
+  TranslucentSurfaceMaterialInteraction water = {};
+  water.shadingNormal = normal;
+  water.flags = TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER;
+  water.refractiveIndex = 1.333f;
+  water.thicknessOrMeasurementDistance = 1.0f;
+  TranslucentInterface boundary = { SURFACE_INDEX_INVALID, exiting, false, eta, 0.02037f };
+  TranslucentLobeSampling sampling = {};
+  TranslucentPsrHistory history = {};
+  SurfaceMaterialInteractionPSRSample reflection;
+  SurfaceMaterialInteractionPSRSample transmission;
+  float3 diffuse = 0;
+  bool reflectionSelected = false;
+  float integrationPdf = 1.0f;
+  uint medium = exiting ? 7u : SURFACE_INDEX_INVALID;
+  bool penetrate = false;
+  const float u = (index & 1) ? 0.99f : 0.01f;
+  translucentSurfaceMaterialInteractionCalcPSRSample(water, u, view, boundary, 7, sampling, history,
+    reflection, transmission, diffuse, reflectionSelected, integrationPdf, medium, penetrate);
+
+  results[index * 4] = float4(footprint.major, footprint.minor);
+  results[index * 4 + 1] = float4(reflection.inputDirection, reflection.attenuation.x);
+  results[index * 4 + 2] = float4(transmission.performPSR ? transmission.inputDirection : float3(0),
+    transmission.performPSR ? transmission.attenuation.x : 0.0f);
+  results[index * 4 + 3] = float4(float(reflection.performPSR), float(transmission.performPSR), float(penetrate), float(medium == 7u));
+}

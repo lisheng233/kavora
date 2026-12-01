@@ -372,7 +372,9 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext>(
 
 #ifdef WATER_SIM_SAMPLE
     if (floatingSludge && (cb.water.effects & (WATER_EFFECT_RIPPLES | WATER_EFFECT_WIND))) {
-      const float2 slope = sampleWaterDisplacement<BoundWater>(surfaceInteraction.position).yz;
+      const WaterFootprint footprint = WaterFootprint(ray.direction, surfaceInteraction.triangleNormal,
+        rayInteraction.coneRadius, cb.isZUp != 0);
+      const float2 slope = sampleWaterSlope<BoundWater, false>(surfaceInteraction.position, footprint);
       opaqueSurfaceMaterialInteraction.shadingNormal = applyWaterSlope(opaqueSurfaceMaterialInteraction.shadingNormal, slope, 1.0f, cb.isZUp != 0);
     }
 #endif
