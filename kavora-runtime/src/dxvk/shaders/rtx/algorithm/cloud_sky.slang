@@ -13,6 +13,7 @@ public static const uint kCloudSkyTailRadianceLayer = 1;
 public static const uint kCloudSkyTailTransmittanceLayer = 2;
 
 static const float kCloudSkyPi = 3.141592653589793f;
+static const float kCloudSkyInfinity = 3.402823466e+38f;
 public static const float kCloudSkyTexelAngle = kCloudSkyPi / float(CLOUD_SKY_RESOLUTION);
 public static const uint kCloudAmbientSampleCount = 8192;
 public static const uint kExteriorAmbientTexel = 1;
@@ -76,7 +77,7 @@ float cloudSkyNearRadius(VolumeArgs volume)
 public float cloudSkyTailStart(VolumeArgs volume, float3 camera, float3 direction)
 {
   float2 weather;
-  const bool hit = volume.enableAtmosphere && fogInterval(volume, camera, direction, 3.402823466e+38f, weather);
+  const bool hit = volume.enableAtmosphere && fogInterval(volume, camera, direction, kCloudSkyInfinity, weather);
   return max(cloudSkyNearRadius(volume), hit ? weather.y : 0.0f);
 }
 
@@ -116,6 +117,10 @@ bool skyAirTailMatches(AirArgs air, float3 camera, float3 direction, float angle
   // The near root ends at deep air on the inward leg. The top exit is on the outward leg.
   const float queryEndAlong = dot(airCoordinates(air, origin), rayDirection)
     + air.innerRadius * dot(air.up, rayDirection) + airEnd * air.worldToKilometers;
+  if (queryEndAlong == 0.0f)
+  {
+    return false;
+  }
   if (queryEndAlong < 0.0f)
   {
     if (projection.y >= horizon)
@@ -133,7 +138,7 @@ public bool projectCloudSkyTail(VolumeArgs volume, float3 camera, float3 origin,
 {
   begin = 0.0f;
   cacheDirection = direction;
-  if (endpoint != 3.402823466e+38f || volumeHint != 0)
+  if (endpoint != kCloudSkyInfinity || volumeHint != 0)
   {
     return false;
   }
@@ -211,7 +216,7 @@ public bool cloudSkyMomentsFit(float3 moments, float scale, float begin, float2 
     const float mass = layer == 0 ? moments.y - moments.z : moments.z;
     if (mass > 0.0f)
     {
-      float2 range = float2(3.402823466e+38f, 0.0f);
+      float2 range = float2(kCloudSkyInfinity, 0.0f);
       [unroll]
       for (uint i = 0; i < 2; i++)
       {

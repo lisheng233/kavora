@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 GBwater
 # SPDX-License-Identifier: MIT
-"""Read back production atmospheric motion moments on a Vulkan device.
+"""Read back production atmospheric motion moments and shared sky geometry.
 
 Requires numpy and slangpy. Software Vulkan is sufficient; this test does not
 validate game presentation or temporal reconstruction quality.
@@ -94,12 +94,13 @@ def check_sky_tail(device):
         return np.exp(-length[:, None] * air_extinction)
 
     tail_t = (1 - fraction) * tail_transmission(lo) + fraction * tail_transmission(lo + 1)
-    full_air = sphere_exit(water_height, angles[shared], 100000)[:, None]
     # The optical column includes horizontal displacement from the camera subpoint.
     x = origins[shared, 0]
     b = x * d[shared, 0] + (6360000 + water_height) * d[shared, 1]
     c = x * x + (water_height - 100000) * (2 * 6360000 + water_height + 100000)
-    full_air[:, 0] = -b + np.sqrt(b * b - c)
+    full_air = (-b + np.sqrt(b * b - c))[:, None]
+    c_fog = x * x + (water_height - 2000) * (2 * 6360000 + water_height + 2000)
+    np.testing.assert_allclose(fog_end, -b + np.sqrt(b * b - c_fog), atol=1.8, rtol=3e-4)
     reference_tail = np.exp(-(full_air - begin[:, None]) * air_extinction)
     fog_extinction = 2e-4
     local_t = np.exp(-begin[:, None] * (fog_extinction + air_extinction))
@@ -126,6 +127,10 @@ def check_sky_tail(device):
                      (250, 0, 0, 6, 0, 1), (1100, 0, 0, 6, 0, 0), (1600, 0, 0, 6, 0, 0)])
     check_cases(2064, [(0, 0, 60, 5, 0, 1), (0, 0, -0.25, 5, 0, 0)])
     check_cases(101000, [(0, 0, -60, 4, 0, 0)])
+    # A collinear continuation already outside the camera ball can still exit the weather volume.
+    direction = np.array([np.sqrt(0.75), 0.5, 0])
+    shifted = run(device, "skyTailGeometry", [[*(camera + 1500 * direction), 5]], [[*direction, 0]], camera_height)[0]
+    assert shifted[3] == 1 and abs(shifted[0] + 1500 - shifted[1]) < 2
 
     opacity, high, low_depth, high_depth = 0.8, 0.3, 2500, 7900
     moment = ((opacity - high) * low_depth + high * high_depth) / MAX_DISTANCE
@@ -140,11 +145,14 @@ def check_sky_tail(device):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--device", choices=("cpu", "vulkan"), default="vulkan")
+    parser.add_argument("--sky-tail-cpu", action="store_true", help="Run the shared sky geometry and transfer on the CPU.")
     args = parser.parse_args()
-    device = spy.Device(type=getattr(spy.DeviceType, args.device), compiler_options={
+    device = spy.Device(type=spy.DeviceType.cpu if args.sky_tail_cpu else spy.DeviceType.vulkan, compiler_options={
         "include_paths": [str(HERE), str(SHADERS)], "defines": {"__SLANG__": "1"},
     })
+    if args.sky_tail_cpu:
+        check_sky_tail(device)
+        return
     cells = np.asarray([(extinction, begin, length, 1)
                         for extinction in (0, 1e-10, 1e-7, 1e-4, 0.001, 0.1, 1)
                         for begin in (0, 16, 400, 7000, 80000, 160000, 30000000)

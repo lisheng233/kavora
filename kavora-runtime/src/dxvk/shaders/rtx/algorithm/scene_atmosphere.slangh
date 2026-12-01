@@ -92,7 +92,7 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
   const float4 fogPhase = projectFogPhase(volume.volumetricFogAnisotropy, direction);
   const float3 exteriorFog = ray.fogInterval.y > ray.fogInterval.x ? evaluateFogSky(fogPhase) : float3(0);
   AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, CameraRadiance>(volume,
-    Haze(fog, volume, ray, end, air, exteriorFog),
+    Haze(fog, volume, ray, distance, air, exteriorFog),
     CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, end, ambient, air,
     fogScattering, sampled, scatteringQuantile);
   if (!DeferFog && any(fogScattering.weight > 0))
