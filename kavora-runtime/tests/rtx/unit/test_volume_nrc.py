@@ -9,6 +9,22 @@ HERE = Path(__file__).resolve().parent
 SHADERS = HERE.parents[2] / "src/dxvk/shaders"
 
 
+def check_decoder(device, kernel):
+    # A signed hidden activation and distinct biases exercise both matrices
+    # and all twelve outputs of the cooperative-vector decoder.
+    matrices = np.zeros((24, 8), dtype=np.float16)
+    biases = np.zeros(24, dtype=np.float16)
+    matrices[0, 0], biases[0] = -2, 1
+    matrices[8:20, 0] = np.arange(1, 13)
+    biases[8:20] = np.arange(12, dtype=np.float16) * .25
+    packed = np.concatenate((matrices.ravel(), biases))
+    result = device.create_buffer(element_count=3, struct_size=16, usage=spy.BufferUsage.unordered_access)
+    kernel.dispatch(thread_count=[32, 1, 1], vars={
+        "PackedWeights": device.create_buffer(data=packed, usage=spy.BufferUsage.shader_resource), "Results": result})
+    np.testing.assert_array_equal(result.to_numpy().view(np.float32).ravel(), -.125 * matrices[8:20, 0] + biases[8:20])
+    print("PASS all 12 RGB coefficients from both FP16 cooperative-vector layers")
+
+
 def check_atlas(device, kernel):
     c0, c1 = np.sqrt(np.array([1, 3]) / (4 * np.pi))
     # Each Z slab carries a channel. The cascades along X have energies 1, 2 and 4.
@@ -67,7 +83,7 @@ def check_gradients(device, kernel):
 
 def main():
     device = spy.Device(type=spy.DeviceType.vulkan, compiler_options={"include_paths": [str(HERE), str(SHADERS)]})
-    for entry, check in (("lookup", check_atlas), ("trainRareLight", check_gradients)):
+    for entry, check in (("decode", check_decoder), ("lookup", check_atlas), ("trainRareLight", check_gradients)):
         program = device.load_program("volume_nrc_contracts.comp.slang", [entry])
         check(device, device.create_compute_kernel(program))
 

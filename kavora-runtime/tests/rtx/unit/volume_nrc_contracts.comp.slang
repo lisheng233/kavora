@@ -2,14 +2,29 @@
 import "rtx/algorithm/fog_radiance_cache.slang";
 import "rtx/algorithm/volume_nrc_network.slang";
 import "rtx/pass/volume_parameters.slang";
+#include "rtx/pass/volumetrics/volume_nrc.h"
 
 StructuredBuffer<float4> Parameters;
 StructuredBuffer<VolumeNrcFeature> Features;
 RWStructuredBuffer<int> Gradients;
+ByteAddressBuffer PackedWeights;
 StructuredBuffer<float4> Queries;
 Sampler3D<float4>.Handle Atlas;
 RWStructuredBuffer<float4> Results;
 uint Count;
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void decode(uint lane : SV_GroupIndex)
+{
+  CoopVec<half, VOLUME_NRC_WIDTH> features = CoopVec<half, VOLUME_NRC_WIDTH>(0);
+  features[0] = half(1);
+  const VolumeRadiance value = predictVolumeRadiance(PackedWeights, features);
+  if (lane < 3)
+  {
+    Results[lane] = value.moments[lane];
+  }
+}
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
