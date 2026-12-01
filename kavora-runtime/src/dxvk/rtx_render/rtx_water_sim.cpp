@@ -200,6 +200,7 @@ namespace dxvk {
       prepareWind(ctx, float(double(timeUs % periodUs) / kMicrosecondsPerSecond), windScale);
       m_shaderArgs.effects |= WATER_EFFECT_WIND;
     } else if (m_windSeed != nullptr) {
+      m_windBaseLevel = nullptr;
       m_wind = {};
       m_windSeed = nullptr;
       m_windScratch = nullptr;
@@ -313,9 +314,14 @@ namespace dxvk {
     ScopedGpuProfileZone(ctx, "Water Wind FFT");
     if (m_windSeed == nullptr) {
       Rc<DxvkContext> owner(ctx);
+      constexpr uint32_t levels = 7;
+      static_assert(kWaterWindResolution == (1 << (levels - 1)));
       m_wind = Resources::createImageResource(owner, "Water wind cascades",
         VkExtent3D{ kWaterWindResolution, kWaterWindResolution, 1 }, VK_FORMAT_R16G16B16A16_SFLOAT,
-        kWaterWindCascades, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
+        kWaterWindCascades, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+        0, VK_IMAGE_USAGE_STORAGE_BIT, {}, levels);
+      m_windBaseLevel = Resources::createImageView(owner, m_wind.image, VK_FORMAT_R16G16B16A16_SFLOAT,
+        kWaterWindCascades, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
       const auto spectrum = createWindSpectrum();
       m_windSeed = createWaterBuffer(ctx, sizeof(spectrum), "Water wind spectrum");
       m_windScratch = createWaterBuffer(ctx, sizeof(spectrum), "Water wind FFT scratch");
@@ -329,8 +335,19 @@ namespace dxvk {
     ctx->dispatch(kWaterWindResolution, kWaterWindCascades, 1);
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, WaterWindColumns::getShader());
     ctx->bindResourceBuffer(WATER_DETAIL_BINDING_INPUT, DxvkBufferSlice(m_windScratch));
-    ctx->bindResourceView(WATER_DETAIL_BINDING_OUTPUT, m_wind.view, nullptr);
+    ctx->bindResourceView(WATER_DETAIL_BINDING_OUTPUT, m_windBaseLevel, nullptr);
     ctx->dispatch(kWaterWindResolution, kWaterWindCascades, 1);
+
+    int32_t size = kWaterWindResolution;
+    for (uint32_t level = 1; level < m_wind.image->info().mipLevels; ++level) {
+      VkImageBlit region = {};
+      region.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, kWaterWindCascades };
+      region.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, 0, kWaterWindCascades };
+      region.srcOffsets[1] = { size, size, 1 };
+      size /= 2;
+      region.dstOffsets[1] = { size, size, 1 };
+      ctx->blitImage(m_wind.image, {}, m_wind.image, {}, region, VK_FILTER_LINEAR);
+    }
   }
 
   void RtxWaterSimulation::prepareRings(RtxContext* ctx, float time, float strength) {

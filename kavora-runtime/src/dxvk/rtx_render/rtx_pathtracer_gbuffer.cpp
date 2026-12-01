@@ -687,7 +687,7 @@ namespace dxvk {
 #undef GBUFFER_BIND_WATER_IMAGE
     if ((water.effects() & WATER_EFFECT_WIND) || water.ringView() != nullptr) {
       ctx->bindResourceSampler(GBUFFER_BINDING_WATER_TILE_SAMPLER, ctx->getResourceManager().getSampler(
-        VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT));
+        VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, 0.0f, true));
     }
 
     const auto& rainGround = ctx->getSceneManager().rainGroundBuffer();

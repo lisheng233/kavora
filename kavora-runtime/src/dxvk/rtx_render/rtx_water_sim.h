@@ -55,6 +55,7 @@ namespace dxvk {
     std::array<Resources::Resource, 2> m_state;
     std::array<Resources::Resource, 2> m_impacts;
     Resources::Resource m_wind;
+    Rc<DxvkImageView> m_windBaseLevel;
     Resources::Resource m_rings;
     std::array<WaterSimImpulse, kWaterSimMaxImpulses> m_impulses{};
     WaterSurfaceArgs m_shaderArgs{};
