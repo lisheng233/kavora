@@ -41,7 +41,7 @@ void main(uint2 pixel : SV_DispatchThreadID)
 
   // Fog samples the incident sky before applying its own ray attenuation.
   // The near integration ends where the shared far transfer begins.
-  if (volume.enable)
+  if (volume.enable || cb.enableDLSSRR)
   {
     const AtmosphereSegment near = integrateAtmosphereRange<ClearAtmosphereFog, ClearFogRadiance, SceneAirVisibility>(volume, {},
       CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, split, ambient, air);

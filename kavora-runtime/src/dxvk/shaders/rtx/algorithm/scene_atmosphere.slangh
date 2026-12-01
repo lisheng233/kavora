@@ -94,7 +94,7 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool = false>(floa
   const CloudLightingCache lighting = sceneCloudLightingCache();
   // The camera passes share the density march and haze with RR disabled.
   // Cache consumers still specialize to dense scattering at compile time.
-  const bool sampled = CameraRadiance && cb.enableDLSSRR;
+  const bool sampled = CameraRadiance && cb.enableDLSSRR && !volume.clouds.referenceViewScattering;
   const float scatteringQuantile = sampled && ray.hasCloud ? cloudScatteringQuantile(cameraPixel, cb.frameIdx) : 0.0f;
   const FroxelFogRadiance fog = FroxelFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg);
   typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, FroxelFogRadiance, SceneAirVisibility>;
