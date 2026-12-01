@@ -40,7 +40,7 @@ public float nextOpticalRandom(inout uint state)
 public OpticalSample sampleWaterScattering(float3 extinction, float3 scattering, float length, float u)
 {
   if (length <= 0 || !any(scattering > 0)) return {};
-  OpticalSample sample = sampleOpticalInterval(select(scattering > 0, extinction, floatMax), length, u);
+  OpticalSample sample = sampleOpticalInterval(select(scattering > 0, extinction, 0x1.fffffep127f), length, u);
   sample.weight *= scattering;
   return sample;
 }
