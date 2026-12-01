@@ -111,6 +111,7 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
   uint2 baseColumn;
   uint2 lastColumn;
   float2 fraction;
+  AtmosphereSegment previousPrefix;
 
   __init(float2 pixel)
   {
@@ -118,6 +119,7 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
     const float2 index = clamp(pixel / float(hazeColumnStride()) - 0.5f, 0.0f, float2(lastColumn));
     baseColumn = uint2(index);
     fraction = frac(index);
+    previousPrefix = emptyAtmosphereSegment();
   }
 
   AtmosphereSegment prefix<let Water : bool>(float distance)
@@ -154,18 +156,21 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
     return result;
   }
 
-  AtmosphereSegment range(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,
+  [mutating] AtmosphereSegment range(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,
     out FogScatterSample sample)
   {
     sample = {};
-    AtmosphereSegment result = prefix<false>(end);
+    // The camera compositor advances from zero through contiguous ranges.
+    // The four column lookups at this interval's start were its predecessor's end.
+    const AtmosphereSegment current = prefix<false>(end);
+    AtmosphereSegment result = current;
     if (begin > 0)
     {
-      const AtmosphereSegment start = prefix<false>(begin);
-      const float3 invT = rcp(max(start.transmittance, 1e-30f));
-      result.radiance = max(result.radiance - start.radiance, 0.0f) * invT;
+      const float3 invT = rcp(max(previousPrefix.transmittance, 1e-30f));
+      result.radiance = max(result.radiance - previousPrefix.radiance, 0.0f) * invT;
       result.transmittance = saturate(result.transmittance * invT);
     }
+    previousPrefix = current;
     return result;
   }
 };
