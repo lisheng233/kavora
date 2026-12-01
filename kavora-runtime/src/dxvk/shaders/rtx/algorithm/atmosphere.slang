@@ -389,10 +389,11 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
   }
 };
 
-public AtmosphereSegment integrateAtmosphereWithHaze<Haze : IAtmosphereHaze>(
+public AtmosphereSegment integrateAtmosphereWithHaze<Haze : IAtmosphereHaze, let CanSampleCloudScattering : bool>(
   VolumeArgs args, Haze haze, float cloudSampleOffset,
   Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, CloudLightingCache cloudLighting,
-  AtmosphereRay ray, float rangeBegin, float rangeEnd, float3 cloudAmbient, AirTables airTables)
+  AtmosphereRay ray, float rangeBegin, float rangeEnd, float3 cloudAmbient, AirTables airTables,
+  bool sampleCloudScattering = false, uint scatteringSeed = 0, float scatteringScramble = 0)
 {
   AtmosphereSegment result = emptyAtmosphereSegment();
   float previous = rangeBegin;
@@ -426,17 +427,17 @@ public AtmosphereSegment integrateAtmosphereWithHaze<Haze : IAtmosphereHaze>(
       const float end = min(rangeEnd, interval.y);
       nextCloudStart = end;
       const uint layer = nearest / 2;
-      CloudViewTransfer cloud = CloudViewTransfer(layer, cloudAmbient,
-        cloudLighting, ray.cloudPhase, weather, base, detail);
+      CloudViewTransfer<CanSampleCloudScattering> cloud = CloudViewTransfer<CanSampleCloudScattering>(layer, cloudAmbient,
+        cloudLighting, ray.cloudPhase, weather, base, detail, scatteringSeed ^ (nearest * 0x9e3779b9u), scatteringScramble,
+        sampleCloudScattering);
       marchCloudView(args.clouds, ray.origin, ray.direction, layer, interval, float2(nearestStart, end),
         ray.cloudAngularFootprint, weather, base, detail, cloud, cloudSampleOffset);
-      depth = cloud.moments.y > 0.0f ? clamp(distanceScale * cloud.moments.x / cloud.moments.y, nearestStart, end)
-        : 0.5f * (nearestStart + end);
-      clouds = { cloud.radiance, cloud.transmission.xxx, float3(cloud.moments, float(layer) * cloud.moments.y) };
-      if (clouds.cloudMoments.y == 0.0f)
+      if (cloud.moments.y == 0.0f)
       {
         continue;
       }
+      depth = clamp(distanceScale * cloud.moments.x / cloud.moments.y, nearestStart, end);
+      clouds = { cloud.scatteredRadiance(args.clouds), cloud.transmission.xxx, float3(cloud.moments, float(layer) * cloud.moments.y) };
     }
     result = composeAtmosphereSegments(result, haze.range(args, ray, previous, depth, airTables));
     result = composeAtmosphereSegments(result, clouds);
@@ -454,7 +455,8 @@ public AtmosphereSegment integrateAtmosphereRange<Fog : IAtmosphereFog, FogRadia
   Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, CloudLightingCache cloudLighting,
   AtmosphereRay ray, float rangeBegin, float rangeEnd, float3 cloudAmbient, AirTables airTables)
 {
-  return integrateAtmosphereWithHaze(args, IntegratedAtmosphereHaze<Fog, FogRadiance, Visibility>(fogRadiance), cloudViewSampleOffset(ray.direction),
+  return integrateAtmosphereWithHaze<IntegratedAtmosphereHaze<Fog, FogRadiance, Visibility>, false>(
+    args, IntegratedAtmosphereHaze<Fog, FogRadiance, Visibility>(fogRadiance), cloudViewSampleOffset(ray.direction),
     weather, base, detail, cloudLighting, ray, rangeBegin, rangeEnd, cloudAmbient, airTables);
 }
 

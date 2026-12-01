@@ -6,6 +6,7 @@
 #include "rtx/algorithm/scene_cloud_lighting.slangh"
 #include "rtx/algorithm/environment_radiance.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
+#include "rtx/algorithm/cloud_camera_samples.slangh"
 import "rtx/concept/camera/camera.slang";
 import "rtx/algorithm/clouds.slang";
 import "rtx/algorithm/cloud_sky.slang";
@@ -74,8 +75,9 @@ bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float distan
   return true;
 }
 
-AtmosphereSegment resolveSceneAtmosphere(float3 origin, float3 direction, float distance, uint volumeHint,
-  float3 mediumExtinction, bool allowFarTail, float cloudAngularFootprint = 0)
+AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool = false>(float3 origin, float3 direction,
+  float distance, uint volumeHint, float3 mediumExtinction, bool allowFarTail, float cloudAngularFootprint = 0,
+  uint2 cameraPixel = uint2(0))
 {
   const VolumeArgs volume = cb.volumeArgs;
   AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, origin, direction,
@@ -87,9 +89,22 @@ AtmosphereSegment resolveSceneAtmosphere(float3 origin, float3 direction, float 
   float3 cachedDirection;
   const bool useTail = allowFarTail && findSharedAtmosphereTail(volume, ray, distance, volumeHint,
     cachedBegin, cachedUV, cachedDepthProjection, cachedDirection);
-  AtmosphereSegment transfer = integrateAtmosphereRange<SceneAtmosphereFog, SceneAirVisibility>(volume, VolumeFilteredRadianceY,
-    VolumeFilteredRadianceCoCg, CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler,
-    sceneCloudLightingCache(), ray, 0, useTail ? cachedBegin : distance, ambient, sceneAirTables(volume.air, LinearWrapSampler));
+  const float end = useTail ? cachedBegin : distance;
+  const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
+  const CloudLightingCache lighting = sceneCloudLightingCache();
+  // The camera passes share the density march and haze with RR disabled.
+  // Cache consumers still specialize to dense scattering at compile time.
+  const bool sampled = CameraRadiance && cb.enableDLSSRR;
+  CloudCameraSamples samples = {};
+  if (sampled && ray.hasCloud)
+  {
+    samples = CloudCameraSamples(cameraPixel, cb.frameIdx);
+  }
+  const FroxelFogRadiance fog = FroxelFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg);
+  typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, FroxelFogRadiance, SceneAirVisibility>;
+  AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, CameraRadiance>(volume, Haze(fog), cloudViewSampleOffset(direction),
+    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, end, ambient, air,
+    sampled, samples.seed, samples.scramble);
   // An opaque prefix has already reached the integral's cutoff. Appending the
   // cached cloud moments here could attribute motion to a cloud behind it.
   if (useTail && any(transfer.transmittance >= kOpaqueCloudTransmittance))

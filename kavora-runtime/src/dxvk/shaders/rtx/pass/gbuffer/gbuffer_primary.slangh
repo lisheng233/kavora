@@ -403,6 +403,9 @@ void geometryResolverVertex(
   }
 
   // Note: Virtual hit distance and motion account for the ray traversing ray portals and PSR interactions.
+  recordWaterOpticalInterface(geometryResolverState.pixelCoordinate, surface, surfaceInteraction, material,
+    !geometryResolverState.directionAltered && !geometryResolverState.isViewModelSurface &&
+    geometryResolverState.portalSpace == PORTAL_SPACE_NONE);
   const vec3 virtualMotion = quaternionTransformVector(geometryResolverState.accumulatedRotation, surfaceInteraction.motion, true);
   const VirtualHitProjection projection =
     projectVirtualHit(cb.camera, cb.forceStaticSceneMotionVectors, geometryResolverState.pixelCoordinate, geometryResolverState.accumulatedHitDistance, virtualMotion);
@@ -583,6 +586,10 @@ void geometryResolverVertex(
 
 void preprocessPrimaryRayState(inout Ray originalCameraRay, inout GeometryResolverState geometryResolverState)
 {
+  if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0)
+  {
+    WaterOpticsCurrent[geometryResolverState.pixelCoordinate] = uint2(0);
+  }
   // Recreate the original primary camera ray
 
   originalCameraRay = rayCreatePrimaryFromPixel(cb.camera, geometryResolverState.pixelCoordinate);

@@ -1,0 +1,172 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 GBwater
+// SPDX-License-Identifier: MIT
+#pragma once
+
+import "rtx/concept/camera/camera.slang";
+
+layout(rg32ui, binding = GBUFFER_BINDING_WATER_OPTICS_CURRENT)
+RWTexture2D<uint2> WaterOpticsCurrent;
+layout(binding = GBUFFER_BINDING_WATER_OPTICS_PREVIOUS)
+Texture2D<uint2> WaterOpticsPrevious;
+
+float waterOpticalElevation(float3 position)
+{
+  return cb.isZUp ? position.z : position.y;
+}
+
+void recordWaterOpticalInterface(uint2 pixel, Surface surface, SurfaceInteraction hit,
+  PolymorphicSurfaceMaterialInteraction material, bool cameraSegment)
+{
+  if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) == 0)
+  {
+    return;
+  }
+  const bool animated = material.type == surfaceMaterialTypeTranslucent &&
+    (material.bdata0 & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER);
+  if (cameraSegment && animated && surface.isStatic && abs(waterOpticalElevation(hit.triangleNormal)) > 0.999f)
+  {
+    const float height = waterOpticalElevation(hit.position);
+    WaterOpticsCurrent[pixel] = uint2(sphereDirectionToSnorm2x16(material.shadingNormal),
+      asuint(height == 0.0f ? 0.0f : height) ^ 0x80000000u);
+  }
+}
+
+float3 waterOpticalRay(float3 incident, float3 normal, bool transmission, float eta)
+{
+  return transmission ? refract(incident, normal, eta) : reflect(incident, normal);
+}
+
+bool waterPreviousNormal(float2 center, uint plane, out float3 normal)
+{
+  const float2 pixel = center - 0.5f;
+  const int2 corner = int2(floor(pixel));
+  if (any(corner < 0) || any(corner + 1 >= int2(cb.camera.resolution)))
+  {
+    normal = 0;
+    return false;
+  }
+  const float2 f = frac(pixel);
+  const uint2 a = WaterOpticsPrevious[corner];
+  const uint2 b = WaterOpticsPrevious[corner + int2(1, 0)];
+  const uint2 c = WaterOpticsPrevious[corner + int2(0, 1)];
+  const uint2 d = WaterOpticsPrevious[corner + 1];
+  const uint4 keys = uint4(a.y, b.y, c.y, d.y);
+  const float height = asfloat(plane ^ 0x80000000u);
+  const float heightTolerance = max(1e-4f, abs(height) * 4.76837158e-7f);
+  if (any(keys == 0) || any(abs(asfloat(keys ^ 0x80000000u) - height) > heightTolerance))
+  {
+    normal = 0;
+    return false;
+  }
+  normal = normalize(lerp(lerp(snorm2x16ToSphereDirection(a.x), snorm2x16ToSphereDirection(b.x), f.x),
+    lerp(snorm2x16ToSphereDirection(c.x), snorm2x16ToSphereDirection(d.x), f.x), f.y));
+  return true;
+}
+
+bool waterOpticalResidual(float2 center, uint plane, float3 eye, float3 target, bool distant, bool transmission, float eta,
+  out float2 residual)
+{
+  residual = 0;
+  float3 normal;
+  if (!waterPreviousNormal(center, plane, normal))
+  {
+    return false;
+  }
+  const float3 incident = cameraScreenUVToPrevDirection(cb.camera, center / float2(cb.camera.resolution), true).worldDirection;
+  const float up = waterOpticalElevation(incident);
+  const float height = asfloat(plane ^ 0x80000000u);
+  const float elevationDelta = height - waterOpticalElevation(eye);
+  if (abs(up) < 1e-5f || elevationDelta * up <= 0.0f || dot(incident, normal) >= 0.0f)
+  {
+    return false;
+  }
+  const float distance = elevationDelta / up;
+  const float3 outgoing = waterOpticalRay(incident, normal, transmission, eta);
+  const float3 towardTarget = distant ? target : normalize((target - eye) - incident * distance);
+  if (dot(outgoing, towardTarget) <= 0.0f)
+  {
+    return false;
+  }
+  float3 u, v;
+  calcOrthonormalBasis(towardTarget, u, v);
+  residual = float2(dot(outgoing, u), dot(outgoing, v));
+  return true;
+}
+
+bool solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing, float3 previousTarget, bool distant, bool transmission, float eta,
+  out float2 motion)
+{
+  motion = 0;
+  if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_HISTORY) == 0)
+  {
+    return false;
+  }
+  const uint2 water = WaterOpticsCurrent[pixel];
+  if (water.y == 0)
+  {
+    return false;
+  }
+  const Ray view = rayCreatePrimaryFromPixel(cb.camera, pixel);
+  const float tolerance = 2.0f * view.spreadAngle;
+  const float3 predicted = waterOpticalRay(view.direction, snorm2x16ToSphereDirection(water.x), transmission, eta);
+  if (length(predicted - currentOutgoing) > tolerance)
+  {
+    return false;
+  }
+  const float height = asfloat(water.y ^ 0x80000000u);
+  const float3 eye = cameraGetPreviousWorldPosition(cb.camera);
+  const float up = waterOpticalElevation(view.direction);
+  if (abs(up) < 1e-5f)
+  {
+    return false;
+  }
+  const float3 current = view.origin + view.direction * ((height - waterOpticalElevation(view.origin)) / up);
+  const float4 clip = mul(cb.camera.prevWorldToProjectionJittered, float4(current - eye, 0.0f));
+  if (clip.w <= 0.0f)
+  {
+    return false;
+  }
+  float2 center = (clip.xy / clip.w * float2(0.5f, -0.5f) + 0.5f) * float2(cb.camera.resolution);
+  float2 error;
+  if (!waterOpticalResidual(center, water.y, eye, previousTarget, distant, transmission, eta, error))
+  {
+    return false;
+  }
+  [loop]
+  for (uint i = 0; i < 2 && length(error) > tolerance; i++)
+  {
+    float2 dx, dy;
+    if (!waterOpticalResidual(center + float2(1, 0), water.y, eye, previousTarget, distant, transmission, eta, dx) ||
+        !waterOpticalResidual(center + float2(0, 1), water.y, eye, previousTarget, distant, transmission, eta, dy))
+    {
+      return false;
+    }
+    dx -= error;
+    dy -= error;
+    const float determinant = dx.x * dy.y - dx.y * dy.x;
+    if (abs(determinant) < 1e-10f)
+    {
+      return false;
+    }
+    center -= float2(error.x * dy.y - error.y * dy.x, dx.x * error.y - dx.y * error.x) / determinant;
+    if (!waterOpticalResidual(center, water.y, eye, previousTarget, distant, transmission, eta, error))
+    {
+      return false;
+    }
+  }
+  if (length(error) > tolerance)
+  {
+    return false;
+  }
+  // Resolve the correspondence in the jittered history, then project it
+  // through the unjittered previous camera for the NGX motion convention.
+  const float3 previous = cameraScreenUVToPrevDirection(cb.camera, center / float2(cb.camera.resolution), true).worldDirection;
+  const float4 previousClip = mul(cb.camera.prevWorldToProjection, float4(previous, 0));
+  if (previousClip.w <= 0)
+  {
+    return false;
+  }
+  const float2 ndc = cameraPixelCoordinateToNDC(cb.camera, pixel);
+  motion = cameraCalcMotionVectorPixel(cb.camera, ndc, previousClip.xy / previousClip.w);
+  return validRRSpecularMotion(motion);
+}

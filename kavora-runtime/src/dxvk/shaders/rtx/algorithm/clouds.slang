@@ -543,16 +543,16 @@ public float cloudSourceColumnDepth(CloudArgs args, float3 position, float altit
   return lerp(cached, sum * spacing * (layer == 0 ? args.extinction : args.highExtinction), edge);
 }
 
-public float3 cloudIncidentRadiance<let Column : bool = false>(CloudArgs args, float3 position,
+public float3 cloudIncidentRadiance(CloudArgs args, float3 position,
   uint layer, float3 ambientRadiance,
   Sampler2DArray<float4> weatherSampler, Sampler3D<float4> baseSampler, Sampler3D<float4> detailSampler,
-  CloudLightingCache cache, CloudRayPhase rayPhase)
+  CloudLightingCache cache, CloudRayPhase rayPhase, bool column = false)
 {
   float3 source = 0.0f;
   const float altitude = cloudAltitude(cloudDensityParameters(args), position);
   const float3 uv = cloudLocalLightCoordinates(args, position, altitude, layer);
   const float2 verticalDepth = cache.local.SampleLevel(uv, 0);
-  const float3 neuralPosition = Column ? cloudLocalLightPosition(args, uv.xz, altitude, layer) : position;
+  const float3 neuralPosition = column ? cloudLocalLightPosition(args, uv.xz, altitude, layer) : position;
   const float meanCosine = cloudMeanCosine(layer);
   const float totalVerticalDepth = cloudSourceColumnDepth(args, position, altitude, layer, verticalDepth.x + verticalDepth.y,
     weatherSampler, baseSampler, detailSampler);

@@ -41,6 +41,9 @@ namespace dxvk {
 
     void prewarmShaders(DxvkPipelineManager& pipelineManager) const;
     void dispatchPrimaryTraversal(class RtxContext* ctx, const VkExtent3D& rayDims, const VolumeArgs& volume);
+    // Primary intersections are available until the G-buffer runs.
+    const Rc<DxvkBuffer>& getPrimaryIntersectionStorage() const { return m_pathStorage; }
+    bool waterOpticsHistoryValid(uint32_t frame) const { return m_waterOpticsFrame + 1 == frame; }
 
     // Supplies the surface and reconstruction guides for lighting and temporal consumers.
     using DispatchResources = FrameResourceView<
@@ -120,6 +123,8 @@ namespace dxvk {
     void ensurePathBuffers(const VkExtent3D& rayDims, const VolumeArgs& volume);
 
     Rc<DxvkBuffer> m_pathStorage;
+    std::array<Resources::Resource, 2> m_waterOptics;
+    uint32_t m_waterOpticsFrame = ~0u;
     Rc<DxvkBuffer> m_pathQueues;
     size_t m_loggedDispatchHash[2] = {};
 

@@ -19,6 +19,7 @@ ConstantBuffer<GbufferPushConstants> push;
 #include "rtx/pass/gbuffer/primary_haze_cache.slangh"
 #include "rtx/algorithm/environment_radiance.slangh"
 #include "rtx/algorithm/scene_cloud_lighting.slangh"
+#include "rtx/algorithm/cloud_camera_samples.slangh"
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -36,8 +37,19 @@ void main(uint2 invocation : SV_DispatchThreadID)
   const AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(cb.volumeArgs, CloudPhaseSampler,
     cameraRay.origin, cameraRay.direction, 0, medium);
   const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(cb.volumeArgs.clouds) : float3(0);
-  const AtmosphereSegment transfer = integrateAtmosphereWithHaze(cb.volumeArgs, CachedAtmosphereHaze(center),
-    cloudPixelSampleOffset(pixel, cb.frameIdx), CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler,
-    sceneCloudLightingCache(), ray, 0, loadAtmosphereEndpoint(pixel), ambient, sceneAirTables(cb.volumeArgs.air, LinearWrapSampler));
+  const CachedAtmosphereHaze haze = CachedAtmosphereHaze(center);
+  const float sampleOffset = cloudPixelSampleOffset(pixel, cb.frameIdx);
+  const float endpoint = loadAtmosphereEndpoint(pixel);
+  const AirTables air = sceneAirTables(cb.volumeArgs.air, LinearWrapSampler);
+  const CloudLightingCache light = sceneCloudLightingCache();
+  const bool sampled = cb.enableDLSSRR;
+  CloudCameraSamples samples = {};
+  if (sampled && ray.hasCloud)
+  {
+    samples = CloudCameraSamples(pixel, cb.frameIdx);
+  }
+  const AtmosphereSegment transfer = integrateAtmosphereWithHaze<CachedAtmosphereHaze, true>(cb.volumeArgs, haze, sampleOffset,
+    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, light, ray, 0, endpoint, ambient, air,
+    sampled, samples.seed, samples.scramble);
   storePrimaryAtmosphere(pixel, transfer);
 }

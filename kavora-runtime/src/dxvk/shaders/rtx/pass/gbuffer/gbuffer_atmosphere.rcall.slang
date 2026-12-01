@@ -26,8 +26,8 @@ import "rtx/algorithm/atmosphere.slang";
 [shader("callable")]
 void main(inout AtmosphereCallData data)
 {
-  const AtmosphereSegment segment = resolveSceneAtmosphere(data.origin, data.direction, data.distance,
-    data.volumeHint, data.mediumExtinction, data.allowFarTail, data.cloudAngularFootprint);
+  const AtmosphereSegment segment = resolveSceneAtmosphere<true>(data.origin, data.direction, data.distance,
+    data.volumeHint, data.mediumExtinction, data.allowFarTail, data.cloudAngularFootprint, data.cameraPixel);
   data.radiance = segment.radiance;
   data.transmittance = segment.transmittance;
   data.cloudMoments = segment.cloudMoments;

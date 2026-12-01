@@ -487,7 +487,7 @@ struct RaytraceArgs {
   int sceneOriginX;
   int sceneOriginZ;
   vec2 previousSceneOffset;
-  uint raytraceTailPadding;
+  uint waterOpticsMode;
 
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
