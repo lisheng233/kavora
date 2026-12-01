@@ -1,0 +1,75 @@
+/* SPDX-License-Identifier: MIT */
+#pragma once
+
+#include "rtx/algorithm/ordered_intersection.slangh"
+#include "rtx/concept/surface_material/surface_material.slangh"
+#include "rtx/utility/volume_integral.h"
+import "rtx/concept/surface_material/translucent_medium.slang";
+import "rtx/algorithm/visibility_material.slang";
+import "rtx/utility/material_optics.slang";
+
+// Connect a volume sample to a selected light along a straight visibility
+// segment. Thick boundaries contribute extinction over distance, while
+// sheet materials contribute once at their hit. Specular caustics remain
+// transport paths and are not represented by this connection.
+float3 volumeTranslucentVisibility(Ray ray)
+{
+  RayDesc trace = rayToRayDesc(ray);
+  float3 transmission = 1;
+  uint medium = SURFACE_INDEX_INVALID;
+  float previous = 0;
+  [loop]
+  for (uint layer = 0; layer < 12 && trace.TMin < trace.TMax; layer++)
+  {
+    const RayHitInfo hit = traceOrderedIntersection(trace, 0, OBJECT_MASK_TRANSLUCENT,
+      ray.coneRadius, ray.spreadAngle);
+    if (!hit.hasHit)
+    {
+      return transmission * volumeTransmittance(translucentMediumExtinction(medium, surfaceMaterials), ray.tMax - previous);
+    }
+    trace.TMin = asfloat(asuint(hit.hitDistance) + 1);
+    const RayInteraction interaction = rayInteractionCreate(ray, hit);
+    const Surface surface = surfaces[uint(interaction.surfaceIndex)];
+    if (surface.isMatchedIorBoundary)
+    {
+      float uniformExtinction;
+      const SurfaceInteraction boundary = surfaceInteractionCreateMatchedIorBoundary(surface, interaction, ray, uniformExtinction);
+      transmission *= volumeTransmittance(translucentMediumExtinction(medium, surfaceMaterials), hit.hitDistance - previous);
+      medium = translucentBoundaryMedium(surface.surfaceMaterialIndex, boundary, uniformExtinction);
+      previous = hit.hitDistance;
+      continue;
+    }
+    SurfaceInteraction si = surfaceInteractionCreateWithoutMotion<SurfaceGenerateTangents>(surface, interaction, ray, false);
+    if (isSurfaceClipped(surface, si))
+    {
+      continue;
+    }
+    const TranslucentSurfaceMaterial material = translucentSurfaceMaterialCreate(surfaceMaterials[surface.surfaceMaterialIndex], true);
+    const TranslucentSurfaceMaterialInteraction sample = translucentSurfaceMaterialInteractionCreate(material, surface, si, interaction);
+    if (material.thicknessOrMeasurementDistance < 0)
+    {
+      transmission *= thinTransparentVisibilityAttenuation(
+        translucentSurfaceMaterialInteractionGetThinWallThickness(sample), si.geometryNormal,
+        ray.direction, sample.transmittanceColor);
+    }
+    else
+    {
+      const uint materialMedium = translucentMediumEnter(sample);
+      if (!hit.frontHit && medium == SURFACE_INDEX_INVALID)
+      {
+        // The receiver can be inside the first medium encountered.
+        medium = materialMedium;
+      }
+      transmission *= volumeTransmittance(translucentMediumExtinction(medium, surfaceMaterials), hit.hitDistance - previous);
+      medium = hit.frontHit ? materialMedium : SURFACE_INDEX_INVALID;
+      previous = hit.hitDistance;
+      const float cosine = abs(dot(si.geometryNormal, ray.direction));
+      transmission *= 1.0f - evalTranslucentSchlickFresnel(sample.baseReflectivity, cosine);
+    }
+    if (all(transmission < 1e-4f))
+    {
+      return 0;
+    }
+  }
+  return transmission;
+}

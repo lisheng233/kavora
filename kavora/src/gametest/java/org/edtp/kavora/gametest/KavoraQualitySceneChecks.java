@@ -107,8 +107,7 @@ final class KavoraQualitySceneChecks {
         for (String key : List.of("rtx.clouds.steps", "rtx.clouds.highSteps", "rtx.clouds.lightSteps",
                 "rtx.clouds.maxDistanceMeters", "rtx.clouds.highMaxDistanceMeters",
                 "rtx.volumetrics.fogIntegrationMode", "rtx.volumetrics.fogIntegrationPixelStride",
-                "rtx.volumetrics.initialRISSampleCount", "rtx.volumetrics.spatialReuseMaxSampleCount",
-                "rtx.volumetrics.restirGridScale", "rtx.volumetrics.restirFroxelDepthSlices", "rtx.risLightSampleCount",
+                "rtx.risLightSampleCount",
                 "rtx.displacement.mode", "rtx.displacement.maxIterations", "rtx.di.initialSampleCount",
                 "rtx.pathMaxBounces", "rtx.enablePSRR", "rtx.enablePSTR", "rtx.upscalerType",
                 "rtx.qualityDLSS", "rtx.enableRayReconstruction", "rtx.dlfg.enable")) {

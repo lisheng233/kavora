@@ -51,7 +51,6 @@
 #define COMPOSITE_BSDF_FACTOR_INPUT                                 17
 #define COMPOSITE_BSDF_FACTOR2_INPUT                                18
 
-#define COMPOSITE_VOLUME_FILTERED_RADIANCE_AGE_INPUT                20
 #define COMPOSITE_VOLUME_FILTERED_RADIANCE_Y_INPUT                  21
 #define COMPOSITE_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT              22
 #define COMPOSITE_ALPHA_GBUFFER_INPUT                               23

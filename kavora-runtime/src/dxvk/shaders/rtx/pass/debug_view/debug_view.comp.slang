@@ -37,7 +37,6 @@
 #include "rtx/utility/geometry_flags.slangh"
 #include "rtx/utility/noise.slangh"
 #include "rtx/utility/procedural_noise.slangh"
-#include "rtx/algorithm/volume_composite_helpers.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
 
 #include "rtxdi/Reservoir.slangh"
@@ -45,6 +44,7 @@
 #include "rtx/pass/sharc/sharc_update_grid.slangh"
 #include "rtx/algorithm/accumulate.slangh"
 
+#include "rtx/concept/surface/surface.h"
 #include "rtx/concept/surface/minimal_surface_interaction.slangh"
 
 uint32_t RAB_EncodeNormal(float3 normal)
@@ -84,15 +84,6 @@ Texture2D<float4> RtxdiConfidence;
 Texture2D<float4> RenderOutput;
 [[vk::binding(DEBUG_VIEW_BINDING_TERRAIN_INPUT)]]
 Texture2D<float4> TerrainTexture;
-[[vk::binding(DEBUG_VIEW_BINDING_VOLUME_RESERVOIRS_INPUT)]]
-Texture3D<uint4> VolumeReservoirs;
-
-[[vk::binding(DEBUG_VIEW_BINDING_VOLUME_AGE_INPUT)]]
-Sampler3D<float> VolumeFilteredRadianceAge;
-[[vk::binding(DEBUG_VIEW_BINDING_VOLUME_RADIANCE_Y_INPUT)]]
-Sampler3D<float4> VolumeFilteredRadianceY;
-[[vk::binding(DEBUG_VIEW_BINDING_VOLUME_RADIANCE_COCG_INPUT)]]
-Sampler3D<float2> VolumeFilteredRadianceCoCg;
 
 [[vk::binding(DEBUG_VIEW_BINDING_VALUE_NOISE_SAMPLER)]]
 Sampler3D<float4> ValueNoiseSampler;
@@ -456,98 +447,6 @@ vec4 loadInput(inout RNG randomState, ivec2 threadId)
       value.a = 1.0;
     }
     break;
-  case DEBUG_VIEW_VOLUME_HISTORY:
-  case DEBUG_VIEW_VOLUME_RESERVOIR_WEIGHTS:
-  case DEBUG_VIEW_VOLUME_RESERVOIR_DEPTH_LAYERS: {
-    const Camera camera = cb.camera;
-    VolumeArgs volumeArgs = cb.volumeArgs;
-    const bool showHistory = cb.debugViewIdx == DEBUG_VIEW_VOLUME_HISTORY;
-    const uvec3 froxelDimensions = showHistory
-      ? uvec3(volumeArgs.froxelGridDimensions, volumeArgs.froxelDepthSlices)
-      : uvec3(volumeArgs.restirFroxelGridDimensions, volumeArgs.restirFroxelDepthSlices);
-      
-    vec2 screenUV = cameraPixelCoordinateToScreenUV(camera, threadId.xy);
-    screenUV.x *= cb.volumeArgs.numFroxelVolumes;
-    const float froxelVolume = floor(screenUV.x);
-    screenUV.x = frac(screenUV.x);
-    const uint widthTiles = ceil(sqrt(float(froxelDimensions.z)));
-    const uint heightTiles = ceil(float(froxelDimensions.z) / widthTiles);
-    const uint previewLevel = uint(screenUV.x * widthTiles) + uint(screenUV.y * heightTiles) * widthTiles;
-
-    VolumeReSTIR_Reservoir reservoir = VolumeReSTIR_Reservoir::createEmpty();
-
-    if (previewLevel < froxelDimensions.z)
-    {
-      vec2 previewUV = mod(screenUV, vec2(1.0f / widthTiles, 1.0f / heightTiles)) * vec2(widthTiles, heightTiles);
-      previewUV.x = clamp(previewUV.x, volumeArgs.minFilteredRadianceU, volumeArgs.maxFilteredRadianceU);
-      previewUV.x = (previewUV.x + froxelVolume) * volumeArgs.inverseNumFroxelVolumes;
-      const float previewW = (float(previewLevel) + 0.5f) / float(froxelDimensions.z);
-      if (showHistory)
-      {
-        value = float4(volumeArgs.resetHistory ? 1 : 0,
-          VolumeFilteredRadianceAge.SampleLevel(float3(previewUV, previewW), 0),
-          float(volumeArgs.maxAccumulationFrames) / 255.0f, 1);
-        break;
-      }
-
-      VolumeReSTIR_PackedReservoir packedReservoir;
-      packedReservoir.data0 = VolumeReservoirs[uint3(vec3(previewUV, previewW) * froxelDimensions)];
-      reservoir = VolumeReSTIR_Reservoir::createFromPacked(packedReservoir);
-      if (cb.debugViewIdx == DEBUG_VIEW_VOLUME_RESERVOIR_WEIGHTS)
-      {
-        value = !isValidValue(reservoir.weightSum) || !isValidValue(reservoir.lightSample.targetPdf)
-          ? float4(1, 0, 1, 1)
-          : float4(log2(1.0f + max(0.0f, reservoir.weightSum)) / 16.0f,
-              log2(1.0f + max(0.0f, reservoir.lightSample.targetPdf)) / 16.0f,
-              min(1.0f, float(reservoir.sampleCount) / 32.0f), 1);
-      }
-      else if(cb.debugKnob.x <= 1.f)
-      {
-        value = reservoir.sampleCount;
-      }
-      else if(cb.debugKnob.x <= 2.f)
-      {
-        value = reservoir.lightSample.lightIndex;
-      }
-      else if(cb.debugKnob.x <= 3.f)
-      {
-        value = reservoir.weightSum;
-      }
-      else if(cb.debugKnob.x <= 4.f)
-      {
-        value = reservoir.lightSample.targetPdf;
-      }
-      else if(cb.debugKnob.x <= 5.f)
-      {
-        value = reservoir.knownVisible ? float4(0, 1, 0, 1) : float4(1, 0, 0, 1);
-      }
-      else 
-      {
-        value.xy = float2(reservoir.lightSample.lightSampleCoordinates);
-      }
-    }
-
-    break;
-  }
-  case DEBUG_VIEW_VOLUME_PREINTEGRATION: {
-    const Camera camera = cb.camera;
-    const VolumeArgs volumeArgs = cb.volumeArgs;
-      
-    const vec2 screenUV = cameraPixelCoordinateToScreenUV(camera, threadId.xy);
-    const CameraDirections primaryRayDirections = cameraPixelCoordinateToDirection(camera, threadId.xy);
-    
-    // Calculate volumetric radiance and attenuation if volumetric lighting is enabled
-
-    vec3 volumetricPreintegratedRadiance = vec3(0.0f, 0.0f, 0.0f);
-    vec3 volumeAttenuation = vec3(1.0f, 1.0f, 1.0f);
-    float volumetricIntegrationOffset = 0.f;
-    integrateVolumetricNEE(
-      randomState, VolumeFilteredRadianceAge, VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg,
-      volumeArgs, cb.animationTimeSec * 1000, threadId.xy, screenUV, false, cameraGetWorldPosition(camera), volumeArgs.froxelMaxDistance, primaryRayDirections.worldDirection,
-      volumetricPreintegratedRadiance, volumeAttenuation);
-    value.xyz = volumetricPreintegratedRadiance;
-    break;
-  }
   case DEBUG_VIEW_SCROLLING_LINE:
     value = RenderOutput[upscaledPixelCoordinate];
     if (threadId.x == (cb.frameIdx + 10) % cb.debugViewResolution.x)

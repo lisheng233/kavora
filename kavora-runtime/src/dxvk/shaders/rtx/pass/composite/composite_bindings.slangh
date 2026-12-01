@@ -76,8 +76,6 @@ Texture2D<float2> BSDFFactor2;
 layout(binding = COMPOSITE_PIXEL_SAMPLING_RATE_INPUT)
 Texture2D<float> SparseRenderingPixelSamplingRate;
 
-layout(binding = COMPOSITE_VOLUME_FILTERED_RADIANCE_AGE_INPUT)
-Sampler3D<float> VolumeFilteredRadianceAge;
 layout(binding = COMPOSITE_VOLUME_FILTERED_RADIANCE_Y_INPUT)
 Sampler3D<float4> VolumeFilteredRadianceY;
 layout(binding = COMPOSITE_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT)

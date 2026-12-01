@@ -23,11 +23,12 @@
 
 #include "rtx/utility/shader_types.h"
 #ifdef __cplusplus
-#include "rtx/concept/camera/volume_camera.h"
 #define CAMERA_PARAMETER
 #else
 #define CAMERA_PARAMETER public
 #endif
+
+CAMERA_PARAMETER static const uint rightHandedFlag = 1 << 0;
 
 CAMERA_PARAMETER struct Camera
 {

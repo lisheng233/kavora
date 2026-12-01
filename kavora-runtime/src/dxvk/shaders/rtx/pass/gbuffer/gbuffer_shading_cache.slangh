@@ -49,10 +49,8 @@ vec3 approximateDiffuseLayerRadiance(SurfaceInteraction surfaceInteraction,
 
   // Fetch data from the radiance cache for the current surface interaction
 
-  const VolumeArgs volumeArgs = cb.volumeArgs;
-  const uint froxelVolumeHint = portalSpaceToVolumeHint(portalSpace);
-  const vec3 accumulatedOutgoingRadiance = evalVolumetricNEE(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg, volumeArgs,
-    surfaceInteraction, shadingNormal, froxelVolumeHint);
+  const vec3 accumulatedOutgoingRadiance = incidentVolumeIrradiance(VolumeFilteredRadianceY,
+    VolumeFilteredRadianceCoCg, cb.volumeArgs, surfaceInteraction.position);
 
   // Light the surface to add in a diffuse layer approximation
 

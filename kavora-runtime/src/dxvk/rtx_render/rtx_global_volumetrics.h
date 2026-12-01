@@ -83,14 +83,6 @@ namespace dxvk {
 
   public:
 
-    enum QualityLevel : uint32_t {
-      Low = 0,
-      Medium,
-      High,
-      Ultra,
-      Insane,
-      QualityCount
-    };
 
     // We'll be taking the log of transmittance, and so must protect against log(1) == 0, since this will be used in a division.  
     // Care must also be taken to not end up with a number that will break FP16 assumptions internal to volumetrics system. 
@@ -126,7 +118,6 @@ namespace dxvk {
         anisotropy(aniso) { }
     };
 
-    static void onFroxelResourceOptionsChanged(DxvkDevice* device);
 
     RTX_OPTION_ARGS("rtx.volumetrics", uint32_t, fogIntegrationMode, 0,
       "Primary fog and clear air sampling: 0 uses two-pixel columns, 1 uses the configured column width. Both resolve at scene depth.",
@@ -135,68 +126,11 @@ namespace dxvk {
       "Pixel width of a configurable fog and clear air column. Smaller spacing preserves narrower light beams at additional cost.",
       args.minValue = 2u, args.maxValue = 32u);
 
-    // Froxel Radiance Cache/Volumetric Lighting ptions
-    // Note: The effective froxel grid resolution (based on the resolution scale) and froxelDepthSlices when multiplied together give the number of froxel cells, and this should be greater than the maximum number of
-    // "concurrent" threads the GPU can execute at once to saturate execution and ensure maximal occupancy. This can be calculated by looking at how many warps per multiprocessor the GPU can have at once (This can
-    // be found in CUDA Tuning guides such as https://docs.nvidia.com/cuda/ampere-tuning-guide/index.html) and then multiplying it by the number of multiprocessors (SMs) on the GPU in question, and finally turning
-    // this into a thread count by mulitplying by how many threads per warp there are (typically 32).
-    // Example for a RTX 3090: 82 SMs * 64 warps per SM * 32 threads per warp = 167,936 froxels to saturate the GPU. It is fine to be a bit below this though as most gpus will have fewer SMs than this, and higher resolutions
-    // will also use more froxels due to how the grid is allocated with respect to the (downscaled when DLSS is in use) resolution, and we don't want the froxel passes to be too expensive (unless higher quality results are desired).
-    RTX_OPTION_ARGS("rtx.volumetrics", float, restirGridGuardBandFactor, 1.1f, "The scale factor for the restir grid guard band, which is an extended part of the viewing frustum for which we should calculate lighting information for, even though they are technically offscreen.  This helps reduce noise in cases where the camera is moving around.",
-                    args.minValue = 1.0f);
-    RTX_OPTION_ARGS("rtx.volumetrics", uint32_t, restirGridScale, 4,
-               "The scale factor to divide the x and y froxel grid resolution by to determine the x and y dimensions of the ReSTIR froxel grid.\n"
-               "Note that unlike the rtx.volumetrics.froxelGridResolutionScale option this is not dividing the render resolution, but rather is a scalar on top of the resulting froxel grid resolution after it is divided by the resolution scale.",
-               args.minValue = static_cast<uint32_t>(1), args.onChangeCallback = &onFroxelResourceOptionsChanged);
-    RTX_OPTION_ARGS("rtx.volumetrics", uint32_t, froxelGridResolutionScale, 8, "The scale factor to divide the x and y render resolution by to determine the x and y dimensions of the froxel grid.",
-                    args.minValue = static_cast<uint32_t>(1), args.onChangeCallback = &onFroxelResourceOptionsChanged, args.flags = RtxOptionFlags::UserSetting);
-    RTX_OPTION_ARGS("rtx.volumetrics", uint16_t, froxelDepthSlices, 64, "The z dimension of the froxel grid. Must be constant after initialization.",
-                    args.minValue = static_cast<uint16_t>(1), args.maxValue = std::numeric_limits<uint16_t>::max(), args.onChangeCallback = &onFroxelResourceOptionsChanged, args.flags = RtxOptionFlags::UserSetting);
-    RTX_OPTION_ARGS("rtx.volumetrics", uint16_t, restirFroxelDepthSlices, 128, "The z dimension of the ReSTIR froxel grid. Must be constant after initialization.",
-                    args.minValue = static_cast<uint16_t>(1), args.maxValue = std::numeric_limits<uint16_t>::max(), args.onChangeCallback = &onFroxelResourceOptionsChanged);
-    RTX_OPTION_ARGS("rtx.volumetrics", uint8_t, maxAccumulationFrames, 128,
-               "The number of frames to accumulate volume lighting samples over, maximum of 254.\n"
-               "Large values result in greater image stability at the cost of potentially more temporal lag."
-               "Should generally be set to as large a value as is viable as the froxel radiance cache is assumed to be fairly noise-free and stable which temporal accumulation helps with.",
-               args.minValue = static_cast<uint8_t>(1), args.maxValue = std::numeric_limits<uint8_t>::max());
     RTX_OPTION_FLAG("rtx.volumetrics", bool, historyInputsChanging, false, RtxOptionFlags::NoSave,
-      "The host's illumination or participating-medium inputs are changing. Invalidates old volume history on entry and bounds temporal reuse while active, independently of the user's quality limits.");
-    RTX_OPTION_ARGS("rtx.volumetrics", float, froxelDepthSliceDistributionExponent, 2.0f, "The exponent to use on depth values to nonlinearly distribute froxels away from the camera. Higher values bias more froxels closer to the camera with 1 being linear.",
-                    args.minValue = 1e-4f);
-    RTX_OPTION_ARGS("rtx.volumetrics", float, froxelMaxDistanceMeters, 20.0f, "The maximum distance in world units to allocate the froxel grid out to. Should be less than the distance between the camera's near and far plane, as the froxel grid will clip to the far plane otherwise.  The unit of measurement is meters.",
-                    args.minValue = 0.0f);
-    RTX_OPTION_ARGS("rtx.volumetrics", float, froxelFireflyFilteringLuminanceThreshold, 1000.0f, "Sets the maximum luminance threshold for the volumetric firefly filtering to clamp to.",
-                    args.minValue = 0.0f);
-    RTX_OPTION_ARGS("rtx.volumetrics", uint32_t, initialRISSampleCount, 32,
-               "The number of RIS samples to select from the global pool of lights when constructing a Reservoir sample.\n"
-               "Higher values generally increases the quality of the selected light sample, though similar to the general RIS light sample count has diminishing returns.",
-               args.minValue = static_cast<uint32_t>(1));
-    RTX_OPTION("rtx.volumetrics", bool, enableInitialVisibility, true,
-               "Determines whether to trace a visibility ray for Reservoir samples.\n"
-               "Results in slightly less noise with the volumetric froxel grid light samples at the cost of a ray per froxel cell each frame and should generally be enabled.");
-    RTX_OPTION("rtx.volumetrics", bool, visibilityReuse, true,
-               "Determines whether to reuse visibility ray samples spatially across the reservoir.\n"
-               "Results in slightly less noise with the volumetric froxel grid light samples at the cost of a ray per froxel cell each frame and should generally be enabled.");
-    RTX_OPTION("rtx.volumetrics", bool, enableTemporalResampling, true,
-               "Indicates if temporal resampling should be used for volume integration.\n"
-               "Temporal resampling allows for reuse of temporal information when picking froxel grid light samples similar to how ReSTIR works, providing higher quality light samples.\n"
-               "This should generally be enabled but currently due to the lack of temporal bias correction this option will slightly bias the lighting result.");
-    RTX_OPTION("rtx.volumetrics", bool, enableSpatialResampling, true,
-               "Indicates if spatial resampling should be used for volume integration.\n"
-               "Spatial resampling allows for reuse of spatial information when picking froxel grid light samples similar to how ReSTIR works, providing higher quality light samples.\n");
-    RTX_OPTION_ARGS("rtx.volumetrics", uint16_t, temporalReuseMaxSampleCount, 2, "The number of samples to clamp temporal reservoirs to, should usually be around the value: desired_max_history_frames * average_reservoir_samples.",
-                    args.minValue = static_cast<uint16_t>(1), args.maxValue = std::numeric_limits<uint16_t>::max());
-    RTX_OPTION_ARGS("rtx.volumetrics", uint16_t, spatialReuseMaxSampleCount, 8, "The number of spatial samples to perform, generally higher is better, but the law of diminishing returns applies.",
-                    args.minValue = static_cast<uint16_t>(1));
-    RTX_OPTION_ARGS("rtx.volumetrics", float, spatialReuseSamplingRadius, 0.8f, "Search radius (in froxels) to search for neighbour candidates in spatial reuse pass.",
-                    args.minValue = 0.0f);
-    RTX_OPTION_FLAG("rtx.volumetrics", bool, enableReferenceMode, false, RtxOptionFlags::NoSave, "Enables reference mode for volumetrics.  This is very expensive, but allows for rendering engineers to test how close sampling approximations are to the real thing. This will not save.");
+      "Whether dynamic illumination warrants a shorter online radiance training window.");
     RTX_OPTION_ARGS("rtx.volumetrics", bool, enable, true,
-               "Enabling volumetric lighting provides higher quality ray traced physical volumetrics, disabling falls back to cheaper depth based fog.\n"
-               "Note that disabling this option does not disable the froxel radiance cache as a whole as it is still needed for other non-volumetric lighting approximations.",
+               "Evaluate the participating medium along view and light paths.",
                args.flags = RtxOptionFlags::UserSetting);
-    RTX_OPTION("rtx.volumetrics", bool, enableTranslucentShadows, false,
-               "Calculate coloured shadows from translucent materials (i.e. glass, water) in volumetric lighting. In engineering terms: include OBJECT_MASK_TRANSLUCENT into volumetric visibility rays.");
     RTX_OPTION_ARGS("rtx.volumetrics", Vector3, transmittanceColor, Vector3(0.999f, 0.999f, 0.999f),
                "The color to use for calculating transmittance measured at a specific distance.\n"
                "Note that this color is assumed to be in sRGB space and gamma encoded as it will be converted to linear for use in volumetrics.",
@@ -212,11 +146,6 @@ namespace dxvk {
                args.minValue = Vector3());
     RTX_OPTION_ARGS("rtx.volumetrics", float, anisotropy, 0.0f, "The anisotropy of the scattering phase function (-1 being backscattering, 0 being isotropic, 1 being forward scattering).",
                     args.minValue = -1.0f, args.maxValue = 1.0f);
-    RTX_OPTION("rtx.volumetrics", bool, enableInPortals, false,
-               "Enables using extra frustum-aligned volumes for lighting in portals.\n"
-               "Note that enabling this option will require 3x the memory of the typical froxel grid as well as degrade performance in some cases.\n"
-               "This option should be enabled always in games using ray portals for proper looking volumetrics through them, but should be disabled on any game not using ray portals.\n"
-               "Additionally, this setting must be set at startup and changing it will not take effect at runtime.");
     RTX_OPTION("rtx.volumetrics", bool, enableHeterogeneousFog, false, "Enables a noise-driven heterogeneous fog approximation.");
     RTX_OPTION_ARGS("rtx.volumetrics", float, noiseFieldSubStepSizeMeters, 10.0f, "Maximum substep size in world space for sampling the heterogeneous fog noise volume. Units are meters, respects scene scale.",
                     args.minValue = 0.0f);
@@ -229,7 +158,7 @@ namespace dxvk {
     RTX_OPTION_ARGS("rtx.volumetrics", float, noiseFieldDensityExponent, 2.0f, "A exponent factor to apply to the noise field when mapping noise values to heterogeneous fog volume density. A value of 1 will result in a linear mapping whereas higher exponents will make the noise field more contrastey by reducing the influence of lower noise values.",
                     args.minValue = 0.0f);
     RTX_OPTION_ARGS("rtx.volumetrics", uint32_t, noiseFieldOctaves, 2.0f,
-               "Visual Parameter: Controls how much detail is in the heterogeneous fog noise volume. Detail will be fundamentally limited by the resolution of the froxel grid.\n"
+               "Controls spatial detail in the heterogeneous fog density field.\n"
                "Values must be in the range [1, 8]. Higher values will become significantly costly and have diminishing returns in terms of visual fidelity.",
                args.minValue = static_cast<uint32_t>(1), args.maxValue = static_cast<uint32_t>(8));
     RTX_OPTION_ARGS("rtx.volumetrics", float, noiseFieldInitialFrequencyPerMeter, 8.0f, "Visual Parameter: The initial frequency at which to sample the heterogeneous fog noise volume in terms of noise coordinate units per meter, respecting scene scale.",
@@ -237,8 +166,6 @@ namespace dxvk {
     RTX_OPTION_ARGS("rtx.volumetrics", float, noiseFieldLacunarity, 2.0f, "Visual Parameter: A scale factor in the range (0, infinity) to apply to the noise frequency with each noise octave. Values above 1 increase the frequency with each octave and thus \"narrow\" the noise faster, whereas values below 1 reduce the frequency each octave.",
                     args.minValue = 0.0f);
     RTX_OPTION_ARGS("rtx.volumetrics", float, noiseFieldGain, 0.5f, "Visual Parameter: A scale factor in the range (0, infinity) to apply to the noise amplitude with each noise octave. Larger values typically make the noise field more jagged whereas lower values make the noise field smoother.",
-                    args.minValue = 0.0f);
-    RTX_OPTION_ARGS("rtx.volumetrics", float, depthOffset, 0.5f, "Depth offset to avoid volumetric light leaking.",
                     args.minValue = 0.0f);
     RTX_OPTION("rtx.volumetrics", bool, enableAtmosphere, false,
                "Enables a finite atmosphere in the volumetrics system.\n"
@@ -328,11 +255,10 @@ namespace dxvk {
     RtxGlobalVolumetrics(DxvkDevice* device);
     ~RtxGlobalVolumetrics() = default;
 
-    void prewarmShaders(DxvkPipelineManager& pipelineManager) const;
+    VolumeArgs getVolumeArgs(const CameraManager& cameraManager, const FogState& fogState);
+    void invalidateVolumeField() { m_volumeNrcReset = true; }
 
-    VolumeArgs getVolumeArgs(CameraManager const& cameraManager, FogState const& fogState, bool enablePortalVolumes);
-
-    void dispatch(class RtxContext* ctx, uint32_t numActiveFroxelVolumes);
+    void dispatch(class RtxContext* ctx);
     // Prepares shared cloud lighting and publishes sky radiance, transmittance and opacity moments.
     void dispatchCloudSky(class RtxContext* ctx, const VolumeArgs& volume);
     Rc<DxvkImageView> getCloudLocalLight() const { return m_cloudLocalLight.view; }
@@ -344,33 +270,20 @@ namespace dxvk {
     Rc<DxvkImageView> getSkyLuminanceCdf() const { return m_volumeSkyCdf.view; }
     Rc<DxvkImageView> getSkySamples() const { return m_volumeSkySamples.view; }
     
-    const Resources::Resource& getCurrentVolumeReservoirs() const { return m_volumeReservoirs[0]; }
-    const Resources::Resource& getPreviousVolumeReservoirs() const { return m_volumeReservoirs[1]; }
-    const Resources::Resource& getCurrentVolumeAccumulatedRadianceY() const { return m_volumeAccumulatedRadianceY[m_swapTextures]; }
-    const Resources::Resource& getPreviousVolumeAccumulatedRadianceY() const { return m_volumeAccumulatedRadianceY[!m_swapTextures]; }
-    const Resources::Resource& getCurrentVolumeAccumulatedRadianceCoCg() const { return m_volumeAccumulatedRadianceCoCg[m_swapTextures]; }
-    const Resources::Resource& getPreviousVolumeAccumulatedRadianceCoCg() const { return m_volumeAccumulatedRadianceCoCg[!m_swapTextures]; }
-    const Resources::Resource& getCurrentVolumeAccumulatedRadianceAge() const { return m_volumeAccumulatedRadianceAge[m_swapTextures]; }
-    const Resources::Resource& getPreviousVolumeAccumulatedRadianceAge() const { return m_volumeAccumulatedRadianceAge[!m_swapTextures]; }
     const Resources::Resource& getFilteredRadianceY() const { return m_filteredRadianceY; }
     const Resources::Resource& getFilteredRadianceCoCg() const { return m_filteredRadianceCoCg; }
 
-    void showPresetMenu();
     void showImguiUserSettings();
     void showImguiSettings();
 
-    void setQualityLevel(const QualityLevel desiredQualityLevel);
     void setPreset(const PresetType desiredPreset);
 
-    virtual void onFrameBegin(Rc<DxvkContext>& ctx, const FrameBeginContext& frameBeginCtx) override;
-
-    virtual void createDownscaledResource(Rc<DxvkContext>& ctx, const VkExtent3D& targetExtent) override;
-    virtual void releaseDownscaledResource() override;
 
   private:
     void dispatchCloudLighting(class RtxContext* ctx, const CloudArgs& clouds);
     void dispatchAirShadows(class RtxContext* ctx, const AirArgs& air);
     void dispatchVolumeSkySamples(class RtxContext* ctx);
+    void allocateVolumeNrcImages(class RtxContext* ctx);
 
     Resources::Resource m_cloudLocalLight;
     Resources::Resource m_cloudNeuralLight;
@@ -390,23 +303,12 @@ namespace dxvk {
     std::chrono::steady_clock::time_point m_previousCloudTime;
     float m_cloudWetness = 0;
     bool m_cloudHistoryValid = false;
-    VkExtent3D m_froxelVolumeExtent;
-    VkExtent3D m_restirFroxelVolumeExtent;
-    uint32_t m_numFroxelVolumes;
 
-    Resources::Resource m_volumeReservoirs[2];
-    Resources::Resource m_volumeAccumulatedRadianceY[2];
-    Resources::Resource m_volumeAccumulatedRadianceCoCg[2];
-    Resources::Resource m_volumeAccumulatedRadianceAge[2];
+    Rc<DxvkBuffer> m_volumeNrcModels;
+    Rc<DxvkBuffer> m_volumeNrcWeights;
     Resources::Resource m_filteredRadianceY;
     Resources::Resource m_filteredRadianceCoCg;
-    bool m_swapTextures = false;
-    bool m_rebuildFroxels = false;
-    bool m_resetHistory = true;
-    uint32_t m_historyMaxFrames = 0;
-    bool m_historyInputsChanging = false;
-
-    DxvkRaytracingPipelineShaders getPipelineShaders() const;
+    bool m_volumeNrcReset = true;
 
     virtual bool isEnabled() const override;
   };

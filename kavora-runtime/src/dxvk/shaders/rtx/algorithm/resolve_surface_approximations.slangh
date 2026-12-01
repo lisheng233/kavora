@@ -67,10 +67,9 @@ bool evaluateOpaqueApproximations(
 
   if (opacityLightingApprox)
   {
-    const uint froxelVolumeHint = portalSpaceToVolumeHint(portalSpace);
 
-    const vec3 accumulatedOutgoingRadiance = evalVolumetricNEE(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg, cb.volumeArgs,
-      surfaceInteraction, opaqueSurfaceMaterialInteraction.shadingNormal, froxelVolumeHint);
+    const vec3 accumulatedOutgoingRadiance = incidentVolumeIrradiance(VolumeFilteredRadianceY,
+      VolumeFilteredRadianceCoCg, cb.volumeArgs, surfaceInteraction.position);
 
     // Note: Volume radiance cache assumes isotropic scattering (no directionality), but we want something closer to a "diffuse" distribution for
     // the surface of a particle rather than a volumetric contribution, so we multiply it by 4 here (albedo * 4 * radiance / (4 * pi) = albedo / pi).

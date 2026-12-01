@@ -337,7 +337,6 @@ namespace dxvk
     void applyAndGetJitter(Matrix4d& inoutProjection, float (&outPixelJitter)[2], uint32_t jitterFrameIdx) const;
 
     Camera getShaderConstants(bool freecam = true) const;
-    VolumeDefinitionCamera getVolumeShaderConstants(const float maxDistance, const float guardBand = 1.f) const;
 
     static void showImguiSettings();
 

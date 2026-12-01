@@ -945,67 +945,6 @@ namespace dxvk
     return camera;
   }
 
-  VolumeDefinitionCamera RtCamera::getVolumeShaderConstants(const float maxDistance, const float guardBand/* = 1.f*/) const {
-    auto& translatedWorldToView = getTranslatedWorldToView();
-    auto& viewToTranslatedWorld = getViewToTranslatedWorld();
-    auto& viewToWorld = getViewToWorld();
-
-    auto viewToProjection = getViewToProjection();
-    viewToProjection[0][0] /= guardBand;
-    viewToProjection[1][1] /= guardBand;
-
-    auto viewToProjectionJittered = getViewToProjectionJittered();
-    viewToProjectionJittered[0][0] /= guardBand;
-    viewToProjectionJittered[1][1] /= guardBand;
-
-    auto prevViewToProjection = getPreviousViewToProjection();
-    prevViewToProjection[0][0] /= guardBand;
-    prevViewToProjection[1][1] /= guardBand;
-
-    auto projectionToView = inverse(viewToProjection);
-
-    bool isFreeCamera = isFreeCameraEnabled();
-    auto& prevViewToWorld = isFreeCamera ? m_matCache[FreeCamPreviousViewToWorld] : m_matCache[UncorrectedPreviousViewToWorld];
-    auto& prevTranslatedWorldToView = isFreeCamera ? m_matCache[FreeCamPreviousTranslatedWorldToView] : m_matCache[UncorrectedPreviousTranslatedWorldToView];
-    
-    VolumeDefinitionCamera camera;
-
-    camera.viewToProjection = viewToProjection;
-    camera.translatedWorldToView = translatedWorldToView;
-    camera.translatedWorldToProjectionJittered = viewToProjectionJittered * translatedWorldToView;
-    camera.projectionToTranslatedWorld = viewToTranslatedWorld * projectionToView;
-    camera.prevTranslatedWorldToView = prevTranslatedWorldToView;
-    camera.prevTranslatedWorldToProjection = prevViewToProjection * prevTranslatedWorldToView;
-    
-    camera.translatedWorldOffset = Vector3{ viewToWorld[3].xyz() };
-    camera.previousTranslatedWorldOffset = Vector3{ prevViewToWorld[3].xyz() };
-    camera.nearPlane = m_context.nearPlane;
-    camera.flags = ((!m_context.isLHS) ? rightHandedFlag : 0);
-
-    // Note: Converted to floats to interface with MathLib. Ideally this should be a double still.
-    Matrix4 floatModifiedViewToProj { viewToProjection };
-
-    // Check size since struct padding can impact this memcpy
-    static_assert(sizeof(float4x4) == sizeof(floatModifiedViewToProj));
-
-    uint32_t flags;
-    float cameraParams[PROJ_NUM];
-    DecomposeProjection(NDC_D3D, NDC_D3D, *reinterpret_cast<float4x4*>(&floatModifiedViewToProj), &flags, cameraParams, nullptr, nullptr, nullptr, nullptr);
-
-    // Prevent user controls exceeding the far plane distance from original projection
-    const float minFarPlane = std::min(maxDistance, cameraParams[PROJ_ZFAR]);
-
-    float4x4 newProjection;
-    newProjection.SetupByAngles(cameraParams[PROJ_ANGLEMINX], cameraParams[PROJ_ANGLEMAXX], cameraParams[PROJ_ANGLEMINY], cameraParams[PROJ_ANGLEMAXY], cameraParams[PROJ_ZNEAR], minFarPlane, flags);
-
-    memcpy(&floatModifiedViewToProj, &newProjection, sizeof(float4x4));
-
-    Matrix4 worldToProjection = floatModifiedViewToProj * translatedWorldToView;
-
-    MvpToPlanes(NDC_D3D, *reinterpret_cast<const float4x4*>(&worldToProjection), &camera.worldPlanes[0]);
-
-    return camera;
-  }
 
   void RtCamera::showImguiSettings() {
     const static ImGuiSliderFlags sliderFlags = ImGuiSliderFlags_AlwaysClamp;

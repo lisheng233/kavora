@@ -95,9 +95,9 @@ Ray Query and TraceRay both call [`indirect_vertex.slangh`](pass/integrate/indir
 to integrate a hit. NRC, SHaRC, ReSTIR GI and NEE each own the state and
 resource accesses specific to their integration with the path.
 
-The pinned RTXDI volumetrics headers include the local camera, froxel and
-spherical-harmonics headers. The camera header imports the same camera module
-as Kavora's passes.
+Meson generates the surface resampling header from the pinned Remix RTXDI
+SDK. The volume passes own world-space transport and do not consume RTXDI's
+camera-space volume reservoirs.
 
 | Effect | Calculation owner | Contract |
 | --- | --- | --- |
@@ -475,7 +475,7 @@ Algorithms are generally functions which implement commonly used algorithms for 
 - Resolver - Handles logic which occurs on the majority of typical ray casts such as particles (separate unordered approximations), ray portals, decals, and creation of various hit structures.
 - Geometry Resolver - Handles various "primary ray" logic to resolve the G-Buffer(s). Includes viewmodel code, [PSR](https://developer.nvidia.com/blog/rendering-perfect-reflections-and-refractions-in-path-traced-games/) and primary/secondary G-Buffer creation.
 - Integrator - Direct/Indirect integration path tracing logic, handles the evaluation of direct lighting (initial hit next event estimation), as well as indirect lighting (material sampling, path continuation, further next event estimation).
-- Volume Integrator - Froxel radiance cache integration logic, handles next event estimation on froxel grid cells.
+- Volume Transport - Integrates air and fog along view rays and samples the world-space incident radiance field at selected optical positions.
 
 ### Pass
 
@@ -485,7 +485,7 @@ operate on them. The host records them in
 reconstruction and display stages linked from its implementation for execution
 order and variant selection. Common passes include:
 
-- Froxel Radiance Cache (Volumetrics) - Handles lighting and filtering of the froxel radiance cache for usage in various volume-based lighting techniques. Invokes the volume integrator.
+- Volume NRC - Traces real light paths for world-space training vertices, updates brick-local models and publishes batched predictions for fog and other volume lighting consumers.
 - G-Buffer - Primarily invokes the geometry resolver, see the Algorithm second for more details.
 - RTXDI - Handles direct lighting ReSTIR preparation via the RTXDI SDK.
 - Integration - Primarily invokes the integrator, see the Algorithm section for more details.

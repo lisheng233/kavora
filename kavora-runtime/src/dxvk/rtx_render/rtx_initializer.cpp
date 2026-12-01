@@ -180,7 +180,6 @@ namespace dxvk {
     pCommon->metaPathtracerGbuffer().prewarmShaders(pCommon->pipelineManager());
     pCommon->metaPathtracerIntegrateDirect().prewarmShaders(pCommon->pipelineManager());
     pCommon->metaPathtracerIntegrateIndirect().prewarmShaders(pCommon->pipelineManager());
-    pCommon->metaGlobalVolumetrics().prewarmShaders(pCommon->pipelineManager());
 
     pCommon->metaDebugView().prewarmShaders(pCommon->pipelineManager());
 

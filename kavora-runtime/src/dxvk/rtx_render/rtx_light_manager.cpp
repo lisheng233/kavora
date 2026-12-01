@@ -930,7 +930,7 @@ namespace dxvk {
     }
   }
 
-  void LightManager::setRaytraceArgs(RaytraceArgs& raytraceArgs, uint32_t rtxdiInitialLightSamples, uint32_t volumeRISInitialLightSamples, uint32_t risLightSamples) const
+  void LightManager::setRaytraceArgs(RaytraceArgs& raytraceArgs, uint32_t rtxdiInitialLightSamples, uint32_t risLightSamples) const
   {
     if (raytraceArgs.volumeArgs.clouds.enable) {
       float powers[2] = {};
@@ -978,12 +978,10 @@ namespace dxvk {
     // slightly different.
 
     raytraceArgs.rtxdiTotalSampleCount = 0;
-    raytraceArgs.volumeRISTotalSampleCount = 0;
     raytraceArgs.risTotalSampleCount = 0;
 
     // Calculate the requested amount of samples per active light, but no more than 1
     const float rtxdiSamplesPerLight = std::min(1.f, (float)rtxdiInitialLightSamples / std::max(m_currentActiveLightCount, 1u));
-    const float volumeRISSamplesPerLight = std::min(1.f, (float)volumeRISInitialLightSamples / std::max(m_currentActiveLightCount, 1u));
     const float risSamplesPerLight = std::min(1.f, (float)risLightSamples / std::max(m_currentActiveLightCount, 1u));
 
     // Go over all light types and ranges
@@ -1000,15 +998,12 @@ namespace dxvk {
       // for per-light type sample counts should not be greater.
       dstRange.rtxdiSampleCount = (srcRange.count > 0 && rtxdiSamplesPerLight > 0.f)
         ? std::max((uint16_t)1u, (uint16_t) roundf(rtxdiSamplesPerLight * (float) srcRange.count)) : 0u;
-      dstRange.volumeRISSampleCount = (srcRange.count > 0 && volumeRISSamplesPerLight > 0.f)
-        ? std::max((uint16_t)1u, (uint16_t) roundf(volumeRISSamplesPerLight * (float) srcRange.count)) : 0u;
       dstRange.risSampleCount = (srcRange.count > 0 && risSamplesPerLight > 0.f)
         ? std::max((uint16_t)1u, (uint16_t) roundf(risSamplesPerLight * (float) srcRange.count)) : 0u;
 
       // Count the total samples - necessary to compute the correct PDF during sampling (not currently used by RTXDI anymore
       // at least due to changing how it does its sampling, still in use in other cases though).
       raytraceArgs.rtxdiTotalSampleCount += dstRange.rtxdiSampleCount;
-      raytraceArgs.volumeRISTotalSampleCount += dstRange.volumeRISSampleCount;
       raytraceArgs.risTotalSampleCount += dstRange.risSampleCount;
     }
   }

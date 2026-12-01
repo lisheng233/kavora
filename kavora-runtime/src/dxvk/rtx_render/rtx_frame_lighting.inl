@@ -51,10 +51,10 @@ namespace dxvk {
     constexpr auto restirGi = frame::BorrowedPass<&DxvkObjects::metaReSTIRGIRayQuery,
       &DxvkReSTIRGIRayQuery::dispatch, DxvkReSTIRGIRayQuery::DispatchResources>{};
 
-    using Lighting = frame::Schedule<recordCloudSky, recordPrimaryTraversal, dispatchVolumetrics,
+    using Lighting = frame::Schedule<recordCloudSky, dispatchVolumetrics, recordPrimaryTraversal,
       dispatchPathTracing, resolveNrc, rtxdiConfidence, restirGi>;
-    static_assert(Lighting::orders<recordCloudSky, recordPrimaryTraversal>);
-    static_assert(Lighting::orders<recordPrimaryTraversal, dispatchVolumetrics>);
+    static_assert(Lighting::orders<recordCloudSky, dispatchVolumetrics>);
+    static_assert(Lighting::orders<dispatchVolumetrics, recordPrimaryTraversal>);
     static_assert(Lighting::orders<dispatchVolumetrics, dispatchPathTracing>);
     static_assert(Lighting::orders<dispatchPathTracing, resolveNrc>);
     static_assert(Lighting::orders<dispatchPathTracing, rtxdiConfidence>);
@@ -163,14 +163,11 @@ namespace dxvk {
     }
   }
 
-  void RtxFramePipeline::dispatchVolumetrics(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput) {
+  void RtxFramePipeline::dispatchVolumetrics(RtxContext& ctx, const Resources::RaytracingOutput&) {
     ScopedGpuProfileZone(&ctx, "Volumetrics");
     ctx.setFramePassStage(RtxFramePassStage::Volumetrics);
 
-    // Volume Raytracing
-    {
-      ctx.m_common->metaGlobalVolumetrics().dispatch(&ctx, rtOutput.m_raytraceArgs.volumeArgs.numActiveFroxelVolumes);
-    }
+    ctx.m_common->metaGlobalVolumetrics().dispatch(&ctx);
   }
 
   void RtxFramePipeline::dispatchIntegrate(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput) {

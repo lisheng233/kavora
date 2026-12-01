@@ -8,6 +8,10 @@ import "rtx/algorithm/volume_optical_sampling.slang";
 import "rtx/concept/camera/camera.slang";
 #include "rtx/algorithm/air_shadow_grid.slangh"
 #include "rtx/algorithm/scene_cloud_shadow.slangh"
+#ifdef AIR_SHADOW_HAS_GEOMETRY
+#include "rtx/algorithm/volume_visibility.slangh"
+#include "rtx/algorithm/visibility.slangh"
+#endif
 #include "rtx/utility/volume_integral.h"
 
 struct AirShadowSegment
@@ -130,6 +134,40 @@ bool classifyAirShadow(AirShadowSegment segment, uint light, float2 interval, fl
 
 struct SceneAirVisibility : IAirLightVisibility
 {
+  static float3 directSample(AirArgs args, uint light, float3 position, bool localFog)
+  {
+    const AirShadowGrid grid = AirShadowGrid(args, light);
+    float3 visibility;
+#ifdef AIR_SHADOW_HAS_GEOMETRY
+    Ray ray = rayCreateEmpty();
+    ray.origin = position;
+    ray.direction = grid.light;
+    ray.tMax = floatMax;
+    if (localFog)
+    {
+      // A light opening smaller than a shadow texel still has full sampling
+      // support in near fog. Trace only where the whole-ray estimator asks.
+      RayQuery<0> query = RayQuery<0>();
+      visibility = traceVisibilityRay<visibilityModeDisableCulling | visibilityModeLeanOpaqueHits>(
+        query, ray, OBJECT_MASK_OPAQUE | OBJECT_MASK_ALPHA_BLEND, invalidRayPortalIndex,
+        PORTAL_SPACE_NONE, false, false, true, false, 0).attenuation;
+    }
+    else
+#endif
+    {
+      const float3 relative = position - cameraGetWorldPosition(cb.camera);
+      const AirShadowSegment segment = AirShadowSegment(grid, relative, float3(0));
+      visibility = sampleAirShadow(grid, segment, light, 0);
+    }
+#ifdef AIR_SHADOW_HAS_GEOMETRY
+    if (any(visibility > 0) && cb.volumeArgs.hasTranslucentGeometry)
+    {
+      return visibility * volumeTranslucentVisibility(ray);
+    }
+#endif
+    return visibility;
+  }
+
   static float cloudTransmission(uint light, float3 position, float3 direction)
   {
     return sceneCloudTransmission(cb.volumeArgs.clouds, position, direction, floatMax,

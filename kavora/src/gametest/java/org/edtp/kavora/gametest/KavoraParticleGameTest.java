@@ -286,7 +286,6 @@ public final class KavoraParticleGameTest implements FabricClientGameTest {
         String key = "rtx.volumetrics.enableAtmosphere";
         String previous = context.computeOnClient(client -> KavoraMod.renderer.getRemixApi().getConfigVariableResolved(key));
         String enabled = context.computeOnClient(client -> KavoraMod.renderer.getRemixApi().getConfigVariableResolved("rtx.volumetrics.enable"));
-        String reference = context.computeOnClient(client -> KavoraMod.renderer.getRemixApi().getConfigVariableResolved("rtx.volumetrics.enableReferenceMode"));
         String scaling = context.computeOnClient(client -> KavoraMod.renderer.getRemixApi().getConfigVariableResolved("rtx.volumetrics.debugDisableRadianceScaling"));
         try {
             context.runOnClient(client -> KavoraMod.renderer.getRemixApi().setConfigVariable(key, "false"));
@@ -302,38 +301,17 @@ public final class KavoraParticleGameTest implements FabricClientGameTest {
             context.runOnClient(client -> KavoraMod.renderer.getRemixApi().setConfigVariable("rtx.volumetrics.enable", "false"));
             context.waitTicks(60);
             double unattenuated = captureDarkProbe(context, "particle-light-unattenuated");
-            context.runOnClient(client -> KavoraMod.renderer.getRemixApi().setConfigVariable("rtx.volumetrics.enableReferenceMode", "true"));
-            context.waitTicks(60);
-            double referenceDelta = captureDarkProbe(context, "particle-light-reference");
             context.runOnClient(client -> KavoraMod.renderer.getRemixApi().setConfigVariable("rtx.volumetrics.debugDisableRadianceScaling", "true"));
             context.waitTicks(60);
             double unscaled = captureDarkProbe(context, "particle-light-unscaled");
-            context.runOnClient(client -> {
-                var api = KavoraMod.renderer.getRemixApi();
-                api.setConfigVariable("rtx.volumetrics.enableReferenceMode", "false");
-                api.setConfigVariable("rtx.volumetrics.debugDisableRadianceScaling", scaling);
-            });
-            for (String option : new String[] {"enableInitialVisibility", "visibilityReuse", "enableTemporalResampling", "enableSpatialResampling"}) {
-                String optionKey = "rtx.volumetrics." + option;
-                String old = context.computeOnClient(client -> KavoraMod.renderer.getRemixApi().getConfigVariableResolved(optionKey));
-                try {
-                    context.runOnClient(client -> KavoraMod.renderer.getRemixApi().setConfigVariable(optionKey, "false"));
-                    context.waitTicks(60);
-                    double delta = captureDarkProbe(context, "particle-light-no-" + option);
-                    org.slf4j.LoggerFactory.getLogger(KavoraParticleGameTest.class).info("Particle lighting without {}: {}", option, delta);
-                } finally {
-                    context.runOnClient(client -> KavoraMod.renderer.getRemixApi().setConfigVariable(optionKey, old));
-                }
-            }
             org.slf4j.LoggerFactory.getLogger(KavoraParticleGameTest.class).info(
-                    "Particle lighting diagnostics: sky={}, torch={}, atmosphere={}, unattenuated={}, reference={}, unscaled={}",
-                    sky, torch, atmosphere, unattenuated, referenceDelta, unscaled);
+                    "Particle lighting diagnostics: sky={}, torch={}, atmosphere={}, unattenuated={}, unscaled={}",
+                    sky, torch, atmosphere, unattenuated, unscaled);
         } finally {
             context.runOnClient(client -> {
                 var api = KavoraMod.renderer.getRemixApi();
                 api.setConfigVariable(key, previous);
                 api.setConfigVariable("rtx.volumetrics.enable", enabled);
-                api.setConfigVariable("rtx.volumetrics.enableReferenceMode", reference);
                 api.setConfigVariable("rtx.volumetrics.debugDisableRadianceScaling", scaling);
             });
         }

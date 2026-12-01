@@ -353,7 +353,14 @@ rtxdi_include_path = include_directories('submodules/rtxdi/rtxdi-sdk/include')
 # Need to use the include path as an argument to the shader build string,
 # and I couldn't find how to convert the IncludeDirs thing to a string... Meson.
 rtxdi_include_path_string = join_paths(global_src_root_norm, 'submodules/rtxdi/rtxdi-sdk/include')
-volumetrics_include_path_string = join_paths(global_src_root_norm, 'submodules/rtxdi/rtxdi-sdk/include/volumetrics')
+# The pinned Remix SDK appends a Froxel-specific implementation to the
+# common RTXDI surface functions. Build the surface header from the pin.
+rtxdi_surface_header_generator = files('scripts-common/generate_rtxdi_surface_header.py')
+configure_file(
+  input: 'submodules/rtxdi/rtxdi-sdk/include/rtxdi/ResamplingFunctions.slangh',
+  output: 'rtxdi_surface_resampling.slangh',
+  command: [python_interpreter, rtxdi_surface_header_generator, '@INPUT@', '@OUTPUT@'],
+)
 
 rtxcr_include_path = include_directories('submodules/rtxcr/shaders/include')
 rtxcr_include_path_string = join_paths(global_src_root_norm, 'submodules/rtxcr/shaders/include')
@@ -378,7 +385,7 @@ rtx_shaders_command_arguments = [
   '-include', rtxdi_include_path_string,
   '-include', rtxcr_include_path_string,
   '-include', submodules_include_path_string,
-  '-include', volumetrics_include_path_string,
+  '-include', current_build_dir_norm,
   '-output', rtx_shader_output_directory,
   '-parallel',
 ]

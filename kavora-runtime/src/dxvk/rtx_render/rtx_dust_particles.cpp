@@ -214,7 +214,8 @@ namespace dxvk {
     pushArgs.maxParticleSize = maxParticleSize() * resolutionScale;
     pushArgs.opacity = opacity();
     pushArgs.anisotropy = anisotropy();
-    pushArgs.cullDistanceFromCamera = RtxGlobalVolumetrics::froxelMaxDistanceMeters() * RtxOptions::getMeterToWorldUnitScale();
+    constexpr float maxVisibleDistanceMeters = 256.0f;
+    pushArgs.cullDistanceFromCamera = maxVisibleDistanceMeters * RtxOptions::getMeterToWorldUnitScale();
     pushArgs.gravityForce = gravityForce();
     pushArgs.maxSpeed = maxSpeed();
     pushArgs.useTurbulence = useTurbulence();

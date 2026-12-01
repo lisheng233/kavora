@@ -424,10 +424,8 @@ reports what this layer intends, which is not necessarily what wins.
 
 ### Volumetric Settling
 
-Remix accumulates fog and light shafts over many frames
-(`rtx.volumetrics.maxAccumulationFrames`). That history keeps them stable, and
-it is also why they lag: when a profile moves the medium, the sky and direct
-light switch at once while the fog keeps the old medium.
+The volume radiance field learns indirect lighting in world space. Direct
+lighting evaluates current visibility and medium density along the view ray.
 
 `confs/volumetrics/settling.conf` is the mod's answer. Its strength is 1 while a
 transition is in progress and returns to 0 once the scene has been still for
@@ -437,13 +435,9 @@ least one option changes strength, including immediate time changes. A profile t
 options is inert, so crossing into or out of a comments-only file never opens
 the window.
 
-The layer supplies `rtx.volumetrics.historyInputsChanging`. The runtime discards
-pre-transition radiance and light reservoirs on entry, then uses at most eight
-radiance frames and one temporal reservoir sample while inputs change. The user's
-configured quality limits remain intact and still bound these effective limits.
-At strength 0 the runtime restores those limits and resets normalized history ages.
-This separates transport validity from the settings page's history budget, so
-an explicit `fog.history` value cannot preserve stale daytime light.
+The layer supplies `rtx.volumetrics.historyInputsChanging`. During a transition,
+the runtime increases the weight of recent training samples. The volume field
+retains its world-space models throughout the transition.
 
 The strength is not smoothed; it is already an envelope. `/kavora conf status` lists the layer as
 `mc.volumetrics.settling`.

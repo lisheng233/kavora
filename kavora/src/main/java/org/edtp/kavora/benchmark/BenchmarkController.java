@@ -1677,8 +1677,6 @@ public class BenchmarkController {
                     "rtx.displacement.silhouettesBehindTranslucency",
                     "rtx.debugView.debugViewIdx", "rtx.debugView.showFirstGBufferHit",
                     "rtx.volumetrics.enable", "rtx.volumetrics.enableAtmosphere",
-                    "rtx.volumetrics.froxelGridResolutionScale", "rtx.volumetrics.froxelDepthSlices",
-                    "rtx.volumetrics.froxelMaxDistanceMeters", "rtx.volumetrics.froxelDepthSliceDistributionExponent",
                     "rtx.volumetrics.enableHeterogeneousFog", "rtx.volumetrics.groundMistExtinctionPerMeter",
                     "rtx.volumetrics.heightFogFalloffMeters", "rtx.volumetrics.anisotropy",
                     "rtx.clouds.sceneEnabled", "rtx.clouds.steps", "rtx.clouds.highSteps", "rtx.clouds.lightSteps",

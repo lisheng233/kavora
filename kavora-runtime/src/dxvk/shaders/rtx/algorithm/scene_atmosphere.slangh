@@ -2,7 +2,9 @@
 #pragma once
 
 #include "rtx/algorithm/scene_air.slangh"
+#define AIR_SHADOW_HAS_GEOMETRY
 #include "rtx/algorithm/scene_air_shadow.slangh"
+#undef AIR_SHADOW_HAS_GEOMETRY
 #include "rtx/algorithm/scene_cloud_lighting.slangh"
 #include "rtx/algorithm/environment_radiance.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
@@ -89,6 +91,7 @@ AtmosphereSegment resolveSceneAtmosphere(float3 origin, float3 direction, float 
   float3 cachedDirection;
   const bool useTail = allowFarTail && findSharedAtmosphereTail(volume, ray, distance, volumeHint,
     cachedBegin, cachedUV, cachedDepthProjection, cachedDirection);
+  prepareAtmosphereDirectLighting(volume, ray, useTail ? cachedBegin : distance);
   AtmosphereSegment transfer = integrateAtmosphereRange<SceneAtmosphereFog, SceneAirVisibility>(volume, VolumeFilteredRadianceY,
     VolumeFilteredRadianceCoCg, CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler,
     sceneCloudLightingCache(), ray, 0, useTail ? cachedBegin : distance, ambient, sceneAirTables(volume.air, LinearWrapSampler));
