@@ -21,27 +21,25 @@ Ray volumeNrcRay(float3 origin, float3 direction, float distance)
   return ray;
 }
 
-uint volumeNrcAnchoredOrigin(Ray sky, float blockerDistance)
+[noinline]
+uint volumeNrcCameraAnchor(float3 origin)
 {
-  const float3 delta = cameraGetWorldPosition(cb.camera) - sky.origin;
+  const float3 delta = cameraGetWorldPosition(cb.camera) - origin;
   const float distance = length(delta);
   if (distance == 0) return cb.startInMediumMaterialIndex;
-  Ray ray = volumeNrcRay(sky.origin, delta / distance, distance);
-  uint endpointMedium = cb.startInMediumMaterialIndex;
-  const uint attempts = blockerDistance > 0 && cb.volumeArgs.hasTranslucentGeometry ? 2u : 1u;
-  [loop]
-  for (uint i = 0; i < attempts; ++i)
-  {
-    VolumePathMedia media = { volumeMediumUnknown, volumeMediumUnknown, 0, 0 };
-    volumeTranslucentVisibility<true, true, true>(ray, ray.tMax, media, endpointMedium);
-    if (media.origin != volumeMediumUnknown) return media.origin;
-    // A covered pool can exit water before the roof blocks the sky. The
-    // accepted opaque hit only bounds this search; stop at the nearest wall.
-    ray = sky;
-    ray.tMax = blockerDistance;
-    endpointMedium = volumeMediumUnknown;
-  }
-  return volumeMediumUnknown;
+  const Ray ray = volumeNrcRay(origin, delta / distance, distance);
+  RayQuery<0> query = RayQuery<0>();
+  query.TraceRayInline(topLevelAS, RAY_FLAG_NONE, OBJECT_MASK_ALL_STANDARD, rayToRayDesc(ray));
+  while (query.Proceed())
+    if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) query.CommitNonOpaqueTriangleHit();
+  RAY_HIT_INFO_CREATE_RAY_QUERY_COMMITTED(first, query)
+  if (!first.hasHit) return cb.startInMediumMaterialIndex;
+  // Validate one nearest candidate. On a clipped hit, the original ordered
+  // traversal must still consider replacements at the same distance.
+  if (isOrderedCandidateClipped(ray, first, shouldTestAlphaCoverage())) first.hasHit = false;
+  VolumePathMedia media = { volumeMediumUnknown, volumeMediumUnknown, 0 };
+  volumeTranslucentVisibility<true, true, true>(ray, distance, media, cb.startInMediumMaterialIndex, first);
+  return media.origin;
 }
 
 // A sealed region can hide both its interfaces and the camera. Keep taking
@@ -51,21 +49,20 @@ uint volumeNrcOpticalMedium(uint medium)
   return medium == volumeMediumUnknown ? SURFACE_INDEX_INVALID : medium;
 }
 
-// Light and continuation proposals share these traversals and material decoders.
 [noinline]
-float3 volumeNrcVisibleLight(Ray ray, float distance, bool cloudTransportAlreadyIncluded, uint cloudShadowSlot,
-  bool tryCamera, inout uint originMedium, out uint endMedium)
+float3 volumeNrcVisibleLight(Ray ray, float distance, bool cloudTransportAlreadyIncluded,
+  uint cloudShadowSlot, bool rootSky, inout bool tryCamera, inout uint originMedium, out uint endMedium)
 {
-  VolumePathMedia media = { originMedium, originMedium, 0, 0 };
+  VolumePathMedia media = { originMedium, originMedium, 0 };
   // A sky bank with zero total radiance carries a zero direction.
   float3 transmission = 0;
-  if (!tryCamera || any(ray.direction != 0))
+  if (!rootSky || any(ray.direction != 0)) transmission = volumeTrainingPathVisibility(ray, distance, rootSky, media);
+  // A blocked sky or light has zero contribution in every medium. Give the
+  // next actual connection a chance to establish a side before tracing an anchor.
+  if (tryCamera && media.origin == volumeMediumUnknown && media.unresolvedLength > 0 && any(transmission > 0))
   {
-    transmission = volumePathVisibilityWithMedia<true, true>(ray, distance, media);
-  }
-  if (tryCamera && media.origin == volumeMediumUnknown)
-  {
-    media.origin = volumeNrcAnchoredOrigin(ray, media.blockerDistance);
+    tryCamera = false;
+    media.origin = volumeNrcCameraAnchor(ray.origin);
   }
   originMedium = media.origin;
   endMedium = media.end == volumeMediumUnknown ? media.origin : media.end;
@@ -174,7 +171,7 @@ struct VolumeNrcVertex
   float3 surfaceWeight;
 };
 
-VolumeNrcVertex volumeNrcContinuation(float3 position, uint originMedium, inout RAB_RandomSamplerState random)
+VolumeNrcVertex volumeNrcContinuation(float3 position, uint originMedium, bool tryCamera, inout RAB_RandomSamplerState random)
 {
   VolumeNrcVertex vertex = {};
   vertex.medium = originMedium;
@@ -244,7 +241,7 @@ VolumeNrcVertex volumeNrcContinuation(float3 position, uint originMedium, inout 
   }
   if (any(vertex.throughput > 0) || any(vertex.surfaceWeight > 0))
   {
-    const float3 transmission = volumeNrcVisibleLight(ray, sampleDistance, false, 0, false, originMedium, vertex.medium);
+    const float3 transmission = volumeNrcVisibleLight(ray, sampleDistance, false, 0, false, tryCamera, originMedium, vertex.medium);
     if (vertex.scattered)
     {
       const uint medium = volumeNrcOpticalMedium(vertex.medium);
@@ -280,8 +277,10 @@ VolumeNrcObservation volumeNrcTraceTarget(float3 position, Texture2D<float4> sky
   VolumeNrcVertex vertex = {};
   vertex.position = position;
   vertex.throughput = 1;
-  vertex.medium = cb.volumeArgs.hasTranslucentGeometry || cb.waterMediumMaterialIndex != SURFACE_INDEX_INVALID ||
-    cb.startInMediumMaterialIndex != SURFACE_INDEX_INVALID ? volumeMediumUnknown : SURFACE_INDEX_INVALID;
+  // Publishing the water material does not place a water boundary in the scene.
+  vertex.medium = cb.volumeArgs.hasTranslucentGeometry || cb.startInMediumMaterialIndex != SURFACE_INDEX_INVALID
+    ? volumeMediumUnknown : SURFACE_INDEX_INVALID;
+  bool tryCamera = vertex.medium == volumeMediumUnknown;
   bool learnedVolumeTail = false;
   // Share the same local-light and sky visibility evaluation between both
   // vertices. Keeping it inside the loop limits driver code duplication.
@@ -291,7 +290,8 @@ VolumeNrcObservation volumeNrcTraceTarget(float3 position, Texture2D<float4> sky
     const bool continuation = proposal >= 2;
     if (proposal == 2)
     {
-      vertex = volumeNrcContinuation(position, vertex.medium, random);
+      vertex = volumeNrcContinuation(position, vertex.medium, tryCamera, random);
+      tryCamera = false;
       if (any(vertex.surfaceWeight > 0) && !Nrc::isDeltaLobe(half(vertex.surface.roughness), surfaceMaterialTypeOpaque))
       {
         observation.surfaceQuery = surfaceCache.append(vertex.surface);
@@ -340,7 +340,7 @@ VolumeNrcObservation volumeNrcTraceTarget(float3 position, Texture2D<float4> sky
         const Ray ray = volumeNrcRay(vertex.position, light.direction, light.distance);
         uint endMedium;
         float3 transmission = volumeNrcVisibleLight(ray, ray.tMax, sky, light.cloudShadowSlot,
-          gatherRootMedium, vertex.medium, endMedium);
+          gatherRootMedium, tryCamera, vertex.medium, endMedium);
         if (rootSky)
         {
           transmission = volumeNrcSkyResidual(light.weightedRadiance, transmission, skyVisibility, skyTransmission);

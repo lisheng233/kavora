@@ -33,7 +33,6 @@ struct VolumePathMedia
   uint origin;
   uint end;
   float unresolvedLength;
-  float blockerDistance;
 };
 
 float3 volumeVisibilityInterval<let ApplyAirFog : bool, let FindOrigin : bool>(
@@ -57,7 +56,8 @@ uint volumeMatchedBoundaryMedium<let TestClip : bool>(Surface surface, RayIntera
 }
 
 float3 volumeTranslucentVisibility<let ApplyAirFog : bool, let FindOrigin : bool, let ClassifyOnly : bool>(
-  Ray ray, float distance, inout VolumePathMedia media, uint endpointMedium = volumeMediumUnknown)
+  Ray ray, float distance, inout VolumePathMedia media, uint endpointMedium = volumeMediumUnknown,
+  RayHitInfo first = (RayHitInfo)0)
 {
   RayDesc trace = rayToRayDesc(ray);
   float3 transmission = 1;
@@ -70,11 +70,16 @@ float3 volumeTranslucentVisibility<let ApplyAirFog : bool, let FindOrigin : bool
     // it (or across a portal), a wall can separate unrelated incident media.
     const bool checkBlockers = ClassifyOnly || (FindOrigin && media.end == volumeMediumUnknown &&
       (distance < ray.tMax || cb.numActiveRayPortals != 0));
-    const RayHitInfo hit = traceOrderedIntersection(trace, 0, checkBlockers ? OBJECT_MASK_ALL_STANDARD : OBJECT_MASK_TRANSLUCENT,
-      ray.coneRadius, ray.spreadAngle);
+    RayHitInfo hit = first;
+    if (!hit.hasHit)
+      hit = traceOrderedIntersection(trace, 0, checkBlockers ? OBJECT_MASK_ALL_STANDARD : OBJECT_MASK_TRANSLUCENT,
+        ray.coneRadius, ray.spreadAngle);
+    first.hasHit = false;
     if (!hit.hasHit)
     {
       if (ClassifyOnly) media.origin = endpointMedium;
+      else if (FindOrigin && continuous && media.end == volumeMediumUnknown && endpointMedium != volumeMediumUnknown)
+        media.origin = media.end = endpointMedium;
       break;
     }
     trace.TMin = asfloat(asuint(hit.hitDistance) + 1);
@@ -109,13 +114,52 @@ float3 volumeTranslucentVisibility<let ApplyAirFog : bool, let FindOrigin : bool
       previous = hit.hitDistance;
       continue;
     }
-    SurfaceInteraction si = surfaceInteractionCreateWithoutMotion<SurfaceGenerateTangents>(surface, interaction, ray, false);
+    if (ClassifyOnly && !surface.isClipPlaneEnabled && surface.voxelCoverageLevel == 0)
+    {
+      const TranslucentSurfaceMaterial material = translucentSurfaceMaterialCreate(surfaceMaterials[surface.surfaceMaterialIndex], true);
+      if (material.thicknessOrMeasurementDistance < 0) continue;
+      // A wet contact can be encoded per vertex. Only its exterior needs
+      // that attribute. Ordinary uniform and simulated-water interiors do not.
+      if (hit.frontHit && !surface.hasWaterContact)
+      {
+        media.origin = (material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_WATER_CONTACT) != 0
+          ? cb.waterMediumMaterialIndex : SURFACE_INDEX_INVALID;
+        break;
+      }
+      if (!hit.frontHit && (material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER) != 0 &&
+          cb.waterMediumMaterialIndex != SURFACE_INDEX_INVALID)
+      {
+        media.origin = cb.waterMediumMaterialIndex;
+        break;
+      }
+      if (!hit.frontHit && (material.transmittanceOrDiffuseTextureIndex == BINDING_INDEX_INVALID ||
+          (material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_USE_DIFFUSE_LAYER) != 0))
+      {
+        media.origin = material.sourceSurfaceMaterialIndex;
+        break;
+      }
+    }
+    SurfaceInteraction si = surfaceInteractionCreateWithoutMotion<!FindOrigin>(surface, interaction, ray, false);
     if (isSurfaceClipped(surface, si))
     {
       continue;
     }
     const TranslucentSurfaceMaterial material = translucentSurfaceMaterialCreate(surfaceMaterials[surface.surfaceMaterialIndex], true);
-    const TranslucentSurfaceMaterialInteraction sample = translucentSurfaceMaterialInteractionCreate(material, surface, si, interaction);
+    // Straight transport needs no shading normal or emissive response. Keep
+    // the full texture path for sheets and texture-defined extinction.
+    TranslucentSurfaceMaterialInteraction sample;
+    if (FindOrigin && material.thicknessOrMeasurementDistance >= 0 &&
+        (((material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER) != 0 && cb.waterMediumMaterialIndex != SURFACE_INDEX_INVALID) ||
+         material.transmittanceOrDiffuseTextureIndex == BINDING_INDEX_INVALID ||
+         (material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_USE_DIFFUSE_LAYER) != 0))
+    {
+      sample = (TranslucentSurfaceMaterialInteraction)0;
+      sample.flags = material.flags;
+      if (surface.hasWaterContact && si.vertexColor.a < 0.5f) sample.flags |= TRANSLUCENT_SURFACE_MATERIAL_FLAG_WATER_CONTACT;
+      sample.sourceSurfaceMaterialIndex = material.sourceSurfaceMaterialIndex;
+      sample.baseReflectivity = material.baseReflectivity;
+    }
+    else sample = translucentSurfaceMaterialInteractionCreate(material, surface, si, interaction);
     if (material.thicknessOrMeasurementDistance < 0)
     {
       if (ClassifyOnly) continue;
@@ -162,8 +206,103 @@ float3 volumeTranslucentVisibility<let ApplyAirFog : bool, let FindOrigin : bool
   return transmission * volumeVisibilityInterval<ApplyAirFog, FindOrigin>(ray, previous, distance, media);
 }
 
-float3 volumePathVisibilityWithMedia<let ApplyAirFog : bool, let FindOrigin : bool>(
-  Ray ray, float distance, inout VolumePathMedia media)
+// Unlike an any-hit shadow, the root needs to distinguish a pool surface in
+// front of the roof from water on the other side. Finish the same traversal
+// and retain the closest dielectric candidate and geometric blocker limit.
+struct VolumeTrainingShadow
+{
+  RayHitInfo boundary;
+  float blockerDistance;
+  float closestOther;
+  float3 attenuation;
+};
+
+VolumeTrainingShadow volumeTraceTrainingShadow(Ray ray, bool rootSky)
+{
+  VolumeTrainingShadow hit = {};
+  hit.attenuation = 1;
+  hit.blockerDistance = -1;
+  hit.closestOther = ray.tMax;
+  RayQuery<0> query = RayQuery<0>();
+  query.TraceRayInline(topLevelAS, rootSky ? RAY_FLAG_NONE : RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
+    OBJECT_MASK_OPAQUE | OBJECT_MASK_ALPHA_BLEND | OBJECT_MASK_TRANSLUCENT,
+    rayToRayDesc(ray));
+  while (query.Proceed())
+  {
+    if (query.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
+    RayHitInfo candidate;
+    candidate.customIndex = query.CandidateInstanceID();
+    candidate.hitDistance = query.CandidateTriangleRayT();
+    if (calculateMaterialType(candidate) == surfaceMaterialTypeTranslucent)
+    {
+      if (!rootSky) hit.boundary.hasHit = true;
+      else if (!hit.boundary.hasHit || candidate.hitDistance < hit.boundary.hitDistance)
+      {
+        RAY_HIT_INFO_CREATE_RAY_QUERY_CANDIDATE(candidate, query)
+        hit.boundary = candidate;
+      }
+      continue;
+    }
+    if (rootSky) hit.closestOther = min(hit.closestOther, candidate.hitDistance);
+    if (hit.blockerDistance >= 0) continue;
+    RAY_HIT_INFO_CREATE_RAY_QUERY_CANDIDATE(candidate, query)
+    hit.attenuation *= handleVisibilityVertex<visibilityModeDisableCulling | visibilityModeLeanOpaqueHits>(ray, candidate, false);
+    if (1.0f - calcBt709Luminance(hit.attenuation) >= cb.resolveOpaquenessThreshold)
+    {
+      hit.blockerDistance = candidate.hitDistance;
+      query.CommitNonOpaqueTriangleHit();
+      if (!rootSky) break;
+    }
+  }
+  if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+  {
+    hit.blockerDistance = query.CommittedRayT();
+    hit.attenuation = 0;
+    hit.closestOther = min(hit.closestOther, hit.blockerDistance);
+    if (rootSky && hit.boundary.hitDistance >= hit.blockerDistance) hit.boundary.hasHit = false;
+  }
+  return hit;
+}
+
+float3 volumeTrainingPathVisibility(Ray ray, float distance, bool rootSky, inout VolumePathMedia media)
+{
+  Ray segment = ray;
+  segment.tMax = distance;
+  const VolumeTrainingShadow hit = volumeTraceTrainingShadow(segment, rootSky);
+  if (!rootSky && hit.blockerDistance >= 0) return 0;
+  const bool reachesExterior = rootSky && hit.blockerDistance < 0 && all(hit.attenuation == 1) && distance == floatMax &&
+    cb.numActiveRayPortals == 0 && cb.startInMediumMaterialIndex == SURFACE_INDEX_INVALID;
+  const bool needsLookahead = distance < ray.tMax && cb.volumeArgs.hasTranslucentGeometry && media.origin == volumeMediumUnknown;
+  if (!hit.boundary.hasHit && !needsLookahead)
+  {
+    if (hit.blockerDistance >= 0) return 0;
+    // An actual unbounded sky connection has a known exterior. A camera
+    // immersed in an unbounded medium still supplies its own finite anchor.
+    if (reachesExterior)
+      media.origin = media.end = SURFACE_INDEX_INVALID;
+    return hit.attenuation * volumeVisibilityInterval<true, true>(ray, 0, distance, media);
+  }
+  RayHitInfo first = {};
+  if (rootSky && hit.boundary.hasHit)
+  {
+    const Surface surface = surfaces[calculateSurfaceIndex(hit.boundary)];
+    // The ordered traversal filters clipped/coincident LOD triangles before
+    // committing a hit. Use it when the raw candidate needs this check.
+    if (surface.voxelCoverageLevel == 0 && cb.numActiveRayPortals == 0 &&
+        (hit.blockerDistance < 0 || hit.boundary.hitDistance < hit.closestOther)) first = hit.boundary;
+  }
+  if (hit.blockerDistance >= 0)
+  {
+    Ray prefix = ray;
+    prefix.tMax = hit.blockerDistance;
+    volumeTranslucentVisibility<true, true, true>(prefix, prefix.tMax, media, volumeMediumUnknown, first);
+    return 0;
+  }
+  return hit.attenuation * volumeTranslucentVisibility<true, true, false>(ray, distance, media,
+    reachesExterior ? SURFACE_INDEX_INVALID : volumeMediumUnknown, first);
+}
+
+float3 volumePathVisibility<let ApplyAirFog : bool>(Ray ray, float distance, inout uint medium)
 {
   Ray segment = ray;
   segment.tMax = distance;
@@ -173,26 +312,17 @@ float3 volumePathVisibilityWithMedia<let ApplyAirFog : bool, let FindOrigin : bo
     PORTAL_SPACE_NONE, false, false, true, false, 0);
   if (visibility.hasOpaqueHit)
   {
-    if (FindOrigin) media.blockerDistance = visibility.hitDistance;
     return 0;
   }
-  // A training vertex can be sampled before the end of the ray. Its first
-  // boundary beyond the vertex can still identify the incident medium.
-  const bool needsLookahead = distance < ray.tMax && cb.volumeArgs.hasTranslucentGeometry &&
-    (!FindOrigin || media.origin == volumeMediumUnknown);
+  const bool needsLookahead = distance < ray.tMax && cb.volumeArgs.hasTranslucentGeometry;
   if ((visibility.hasMediumBoundary || needsLookahead) && any(visibility.attenuation > 0))
   {
-    return visibility.attenuation * volumeTranslucentVisibility<ApplyAirFog, FindOrigin, false>(ray, distance, media);
+    VolumePathMedia media = { medium, medium, 0 };
+    const float3 transmission = volumeTranslucentVisibility<ApplyAirFog, false, false>(ray, distance, media);
+    medium = media.end;
+    return visibility.attenuation * transmission;
   }
-  return visibility.attenuation * volumeVisibilityInterval<ApplyAirFog, FindOrigin>(ray, 0.0f, distance, media);
-}
-
-float3 volumePathVisibility<let ApplyAirFog : bool>(Ray ray, float distance, inout uint medium)
-{
-  VolumePathMedia media = { medium, medium, 0, 0 };
-  const float3 transmission = volumePathVisibilityWithMedia<ApplyAirFog, false>(ray, distance, media);
-  medium = media.end;
-  return transmission;
+  return visibility.attenuation * volumeSegmentVisibility<ApplyAirFog>(ray, 0.0f, distance, medium);
 }
 
 float3 volumeGeometryVisibility(Ray ray, uint medium = SURFACE_INDEX_INVALID)

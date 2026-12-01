@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 ALGORITHMS = HERE.parents[2] / "src/dxvk/shaders/rtx/algorithm"
 AIR, WATER, GLASS, PALE_GLASS = 0x001FFFFF, 7, 9, 11
 OPAQUE, THICK, THIN, MATCHED, PORTAL, CLIPPED = range(6)
+ALPHA_BLEND, ALPHA_BLOCK, VERTEX_WET = 6, 7, 8
 X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
 
 
@@ -30,19 +31,19 @@ def production_visibility():
 
 def check(kernel, device):
     def run(faces, camera, camera_medium=AIR, sky=Y, local=X, continuation=X, endpoint=1., horizon=1.,
-            brightness=1., prior=.4):
+            brightness=1., prior=.4, sky_distance=30.):
         records = np.zeros((max(1, len(faces)), 8), np.uint32)
         for i, (plane, material) in enumerate(faces):
             records[i, :4] = np.array(plane, np.float32).view(np.uint32)
             records[i, 4:] = i, *material
-        result = device.create_buffer(element_count=3, struct_size=16, usage=spy.BufferUsage.unordered_access)
+        result = device.create_buffer(element_count=5, struct_size=16, usage=spy.BufferUsage.unordered_access)
         kernel.dispatch(thread_count=[1, 1, 1], vars={
             "surfaces": device.create_buffer(data=records, usage=spy.BufferUsage.shader_resource),
             "Count": len(faces), "Camera": camera, "CameraMedium": camera_medium,
             "PortalCount": sum(m[0] == PORTAL for _, m in faces), "SkyDirection": sky, "LocalDirection": local,
             "ContinuationDirection": continuation, "Endpoint": endpoint, "Horizon": horizon,
-            "SkyRadiance": brightness, "Prior": prior, "Result": result})
-        return result.to_numpy().view(np.float32).reshape(3, 4)
+            "SkyDistance": sky_distance, "SkyRadiance": brightness, "Prior": prior, "Result": result})
+        return result.to_numpy().view(np.float32).reshape(5, 4)
 
     def close(actual, expected):
         np.testing.assert_allclose(actual, expected, rtol=2e-5, atol=2e-7)
@@ -52,7 +53,7 @@ def check(kernel, device):
     # The same roof can hide water above a dry cave or cover a flooded room.
     for medium, code, absorption in ((AIR, 0, 0), (WATER, 7, .2)):
         observed = run([roof, water_surface], (4, 0, 0), medium)
-        close(observed[0], [code, code, 0, -.4])
+        close(observed[0], [-1, -1, 0, -.4])
         close(observed[1], [code, code, exp(-3 * absorption), 0])
         close(observed[2], [code, code, exp(-absorption), code])
 
@@ -67,6 +68,7 @@ def check(kernel, device):
     lid = [water_surface, face(Y, 3), face(X, 1)]
     under_lid = run(lid, (4, 0, 0), local=Z, continuation=Z)
     close(under_lid[0], [7, 7, 0, -.4])
+    close(under_lid[4, :3], [1, 0, 0])
     close(under_lid[1], [7, 7, exp(-.6), 0])
     close(under_lid[2], [7, 7, exp(-.2), 7])
     # A sampled point before a barrier cannot borrow a boundary behind it.
@@ -100,6 +102,43 @@ def check(kernel, device):
     sheets = [face(X, i / 16, THIN) for i in range(1, 13)]
     close(run([roof, *sheets], (2, 0, 0), WATER, local=Z)[0, 0], -1)
     close(run([], (1, 0, 0), WATER, sky=(0, 0, 0), brightness=0)[1], [7, 7, exp(-.6), 0])
+
+    infinity = np.finfo(np.float32).max
+    open_air = run([], (3, 0, 0), sky_distance=infinity)
+    close(open_air[0, :3], [0, 0, 1])
+    close(open_air[4, :3], [1, 0, 0])  # Root shadow, ordered searches, ordinary shadows.
+    submerged = run([], (3, 0, 0), WATER, sky_distance=infinity)
+    close(submerged[0, :3], [7, 7, 0])
+    close(submerged[1, 2], exp(-.6))
+    close(submerged[4, :3], [2, 0, 0])
+    finite = run([face(X, 1)], (3, 0, 0), local=Z)
+    close(finite[0, :3], [-1, -1, 1])
+    close(finite[4, :3], [2, 0, 0])
+    black = run([face(Z, .5)], (3, 0, 0), WATER, sky=(0, 0, 0), brightness=0)
+    close(black[4, :3], [0, 0, 0])
+    close(black[1, 2], exp(-.6))
+    # A roof need not trigger an anchor when all three proposals hit walls.
+    sealed = run([roof], (0, 3, 0), local=Y, continuation=Y, endpoint=2, horizon=2)
+    close(sealed[3, :3], [1, 0, 2])
+    # A non-opaque candidate can terminate visibility before a closer
+    # dielectric is reported in traversal order. Finish the query to find it.
+    late_water = run([face(Y, 3, ALPHA_BLOCK), water_surface, face(X, 1)], (4, 0, 0))
+    close(late_water[0, :3], [7, 7, 0])
+    close(late_water[4, :3], [1, 0, 0])
+    # A portal, partial alpha, and a layer-limit exit cannot certify exterior air.
+    for kind in (PORTAL, ALPHA_BLEND):
+        special = run([face(Y, 1, kind), face(X, 1)], (3, 0, 0), local=Z, sky_distance=infinity)
+        close(special[0, 0], -1)
+        close(special[4, 0], 2)
+    sky_sheets = [face(Y, i / 16, THIN) for i in range(1, 13)]
+    close(run([face(X, 1), *sky_sheets[:-1]], (3, 0, 0), sky_distance=infinity)[0, 0], 0)
+    close(run([face(X, 1), *sky_sheets], (3, 0, 0), sky_distance=infinity)[0, 0], -1)
+    wet_vertex = face((0, -1, 0), -2, VERTEX_WET, GLASS, AIR)
+    close(run([wet_vertex, face(Y, 3)], (4, 0, 0))[0, :3], [7, 7, 0])
+    textured = face(Y, 2, THICK, 13)
+    close(run([textured], (4, 0, 0))[0, :3], [11, 0, exp(-.08 * 2)])
+    coincident = [roof, face(X, 1, THICK), face(X, 1, 9, GLASS)]
+    close(run(coincident, (4, 0, 0), local=Z)[1, :3], [7, 7, exp(-.6)])
 
     # Equal-probability sky proposals with different radiances. One direction
     # is blocked; its negative residual cancels the corresponding cached mean.
