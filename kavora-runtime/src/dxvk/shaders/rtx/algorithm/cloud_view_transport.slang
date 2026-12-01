@@ -6,8 +6,6 @@ import "rtx/algorithm/clouds.slang";
 import "rtx/algorithm/cloud_lighting_cache.slang";
 import "rtx/pass/cloud_parameters.slang";
 
-#include "rtx/utility/cloud_noise.slangh"
-
 public float2 composeCloudMoments(float2 first, float2 second)
 {
   return first + (1.0f - first.y) * second;
@@ -45,14 +43,27 @@ public float2 cloudCellMoments(float extinction, float begin, float length, floa
 }
 
 // The sign selects the source evaluation for the retained near or far sample.
-float4 selectCloudSource(float4 reservoir, float3 position, float weight, float u, bool column)
+void selectCloudSource(inout float4 reservoir, inout float u, float3 position, float weight, bool column)
 {
-  const float total = abs(reservoir.w) + weight;
-  if (u * total < weight)
+  if (weight <= 0.0f)
   {
-    return float4(position, column ? -total : total);
+    return;
   }
-  return float4(reservoir.xyz, reservoir.w < 0.0f ? -total : total);
+  const float previous = abs(reservoir.w);
+  const float total = previous + weight;
+  const float threshold = u * total;
+  // Remap the part of [0,1) that led to this choice. The next step still
+  // sees a uniform variate conditional on the retained sample.
+  if (threshold < weight || previous == 0.0f)
+  {
+    u = min(threshold / weight, 0.99999994f);
+    reservoir = float4(position, column ? -total : total);
+  }
+  else
+  {
+    u = min((threshold - weight) / previous, 0.99999994f);
+    reservoir.w = reservoir.w < 0.0f ? -total : total;
+  }
 }
 
 public struct CloudViewTransfer<let CanSampleScattering : bool> : ICloudViewIntegral
@@ -69,9 +80,7 @@ public struct CloudViewTransfer<let CanSampleScattering : bool> : ICloudViewInte
   Sampler3D<float4> base;
   Sampler3D<float4> detail;
 
-  uint seed;
-  uint sampleIndex;
-  float scramble;
+  float4 quantile;
   bool sampleScattering;
   float4 source0;
   float4 source1;
@@ -80,7 +89,7 @@ public struct CloudViewTransfer<let CanSampleScattering : bool> : ICloudViewInte
 
   public __init(uint layer, float3 ambient, CloudLightingCache lighting,
     CloudRayPhase phase, Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail,
-    uint seed, float scramble, bool sampleScattering)
+    float scatteringQuantile, bool sampleScattering)
   {
     this.layer = layer;
     this.ambient = ambient;
@@ -92,9 +101,7 @@ public struct CloudViewTransfer<let CanSampleScattering : bool> : ICloudViewInte
     this.radiance = 0;
     this.transmission = 1;
     this.moments = 0;
-    this.seed = seed;
-    this.sampleIndex = 0;
-    this.scramble = scramble;
+    this.quantile = frac(scatteringQuantile + float4(0.0f, 0.6180339887f, 0.2360679775f, 0.8541019662f));
     this.sampleScattering = sampleScattering;
     this.source0 = 0;
     this.source1 = 0;
@@ -136,13 +143,12 @@ public struct CloudViewTransfer<let CanSampleScattering : bool> : ICloudViewInte
     {
       // Near and far grids share the same four strata. Thin intervals retain
       // a sample at their full integrated weight even if they never fill a stratum.
-      const float u = frac(scramble + cloudNoiseUnit(cloudNoiseHash(uint3(sampleIndex++, 0, 0), seed)));
       switch (min(uint(4.0f * moments.y), 3u))
       {
-        case 0: source0 = selectCloudSource(source0, position, weight, u, Column); break;
-        case 1: source1 = selectCloudSource(source1, position, weight, u, Column); break;
-        case 2: source2 = selectCloudSource(source2, position, weight, u, Column); break;
-        default: source3 = selectCloudSource(source3, position, weight, u, Column); break;
+        case 0: selectCloudSource(source0, quantile.x, position, weight, Column); break;
+        case 1: selectCloudSource(source1, quantile.y, position, weight, Column); break;
+        case 2: selectCloudSource(source2, quantile.z, position, weight, Column); break;
+        default: selectCloudSource(source3, quantile.w, position, weight, Column); break;
       }
     }
     else

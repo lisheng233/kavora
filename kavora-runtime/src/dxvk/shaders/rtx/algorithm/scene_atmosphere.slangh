@@ -100,16 +100,12 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
   const CloudLightingCache lighting = sceneCloudLightingCache();
   const bool sampled = CameraRadiance && cb.enableDLSSRR;
-  CloudCameraSamples samples = {};
-  if (sampled && ray.hasCloud)
-  {
-    samples = CloudCameraSamples(cameraPixel, cb.frameIdx);
-  }
+  const float scatteringQuantile = sampled && ray.hasCloud ? cloudScatteringQuantile(cameraPixel, cb.frameIdx) : 0.0f;
   const NeuralFogRadiance fog = NeuralFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg);
   typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true>;
   AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, CameraRadiance>(volume, Haze(fog, volume, ray, end, air), cloudViewSampleOffset(direction),
     CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, end, ambient, air,
-    fogScattering, sampled, samples.seed, samples.scramble);
+    fogScattering, sampled, scatteringQuantile);
   if (!DeferFog && any(fogScattering.weight > 0))
   {
     // The reservoir already includes extinction, scattering and the complete view prefix.
