@@ -166,6 +166,10 @@ namespace dxvk {
       &RaytracingFrame::m_sparseRenderingActivePixelCoords,
       &RaytracingFrame::m_sparseRenderingTraceRaysIndirectArgs,
       &RaytracingFrame::m_sparseRenderingDispatchIndirectArgs,
+      &RaytracingFrame::m_compositeOutput,
+      &RaytracingFrame::m_primaryLinearViewZ,
+      &RaytracingFrame::m_primaryScreenSpaceMotionVectorQueue,
+      &RaytracingFrame::m_primaryWorldShadingNormalDLSSRR,
       &RaytracingFrame::m_compositeOutputExtent,
       &RaytracingFrame::m_raytraceArgs>;
 
@@ -191,12 +195,18 @@ namespace dxvk {
     static uint32_t calculateCompactedCapacity(uint32_t pixelCount);
 
     void dispatchActivePixelSamplingRate(RtxContext& ctx, DispatchResources frame);
+    void dispatchAdaptiveBudget(RtxContext& ctx, DispatchResources frame, const VkExtent3D& tiles);
     void dispatchCompactActivePixels(RtxContext& ctx, DispatchResources frame);
     bool checkCompactActivePixelsRequirements() const;
     bool checkCompactedLaunchLimits(uint32_t maxLaunchPixels) const;
     void allocateActivePixelListBuffers(Rc<DxvkContext>& ctx, Resources::RaytracingOutput& rtOutput) const;
 
     VkExtent3D m_activePixelMaskExtent = { 0u, 0u, 0u };
+    Resources::Resource m_adaptiveTileAllocation;
+    std::array<Resources::Resource, 2> m_adaptiveLuminance;
+    uint32_t m_lastAdaptiveFrame = 0;
+    uint32_t m_adaptiveHistoryFrames = 0;
+    bool m_writeAdaptiveHistory = false;
   };
 
 } // namespace dxvk

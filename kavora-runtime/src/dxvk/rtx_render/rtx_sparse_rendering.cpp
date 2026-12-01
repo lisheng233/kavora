@@ -45,6 +45,7 @@
 #include "../util/util_once.h"
 
 #include <rtx_shaders/active_pixel_sampling_rate.h>
+#include <rtx_shaders/adaptive_sampling_budget.h>
 #include <rtx_shaders/compact_active_pixels.h>
 
 namespace dxvk {
@@ -58,6 +59,21 @@ namespace dxvk {
       } }
     };
 
+    class AdaptiveSamplingBudgetShader : public ManagedShader {
+      SHADER_SOURCE(AdaptiveSamplingBudgetShader, VK_SHADER_STAGE_COMPUTE_BIT, adaptive_sampling_budget)
+      BEGIN_PARAMETER()
+        COMMON_RAYTRACING_BINDINGS
+        STRUCTURED_BUFFER(GBUFFER_BINDING_PATH_STORAGE)
+        TEXTURE2D(ADAPTIVE_PREVIOUS_COLOR_BINDING)
+        TEXTURE2D(ADAPTIVE_PREVIOUS_DEPTH_BINDING)
+        TEXTURE2D(ADAPTIVE_PREVIOUS_MOTION_BINDING)
+        TEXTURE2D(ADAPTIVE_PREVIOUS_NORMAL_BINDING)
+        TEXTURE2D(ADAPTIVE_OLDER_LUMINANCE_BINDING)
+        RW_TEXTURE2D(ADAPTIVE_PREVIOUS_LUMINANCE_BINDING)
+        RW_TEXTURE2D(ADAPTIVE_TILE_ALLOCATION_BINDING)
+      END_PARAMETER()
+    };
+
     class ActivePixelSamplingRateShader : public ManagedShader {
       SHADER_SOURCE(ActivePixelSamplingRateShader, VK_SHADER_STAGE_COMPUTE_BIT, active_pixel_sampling_rate)
 
@@ -65,6 +81,7 @@ namespace dxvk {
         COMMON_RAYTRACING_BINDINGS
 
         RW_STRUCTURED_BUFFER(GBUFFER_BINDING_PATH_STORAGE)
+        TEXTURE2D(ADAPTIVE_TILE_ALLOCATION_BINDING)
 
         // Input-Outputs
         RW_TEXTURE2D(ACTIVE_PIXEL_MASK_BINDING_RADIANCE_CACHE_UPDATE_QUERY_RESERVOIR_INPUT_OUTPUT)
@@ -181,6 +198,9 @@ namespace dxvk {
 
   void SparseRendering::onFrameBegin(Rc<DxvkContext>& ctx, const FrameBeginContext& frameBeginCtx) {
     RtxPass::onFrameBegin(ctx, frameBeginCtx);
+    if (frameBeginCtx.resetHistory || m_lastAdaptiveFrame + 1 != device()->getCurrentFrameId()) {
+      m_adaptiveHistoryFrames = 0;
+    }
 
     if (!isActive()) {
       return;
@@ -461,6 +481,11 @@ namespace dxvk {
     rtOutput.m_sparseRenderingTraceRaysIndirectArgs = nullptr;
     rtOutput.m_sparseRenderingDispatchIndirectArgs = nullptr;
     m_activePixelMaskExtent = { 0u, 0u, 0u };
+    m_adaptiveTileAllocation.reset();
+    for (auto& luminance : m_adaptiveLuminance) {
+      luminance.reset();
+    }
+    m_adaptiveHistoryFrames = 0;
   }
 
   // The compacted launches are sized from a GPU-side count, so the limits have to hold for the largest count possible.
@@ -529,6 +554,7 @@ namespace dxvk {
       return;
     }
 
+    AdaptiveSamplingBudgetShader::getShader();
     ActivePixelSamplingRateShader::getShader();
     CompactActivePixelsShader::getShader();
   }
@@ -546,12 +572,53 @@ namespace dxvk {
     dispatchCompactActivePixels(ctx, frame);
   }
 
+  void SparseRendering::dispatchAdaptiveBudget(RtxContext& ctx, DispatchResources frame, const VkExtent3D& tiles) {
+    ScopedGpuProfileZone(&ctx, "Sparse Adaptive Sampling Budget");
+    if (!m_adaptiveTileAllocation.isValid()) {
+      Rc<DxvkContext> resourceContext = &ctx;
+      m_adaptiveTileAllocation = Resources::createImageResource(resourceContext, "Sparse tile sampling budget",
+        tiles, VK_FORMAT_R32G32_UINT);
+      for (auto& luminance : m_adaptiveLuminance) {
+        luminance = Resources::createImageResource(resourceContext, "Sparse radiance history",
+          tiles, VK_FORMAT_R16_SFLOAT);
+      }
+    }
+    const bool history = frame.get<&RaytracingFrame::m_raytraceArgs>().sparseRenderingArgs.adaptiveHistoryFrames != 0;
+    ctx.bindResourceView(ADAPTIVE_PREVIOUS_COLOR_BINDING,
+      frame.get<&RaytracingFrame::m_compositeOutput>().view(Resources::AccessType::Read, history), nullptr);
+    ctx.bindResourceView(ADAPTIVE_PREVIOUS_DEPTH_BINDING,
+      frame.get<&RaytracingFrame::m_primaryLinearViewZ>().view, nullptr);
+    ctx.bindResourceView(ADAPTIVE_PREVIOUS_MOTION_BINDING,
+      frame.get<&RaytracingFrame::m_primaryScreenSpaceMotionVectorQueue>().previous().view, nullptr);
+    ctx.bindResourceView(ADAPTIVE_PREVIOUS_NORMAL_BINDING,
+      frame.get<&RaytracingFrame::m_primaryWorldShadingNormalDLSSRR>().view(Resources::AccessType::Read, history), nullptr);
+    ctx.bindResourceView(ADAPTIVE_OLDER_LUMINANCE_BINDING, m_adaptiveLuminance[!m_writeAdaptiveHistory].view, nullptr);
+    ctx.bindResourceView(ADAPTIVE_PREVIOUS_LUMINANCE_BINDING, m_adaptiveLuminance[m_writeAdaptiveHistory].view, nullptr);
+    ctx.bindResourceView(ADAPTIVE_TILE_ALLOCATION_BINDING, m_adaptiveTileAllocation.view, nullptr);
+    ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, AdaptiveSamplingBudgetShader::getShader());
+    const VkExtent3D groups = util::computeBlockCount(tiles, { ADAPTIVE_MACRO_TILE_WIDTH, ADAPTIVE_MACRO_TILE_HEIGHT, 1u });
+    ctx.dispatch(groups.width, groups.height, 1);
+    m_writeAdaptiveHistory = !m_writeAdaptiveHistory;
+    m_lastAdaptiveFrame = device()->getCurrentFrameId();
+    m_adaptiveHistoryFrames = std::min(m_adaptiveHistoryFrames + 1, 2u);
+  }
+
   void SparseRendering::dispatchActivePixelSamplingRate(RtxContext& ctx, DispatchResources frame) {
     ScopedGpuProfileZone(&ctx, "Sparse Pixel Sampling Rate");
 
-    ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, ActivePixelSamplingRateShader::getShader());
     const auto& intersections = ctx.getCommonObjects()->metaPathtracerGbuffer().getPrimaryIntersectionStorage();
     ctx.bindResourceBuffer(GBUFFER_BINDING_PATH_STORAGE, optionalBufferSlice(intersections));
+    const VkExtent3D& extent = frame.get<&RaytracingFrame::m_compositeOutputExtent>();
+    const VkExtent3D groupSize = { ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH, ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT, 1u };
+    const VkExtent3D workgroups = util::computeBlockCount(extent, groupSize);
+    const bool adaptive = frame.get<&RaytracingFrame::m_raytraceArgs>().sparseRenderingArgs.mode == SparseRenderingMode::ContentAdaptive;
+    if (adaptive) {
+      dispatchAdaptiveBudget(ctx, frame, workgroups);
+    } else {
+      m_adaptiveHistoryFrames = 0;
+    }
+    ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, ActivePixelSamplingRateShader::getShader());
+    ctx.bindResourceView(ADAPTIVE_TILE_ALLOCATION_BINDING, adaptive ? m_adaptiveTileAllocation.view : nullptr, nullptr);
 
     // Input-Outputs
     // Radiance cache update query-pixel reservoir, accumulated over active pixels. Only allocated while update-path
@@ -568,9 +635,6 @@ namespace dxvk {
     ctx.bindResourceView(ACTIVE_PIXEL_MASK_BINDING_PIXEL_SAMPLING_RATE_OUTPUT, frame.get<&RaytracingFrame::m_sparseRenderingPixelSamplingRate>().view, nullptr);
     ctx.bindResourceView(ACTIVE_PIXEL_MASK_BINDING_ACTIVE_PIXEL_MASK_OUTPUT, frame.get<&RaytracingFrame::m_sparseRenderingActivePixelMask>().view, nullptr);
 
-    const VkExtent3D& extent = frame.get<&RaytracingFrame::m_compositeOutputExtent>();
-    const VkExtent3D groupSize = { ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH, ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT, 1u };
-    const VkExtent3D workgroups = util::computeBlockCount(extent, groupSize);
     ctx.dispatch(workgroups.width, workgroups.height, workgroups.depth);
   }
 
@@ -615,6 +679,7 @@ namespace dxvk {
     }
 
     args.perPixelRateNoiseSource = Options::perPixelRateNoiseSource();
+    args.adaptiveHistoryFrames = m_adaptiveHistoryFrames;
     args.enableSparsePrimaryRayMissComposition = Options::enableSparsePrimaryRayMissComposition();
     args.enableLightIdentityResolution = ctx.getSceneManager().getLightManager().isLightIdentityTableBuilt() ? 1u : 0u;
     args.enableSparseAwareAlphaBlendSearch = Options::enableSparseAwareAlphaBlendSearch();

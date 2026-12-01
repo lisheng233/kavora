@@ -60,7 +60,7 @@ struct SparseRenderingArgs
   // These are the albedo guide settings of the prepare RR pass, which the compacted GBuffer applies itself.
   float guideRoughnessDemodulationMultiplier;
   float guideRoughnessDemodulationOffset;
-  uint pad0;
+  uint adaptiveHistoryFrames;
   uint pad1;
 };
 

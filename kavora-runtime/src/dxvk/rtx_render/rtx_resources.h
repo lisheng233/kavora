@@ -259,6 +259,10 @@ namespace dxvk
         return (*this)[idx];
       }
 
+      const Resource& previous() const {
+        return (*this)[(*this)[1].isValid() ? (idx + size() - 1) % size() : idx];
+      }
+
       void next() {
         idx = (idx + 1) % size();
       }

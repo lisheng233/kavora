@@ -28,6 +28,9 @@
 
 groupshared float HitDistances[ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT][ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH];
 
+layout(binding = ADAPTIVE_TILE_ALLOCATION_BINDING)
+Texture2D<uint2> TileAllocation;
+
 float relativeDepthDiscontinuity(float center, float adjacent)
 {
   return abs(center - adjacent) / max(1e-3f, max(center, adjacent));
@@ -35,15 +38,18 @@ float relativeDepthDiscontinuity(float center, float adjacent)
 
 // Differences of rounded prefix offsets spend exactly the original quantized
 // budget across valid lanes, even when the last workgroup is partial.
-uint allocateDepthEdgeRate(uint score, uint level, uint range, bool inBounds)
+uint allocateDepthEdgeRate(uint score, uint mass, uint base, bool inBounds)
 {
   const int count = int(WaveActiveCountBits(inBounds));
   const int lane = int(WavePrefixCountBits(inBounds));
   const int total = int(WaveActiveSum(score));
   const int before = count * int(WavePrefixSum(score)) - lane * total;
   const int after = before + count * int(score) - total;
+  const int uniform = int(mass) / count;
+  const uint range = min(base / 4, uint(max(0, min(uniform - 1, 254 - uniform))));
   const float scale = float(range) / float(16 * count);
   const int adjustment = int(floor(float(after) * scale + 0.5f)) - int(floor(float(before) * scale + 0.5f));
+  const uint level = ((uint(lane) + 1) * mass) / uint(count) - (uint(lane) * mass) / uint(count);
   return uint(int(level) + adjustment);
 }
 
@@ -54,14 +60,11 @@ uint2 samplingTilePixel(uint morton)
     ((morton >> 1) & 1u) | ((morton >> 2) & 2u));
 }
 
-bool selectStratifiedPixel(uint2 tileOrigin, uint2 extent, uint baseLevel, uint pixelLevel, uint noiseRank)
+bool selectStratifiedPixel(uint2 allocation, uint pixelLevel, uint noiseRank)
 {
-  const uint rows = min(ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT, extent.y - tileOrigin.y);
-  const uint columns = min(ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH, extent.x - tileOrigin.x);
-  const uint precedingPixels = tileOrigin.y * extent.x + tileOrigin.x * rows;
   const uint phase = uintHash(cb.frameIdx ^ 0x6a1208ebu) % 255u;
-  const uint tilePhase = ((precedingPixels % 255u) * baseLevel + phase) % 255u;
-  const uint remainder = (rows * columns * baseLevel) % 255u;
+  const uint tilePhase = (allocation.x + phase) % 255u;
+  const uint remainder = allocation.y % 255u;
   const uint split = 255u - remainder;
   // Rotate the phase inside its fixed-count interval. This preserves the
   // frame budget and the marginal probabilities while decorrelating tiles.
@@ -100,6 +103,7 @@ void main(uint3 groupId : SV_GroupID)
   const uint2 pixelCoordinate = tileOrigin + local;
   const bool inBounds = all(pixelCoordinate < cb.camera.resolution);
   const uint baseLevel = quantizeSamplingRate(args.pixelSamplingRate);
+  const uint2 allocation = adaptive ? TileAllocation[groupId.xy] : uint2(0);
   uint level = inBounds ? baseLevel : 0;
   if (adaptive)
   {
@@ -116,14 +120,13 @@ void main(uint3 groupId : SV_GroupID)
     const float dy = max(relativeDepthDiscontinuity(depth, top), relativeDepthDiscontinuity(depth, bottom));
     const float risk = materialChanged ? 1.0f : smoothstep(0.02f, 0.15f, max(dx, dy));
     const uint score = inBounds ? uint(round(16.0f * risk)) : 0u;
-    const uint range = min(baseLevel / 2u, 255u - baseLevel);
-    const uint allocated = allocateDepthEdgeRate(score, baseLevel, range, inBounds);
+    const uint allocated = allocateDepthEdgeRate(score, allocation.y, baseLevel, inBounds);
     level = inBounds ? allocated : 0u;
   }
 
   // Use the same quantized level for the mask and for the R8 radiance compensation input.
   const float quantizedRate = dequantizeSamplingRate(level);
-  const bool active = adaptive ? selectStratifiedPixel(tileOrigin, cb.camera.resolution, baseLevel, level, noiseRank)
+  const bool active = adaptive ? selectStratifiedPixel(allocation, level, noiseRank)
     : inBounds && isActivePixelFromSamplingRate(pixelCoordinate, quantizedRate, args, cb.frameIdx);
   const uint ballot = WaveActiveBallot(active).x;
   if (lane < 4u)
