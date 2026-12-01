@@ -1,8 +1,18 @@
 #include "dxvk_cmdlist.h"
 #include "dxvk_device.h"
 #include "dxvk_scoped_annotation.h"
+#include "rtx_render/rtx_nrc_context.h"
 
 namespace dxvk {
+
+  void DxvkCommandList::deferNrcEndFrame(const Rc<NrcContext>& context) {
+    assert(!m_nrcEndFrame.ptr());
+    m_nrcEndFrame = context;
+  }
+
+  Rc<NrcContext> DxvkCommandList::takeNrcEndFrame() {
+    return std::move(m_nrcEndFrame);
+  }
     
   DxvkCommandList::DxvkCommandList(DxvkDevice* device)
   : m_device        (device),

@@ -36,6 +36,8 @@
 #include "dxvk_stats.h"
 
 namespace dxvk {
+
+  class NrcContext;
   
   /**
    * \brief Command buffer flags
@@ -88,6 +90,9 @@ namespace dxvk {
     
     DxvkCommandList(DxvkDevice* device);
     ~DxvkCommandList();
+
+    void deferNrcEndFrame(const Rc<NrcContext>& context);
+    Rc<NrcContext> takeNrcEndFrame();
 
     // NV-DXVK start: DLFG integration
     /**
@@ -949,6 +954,7 @@ namespace dxvk {
     DxvkGpuQueryTracker m_gpuQueryTracker;
     DxvkBufferTracker   m_bufferTracker;
     DxvkStatCounters    m_statCounters;
+    Rc<NrcContext>      m_nrcEndFrame;
 
     VkResult submitToQueue(
             VkQueue               queue,

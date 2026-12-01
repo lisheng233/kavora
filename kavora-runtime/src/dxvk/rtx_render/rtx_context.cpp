@@ -441,7 +441,7 @@ namespace dxvk {
     if (rayTracedThisFrame) {
       Resources::RaytracingOutput& rtOutput = getResourceManager().getRaytracingOutput();
 
-      m_common->metaNeuralRadianceCache().onFrameEnd();
+      m_common->metaNeuralRadianceCache().onFrameEnd(*this);
       m_common->metaSpatiallyHashedRadianceCache().onFrameEnd();
       rtOutput.onFrameEnd();
     }

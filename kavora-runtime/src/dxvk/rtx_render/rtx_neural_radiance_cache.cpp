@@ -1327,7 +1327,7 @@ namespace dxvk {
     dispatchResolve(ctx, frame);
   }
 
-  void NeuralRadianceCache::onFrameEnd() {
+  void NeuralRadianceCache::onFrameEnd(DxvkContext& ctx) {
     if (!isActive()) {
       return;
     }
@@ -1337,7 +1337,7 @@ namespace dxvk {
       m_resetHistory = false;
     }
 
-    m_nrcCtx->endFrame();
+    ctx.getCommandList()->deferNrcEndFrame(m_nrcCtx);
   }
 } // namespace dxvk
 

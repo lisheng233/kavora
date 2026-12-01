@@ -26,6 +26,7 @@
 #include "rtx_render/rtx_ray_reconstruction.h"
 #include "rtx_render/rtx_texture_manager.h"
 #include "rtx_render/rtx_neural_radiance_cache.h"
+#include "rtx_render/rtx_nrc_context.h"
 #include "rtx_render/rtx_spatially_hashed_radiance_cache.h"
 #include "rtx_render/rtx_rtxdi_rayquery.h"
 #include "rtx_render/rtx_restir_gi_rayquery.h"
@@ -440,11 +441,19 @@ namespace dxvk {
     submitInfo.wakeSync = wakeSync;
     submitInfo.insertReflexRenderMarkers = insertReflexRenderMarkers;
     submitInfo.cachedReflexFrameId = cachedReflexFrameId;
-    m_submissionQueue.submit(submitInfo);
-
-    std::lock_guard<sync::Spinlock> statLock(m_statLock);
-    m_statCounters.merge(commandList->statCounters());
-    m_statCounters.addCtr(DxvkStatCounter::QueueSubmitCount, 1);
+    const auto nrcEndFrame = commandList->takeNrcEndFrame();
+    DxvkSubmitStatus status;
+    m_submissionQueue.submit(submitInfo, nrcEndFrame.ptr() ? &status : nullptr);
+    {
+      std::lock_guard<sync::Spinlock> statLock(m_statLock);
+      m_statCounters.merge(commandList->statCounters());
+      m_statCounters.addCtr(DxvkStatCounter::QueueSubmitCount, 1);
+    }
+    // NRC inserts a queue fence for its internal resources. The last list that
+    // uses them must reach the driver before the SDK submits that fence.
+    if (nrcEndFrame.ptr() && waitForSubmission(&status) == VK_SUCCESS) {
+      nrcEndFrame->endFrame();
+    }
   }
   
   

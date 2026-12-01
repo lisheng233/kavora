@@ -196,9 +196,7 @@ namespace dxvk {
     // To be called after both query and training PT passes completed to get a resolved radiance output
     void dispatchTrainingAndResolve(RtxContext& ctx, NrcResolveFrame frame);
 
-    // Invoked after the command list has been submitted.
-    // The command queue must be the same one that was used to execute all the previous command lists
-    void onFrameEnd();
+    void onFrameEnd(DxvkContext& ctx);
 
     void showImguiSettings(DxvkContext& ctx);
 

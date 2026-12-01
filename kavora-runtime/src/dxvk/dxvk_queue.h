@@ -174,7 +174,8 @@ namespace dxvk {
      * \param [in] submitInfo Submission parameters 
      */
     void submit(
-            DxvkSubmitInfo      submitInfo);
+          DxvkSubmitInfo      submitInfo,
+          DxvkSubmitStatus*   status);
     
     /**
      * \brief Presents an image synchronously

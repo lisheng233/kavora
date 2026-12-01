@@ -59,7 +59,7 @@ namespace dxvk {
   }
   
   
-  void DxvkSubmissionQueue::submit(DxvkSubmitInfo submitInfo) {
+  void DxvkSubmissionQueue::submit(DxvkSubmitInfo submitInfo, DxvkSubmitStatus* status) {
     ScopedCpuProfileZone();
     std::unique_lock<dxvk::mutex> lock(m_mutex);
 
@@ -69,6 +69,10 @@ namespace dxvk {
 
     DxvkSubmitEntry entry = { };
     entry.submit = std::move(submitInfo);
+    entry.status = status;
+    if (status) {
+      status->result.store(VK_NOT_READY);
+    }
 
     m_pending += 1;
     m_submitQueue.push(std::move(entry));
