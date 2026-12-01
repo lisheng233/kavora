@@ -130,10 +130,9 @@ public struct AtmosphereRay
   public AirRayPhase airPhase;
   public CloudRayPhase cloudPhase;
   public bool hasCloud;
-  bool sampleDirectLighting;
-  // Two stratified positions for air and two for fog on the complete ray.
-  // Each stores distance and its inverse sampling density divided by two.
-  float2 directLighting[4];
+  bool sampleDirectFog;
+  // RGB weighted source and ray distance. All checkpoints reuse both taps.
+  float4 directLighting[2];
 };
 
 public AtmosphereSegment emptyAtmosphereSegment()
@@ -205,42 +204,44 @@ float fogPhase(float g, float cosine)
   return 0.0795774715f * (1.0f - g * g) * inverseRoot / denominator;
 }
 
-float2 atmosphereDirectSample(float2 range, float scale, float u)
+struct AtmosphereDirectProposal
 {
-  const float length = range.y - range.x;
-  if (length <= 0)
+  float2 range;
+  float scale;
+  float logSpan;
+
+  __init(float2 range, float scale)
+  {
+    this.range = range;
+    this.scale = scale;
+    logSpan = log(1.0f + max(0.0f, range.y - range.x) / scale);
+  }
+
+  bool contains(float distance)
+  {
+    return distance >= range.x && distance < range.y;
+  }
+
+  float sample(float u)
+  {
+    return range.x + scale * (exp(logSpan * u) - 1.0f);
+  }
+
+  float pdf(float distance)
+  {
+    return contains(distance) ? rcp((scale + distance - range.x) * max(1e-10f, logSpan)) : 0.0f;
+  }
+};
+
+float3 evaluateFogDirectSample<Fog : IAtmosphereFog, Visibility : IAirLightVisibility>(
+  VolumeArgs args, AirTables airTables, AtmosphereRay ray, float distance)
+{
+  const float3 position = ray.origin + ray.direction * distance;
+  const float3 fogScattering = Fog.sampleMedium(args, position, position, 0).scattering;
+  if (!any(fogScattering > 0))
   {
     return 0;
   }
-  const float logSpan = log(1.0f + length / scale);
-  const float slope = scale * exp(logSpan * u);
-  return float2(range.x + slope - scale, 0.5f * slope * logSpan);
-}
-
-// Prepare once, before dividing the ray into medium cells, clouds or column
-// checkpoints. Partitioning a path cannot increase its visibility budget.
-public void prepareAtmosphereDirectLighting(VolumeArgs args, inout AtmosphereRay ray, float endpoint)
-{
-  ray.sampleDirectLighting = true;
-  const float2 air = float2(ray.airInterval.x, min(endpoint, ray.airInterval.y));
-  const float2 fog = float2(ray.fogInterval.x, min(endpoint, ray.fogInterval.y));
-  const float airScale = max(2.0f, 0.025f * args.air.mieHeight / max(args.air.worldToKilometers, 1e-8f));
-  const float fogScale = max(0.25f, 0.125f / max(max(args.attenuationCoefficient.x,
-    max(args.attenuationCoefficient.y, args.attenuationCoefficient.z)) + args.groundMistExtinction, 1e-6f));
-  [unroll]
-  for (uint i = 0; i < 2; i++)
-  {
-    const float airU = 0.5f * (float(i) + ray.lightingSampleOffset);
-    const float fogU = 0.5f * (float(i) + frac(ray.lightingSampleOffset + 0.61803399f));
-    ray.directLighting[i] = atmosphereDirectSample(air, airScale, airU);
-    ray.directLighting[i + 2] = atmosphereDirectSample(fog, fogScale, fogU);
-  }
-}
-
-float3 evaluateAtmosphereDirectSample<Fog : IAtmosphereFog, Visibility : IAirLightVisibility>(
-  VolumeArgs args, AirTables airTables, AtmosphereRay ray, float distance, float3 fogScattering, bool airSample)
-{
-  const float3 position = ray.origin + ray.direction * distance;
   float3 result = 0;
   [unroll]
   for (uint light = 0; light < 2; light++)
@@ -250,20 +251,18 @@ float3 evaluateAtmosphereDirectSample<Fog : IAtmosphereFog, Visibility : IAirLig
     {
       continue;
     }
-    const float3 direct = airSample
-      ? airSingleScattering(args.air, position, ray.airPhase, light)
-      : fogScattering * fogPhase(args.volumetricFogAnisotropy, ray.airPhase.cosine[light]);
+    const float3 direct = fogScattering * fogPhase(args.volumetricFogAnisotropy, ray.airPhase.cosine[light]);
     if (!any(direct > 0))
     {
       continue;
     }
-    const float3 visible = Visibility.directSample(args.air, light, position, !airSample);
-    if (!any(visible > 0))
+    const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, position);
+    if (!any(irradiance > 0))
     {
       continue;
     }
-    const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, position);
-    if (any(irradiance > 0))
+    const float3 visible = Visibility.directFogVisibility(args.air, light, position);
+    if (any(visible > 0))
     {
       const float cloud = Visibility.cloudTransmission(light, position, celestial.directionToLight);
       if (cloud > 0)
@@ -274,6 +273,33 @@ float3 evaluateAtmosphereDirectSample<Fog : IAtmosphereFog, Visibility : IAirLig
     }
   }
   return result;
+}
+
+// Prepare and shade two optically weighted fog samples on the whole ray. The
+// density traversal uses the exact prefix attenuation at each selected depth.
+public void prepareDirectFog<Fog : IAtmosphereFog, Visibility : IAirLightVisibility>(
+  VolumeArgs args, AirTables airTables, inout AtmosphereRay ray, float endpoint)
+{
+  ray.sampleDirectFog = true;
+  const float fogScale = max(0.25f, 0.125f / max(max(args.attenuationCoefficient.x,
+    max(args.attenuationCoefficient.y, args.attenuationCoefficient.z)) + args.groundMistExtinction, 1e-6f));
+  let fog = AtmosphereDirectProposal(float2(ray.fogInterval.x, min(endpoint, ray.fogInterval.y)), fogScale);
+  if (fog.logSpan <= 0)
+  {
+    return;
+  }
+  [loop]
+  for (uint i = 0; i < 2; i++)
+  {
+    const float u = 0.5f * (float(i) + ray.lightingSampleOffset);
+    const float distance = fog.sample(u);
+    const float pdf = fog.pdf(distance);
+    if (pdf > 0)
+    {
+      const float3 radiance = evaluateFogDirectSample<Fog, Visibility>(args, airTables, ray, distance);
+      ray.directLighting[i] = float4(0.5f * radiance / pdf, distance);
+    }
+  }
 }
 
 // The density range owns the quadrature. Checkpoints and cloud composition
@@ -436,7 +462,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
         // The terrain endpoint can truncate a cell well before its optical quadrature node.
         lightPosition = origin + direction * (0.5f * (previous + min(nextAir, end)));
         airMedium = sampleAirMedium<Visibility>(args.air, airTables, airPosition, lightPosition,
-          ray.airPhase, !ray.sampleDirectLighting);
+          ray.airPhase);
         airSampleValid = true;
       }
       float3 airExtinction = 0;
@@ -457,33 +483,32 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
       {
         fogEstimate.add(float2(previous, next), extinction, result.transmittance * fogMedium.scattering, integral, fogRng);
       }
-      if (ray.sampleDirectLighting)
+      if (ray.sampleDirectFog)
       {
         [unroll]
-        for (uint i = 0; i < 4; i++)
+        for (uint i = 0; i < 2; i++)
         {
-          const float2 tap = ray.directLighting[i];
-          if (tap.y > 0 && tap.x >= previous && tap.x < next)
+          const float4 tap = ray.directLighting[i];
+          if (tap.w >= previous && tap.w < next)
           {
-            incoming += tap.y * volumeTransmittance(extinction, tap.x - previous)
-              * evaluateAtmosphereDirectSample<Fog, Visibility>(args, airTables, ray, tap.x, fogMedium.scattering, i < 2);
+            incoming += tap.xyz * volumeTransmittance(extinction, tap.w - previous);
           }
         }
       }
-      else if (airActive && length > 0)
+      if (airActive && length > 0)
       {
         [unroll]
         for (uint light = 0; light < 2; light++)
         {
           const AirLight celestial = args.air.lights[light];
           const float3 directAir = airMedium.directSource[light] * airDensityCorrection;
-          if (!any(directAir > 0.0f) && !(scatteringFog && any(celestial.irradiance > 0.0f)))
+          const bool deterministicFog = scatteringFog && !ray.sampleDirectFog;
+          if (!any(directAir > 0.0f) && !(deterministicFog && any(celestial.irradiance > 0.0f)))
           {
             continue;
           }
-          const float3 visible = Visibility.directIntegral(args.air, light, origin, direction, float2(previous, next),
-            extinction, integral, ray.lightingSampleOffset);
-          if (!any(visible > 0.0f))
+          const float visible = Visibility.projectedVisibility(args.air, light, lightPosition);
+          if (visible <= 0.0f)
           {
             continue;
           }
@@ -497,7 +522,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
             continue;
           }
           const uint lightMask = 1u << light;
-          if (scatteringFog && (fogLightsEvaluated & lightMask) == 0)
+          if (deterministicFog && (fogLightsEvaluated & lightMask) == 0)
           {
             const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, lightPosition);
             if (any(irradiance > 0.0f))
@@ -507,7 +532,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
             }
             fogLightsEvaluated |= lightMask;
           }
-          incoming += (directAir + fogMedium.scattering * fogDirect[light]) * visible * cloudLight;
+          incoming += (directAir + fogMedium.scattering * fogDirect[light]) * integral * (visible * cloudLight);
         }
       }
       result.radiance += result.transmittance * incoming;

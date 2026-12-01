@@ -1,10 +1,8 @@
-/* SPDX-License-Identifier: MIT */
+// SPDX-License-Identifier: MIT
 #pragma once
 
 import "rtx/algorithm/air_medium.slang";
-import "rtx/algorithm/clouds.slang";
 import "rtx/algorithm/cloud_shadow.slang";
-import "rtx/algorithm/volume_optical_sampling.slang";
 import "rtx/concept/camera/camera.slang";
 #include "rtx/algorithm/air_shadow_grid.slangh"
 #include "rtx/algorithm/scene_cloud_shadow.slangh"
@@ -12,160 +10,48 @@ import "rtx/concept/camera/camera.slang";
 #include "rtx/algorithm/volume_visibility.slangh"
 #include "rtx/algorithm/visibility.slangh"
 #endif
-#include "rtx/utility/volume_integral.h"
-
-struct AirShadowSegment
-{
-  float2 start;
-  float2 delta;
-  float depth;
-  float depthDelta;
-
-  __init(AirShadowGrid grid, float3 origin, float3 direction)
-  {
-    start = float2(dot(origin, grid.u), dot(origin, grid.v));
-    delta = float2(dot(direction, grid.u), dot(direction, grid.v));
-    depth = dot(origin, grid.light);
-    depthDelta = dot(direction, grid.light);
-  }
-};
-
-float2 airShadowTileBounds(int2 low, int2 high, uint light, uint mip)
-{
-  float2 bounds = AirShadowDepth.Load(int4(low, light, mip));
-  if (any(high != low))
-  {
-    const float2 a = AirShadowDepth.Load(int4(high.x, low.y, light, mip));
-    const float2 b = AirShadowDepth.Load(int4(low.x, high.y, light, mip));
-    const float2 c = AirShadowDepth.Load(int4(high, light, mip));
-    bounds = float2(min(min(bounds.x, a.x), min(b.x, c.x)), max(max(bounds.y, a.y), max(b.y, c.y)));
-  }
-  return bounds;
-}
-
-float2 airShadowBounds(int2 low, int2 high, uint light)
-{
-  const uint size = uint(max(high.x - low.x, high.y - low.y));
-  const uint mip = uint(firstbithigh(size | 1u));
-  low >>= mip;
-  high >>= mip;
-  // Round upward to a mip at which the rectangle overlaps at most four tiles.
-  if (any(high - low > 1))
-  {
-    return airShadowTileBounds(low >> 1, high >> 1, light, mip + 1);
-  }
-  return airShadowTileBounds(low, high, light, mip);
-}
-
-float3 airShadowIntegral(float3 extinction, float start, float2 interval)
-{
-  const float length = interval.y - interval.x;
-  const float3 end = volumeTransmittance(extinction, length);
-  return volumeTransmittance(extinction, interval.x - start)
-    * float3(volumeSourceIntegral(extinction.x, length, end.x),
-      volumeSourceIntegral(extinction.y, length, end.y),
-      volumeSourceIntegral(extinction.z, length, end.z));
-}
-
-float3 integrateAirShadowLeaf(AirShadowGrid grid, AirShadowSegment segment, uint light,
-  float origin, float2 interval, float3 extinction)
-{
-  const float2 pixel = grid.project(segment.start + segment.delta * (0.5f * (interval.x + interval.y)));
-  const int2 base = int2(floor(pixel));
-  const float2 f = frac(pixel);
-  const float4 weights = float4((1 - f.x) * (1 - f.y), f.x * (1 - f.y), (1 - f.x) * f.y, f.x * f.y);
-  const float2 depths = segment.depth + interval * segment.depthDelta;
-  float3 result = 0;
-  [unroll]
-  for (uint i = 0; i < 4; i++)
-  {
-    const int2 tap = clamp(base + int2(i & 1, i >> 1), 0, AIR_SHADOW_RESOLUTION - 1);
-    const float blocker = AirShadowDepth.Load(int4(tap, light, 0)).x;
-    float2 lit = interval;
-    if (min(depths.x, depths.y) < blocker)
-    {
-      if (max(depths.x, depths.y) <= blocker)
-      {
-        continue;
-      }
-      const float transition = clamp((blocker - segment.depth) / segment.depthDelta, interval.x, interval.y);
-      if (segment.depthDelta > 0.0f)
-      {
-        lit.x = transition;
-      }
-      else
-      {
-        lit.y = transition;
-      }
-    }
-    result += weights[i] * airShadowIntegral(extinction, origin, lit);
-  }
-  return result;
-}
-
-float sampleAirShadow(AirShadowGrid grid, AirShadowSegment segment, uint light, float distance)
-{
-  const float2 pixel = grid.project(segment.start + segment.delta * distance);
-  const int2 base = int2(floor(pixel));
-  const float2 f = frac(pixel);
-  const float depth = segment.depth + segment.depthDelta * distance;
-  float4 visibility;
-  [unroll]
-  for (uint i = 0; i < 4; i++)
-  {
-    const int2 tap = clamp(base + int2(i & 1, i >> 1), 0, AIR_SHADOW_RESOLUTION - 1);
-    visibility[i] = float(depth >= AirShadowDepth.Load(int4(tap, light, 0)).x);
-  }
-  return lerp(lerp(visibility.x, visibility.y, f.x), lerp(visibility.z, visibility.w, f.x), f.y);
-}
-
-bool classifyAirShadow(AirShadowSegment segment, uint light, float2 interval, float2 a, float2 b,
-  out bool lit)
-{
-  const int2 low = clamp(int2(floor(min(a, b))), 0, AIR_SHADOW_RESOLUTION - 1);
-  const int2 high = clamp(int2(floor(max(a, b))) + 1, 0, AIR_SHADOW_RESOLUTION - 1);
-  // The projection is monotone on each axis. This rectangle includes every
-  // bilinear tap on the segment, including segments that cross the origin.
-  const float2 bounds = airShadowBounds(low, high, light);
-  const float2 receiver = segment.depth + interval * segment.depthDelta;
-  lit = min(receiver.x, receiver.y) >= bounds.y;
-  return lit || max(receiver.x, receiver.y) < bounds.x;
-}
 
 struct SceneAirVisibility : IAirLightVisibility
 {
-  static float3 directSample(AirArgs args, uint light, float3 position, bool localFog)
+  static float projectedVisibility(AirArgs args, uint light, float3 position)
   {
     const AirShadowGrid grid = AirShadowGrid(args, light);
-    float3 visibility;
+    const float3 offset = position - cameraGetWorldPosition(cb.camera);
+    const float2 pixel = grid.pixel(offset);
+    const int2 base = int2(floor(pixel));
+    const float2 f = frac(pixel);
+    const float depth = dot(offset, grid.light);
+    float4 visibility;
+    [unroll]
+    for (uint i = 0; i < 4; i++)
+    {
+      const int2 tap = clamp(base + int2(i & 1, i >> 1), 0, AIR_SHADOW_RESOLUTION - 1);
+      visibility[i] = float(depth >= AirShadowDepth.Load(int4(tap, light, 0)));
+    }
+    return lerp(lerp(visibility.x, visibility.y, f.x), lerp(visibility.z, visibility.w, f.x), f.y);
+  }
+
+  static float3 directFogVisibility(AirArgs args, uint light, float3 position)
+  {
 #ifdef AIR_SHADOW_HAS_GEOMETRY
     Ray ray = rayCreateEmpty();
     ray.origin = position;
-    ray.direction = grid.light;
+    ray.direction = args.lights[light].directionToLight;
     ray.tMax = floatMax;
-    if (localFog)
-    {
-      // A light opening smaller than a shadow texel still has full sampling
-      // support in near fog. Trace only where the whole-ray estimator asks.
-      RayQuery<0> query = RayQuery<0>();
-      visibility = traceVisibilityRay<visibilityModeDisableCulling | visibilityModeLeanOpaqueHits>(
-        query, ray, OBJECT_MASK_OPAQUE | OBJECT_MASK_ALPHA_BLEND, invalidRayPortalIndex,
-        PORTAL_SPACE_NONE, false, false, true, false, 0).attenuation;
-    }
-    else
-#endif
-    {
-      const float3 relative = position - cameraGetWorldPosition(cb.camera);
-      const AirShadowSegment segment = AirShadowSegment(grid, relative, float3(0));
-      visibility = sampleAirShadow(grid, segment, light, 0);
-    }
-#ifdef AIR_SHADOW_HAS_GEOMETRY
+    // Trace near fog from the scattering point, preserving openings smaller
+    // than a projected shadow texel and the absorption of thick glass.
+    RayQuery<0> query = RayQuery<0>();
+    const float3 visibility = traceVisibilityRay<visibilityModeDisableCulling | visibilityModeLeanOpaqueHits>(
+      query, ray, OBJECT_MASK_OPAQUE | OBJECT_MASK_ALPHA_BLEND, invalidRayPortalIndex,
+      PORTAL_SPACE_NONE, false, false, true, false, 0).attenuation;
     if (any(visibility > 0) && cb.volumeArgs.hasTranslucentGeometry)
     {
       return visibility * volumeTranslucentVisibility(ray);
     }
-#endif
     return visibility;
+#else
+    return projectedVisibility(args, light, position);
+#endif
   }
 
   static float cloudTransmission(uint light, float3 position, float3 direction)
@@ -178,51 +64,5 @@ struct SceneAirVisibility : IAirLightVisibility
   {
     if (!any(exterior > 0)) return 0;
     return cloudDiffuseAirIllumination(cb.volumeArgs.clouds, CloudLocalLightSampler, position, exterior);
-  }
-
-  static float3 directIntegral(AirArgs args, uint light, float3 origin, float3 direction,
-    float2 range, float3 extinction, float3 unshadowed, float sampleOffset)
-  {
-    const AirShadowGrid grid = AirShadowGrid(args, light);
-    const AirShadowSegment segment = AirShadowSegment(grid, origin - cameraGetWorldPosition(cb.camera), direction);
-    const float2 a = grid.project(segment.start + segment.delta * range.x);
-    const float2 b = grid.project(segment.start + segment.delta * range.y);
-    bool lit;
-    if (classifyAirShadow(segment, light, range, a, b, lit))
-    {
-      return lit ? unshadowed : float3(0);
-    }
-    if (all(a == b))
-    {
-      return integrateAirShadowLeaf(grid, segment, light, range.x, range, extinction);
-    }
-
-    // Split once in the mixed case. Each half is either solved analytically
-    // or sampled over its complete optical support, including narrow beams.
-    const float middle = 0.5f * (range.x + range.y);
-    const float2 m = grid.project(segment.start + segment.delta * middle);
-    const bool testHalves = max(abs(a.x - b.x), abs(a.y - b.y)) > 1.0f;
-    const float phase = frac(sampleOffset + 0.61803399f * float(light));
-    float3 result = 0;
-    [unroll]
-    for (uint part = 0; part < 2; part++)
-    {
-      const float2 interval = part == 0 ? float2(range.x, middle) : float2(middle, range.y);
-      if (testHalves && classifyAirShadow(segment, light, interval, part == 0 ? a : m, part == 0 ? m : b, lit))
-      {
-        if (lit)
-        {
-          result += airShadowIntegral(extinction, range.x, interval);
-        }
-      }
-      else
-      {
-        const float u = frac(phase + 0.5f * float(part));
-        const OpticalSample sample = sampleOpticalInterval(extinction, interval.y - interval.x, u);
-        const float visibility = sampleAirShadow(grid, segment, light, interval.x + sample.distance);
-        result += volumeTransmittance(extinction, interval.x - range.x) * visibility * sample.weight;
-      }
-    }
-    return result;
   }
 };

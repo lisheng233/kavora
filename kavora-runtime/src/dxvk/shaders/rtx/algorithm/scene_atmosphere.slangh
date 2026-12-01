@@ -91,10 +91,12 @@ AtmosphereSegment resolveSceneAtmosphere(float3 origin, float3 direction, float 
   float3 cachedDirection;
   const bool useTail = allowFarTail && findSharedAtmosphereTail(volume, ray, distance, volumeHint,
     cachedBegin, cachedUV, cachedDepthProjection, cachedDirection);
-  prepareAtmosphereDirectLighting(volume, ray, useTail ? cachedBegin : distance);
+  const AirTables airTables = sceneAirTables(volume.air, LinearWrapSampler);
+  prepareDirectFog<SceneAtmosphereFog, SceneAirVisibility>(volume, airTables, ray,
+    useTail ? cachedBegin : distance);
   AtmosphereSegment transfer = integrateAtmosphereRange<SceneAtmosphereFog, SceneAirVisibility>(volume, VolumeFilteredRadianceY,
     VolumeFilteredRadianceCoCg, CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler,
-    sceneCloudLightingCache(), ray, 0, useTail ? cachedBegin : distance, ambient, sceneAirTables(volume.air, LinearWrapSampler));
+    sceneCloudLightingCache(), ray, 0, useTail ? cachedBegin : distance, ambient, airTables);
   // An opaque prefix has already reached the integral's cutoff. Appending the
   // cached cloud moments here could attribute motion to a cloud behind it.
   if (useTail && any(transfer.transmittance >= kOpaqueCloudTransmittance))

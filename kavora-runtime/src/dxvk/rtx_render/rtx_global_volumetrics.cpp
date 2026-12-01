@@ -44,7 +44,6 @@
 #include <rtx_shaders/volume_nrc_train.h>
 #include <rtx_shaders/volume_nrc_predict.h>
 #include <rtx_shaders/air_shadow.h>
-#include <rtx_shaders/air_shadow_reduce.h>
 #include <rtx_shaders/generate_cloud_ambient.h>
 #include <rtx_shaders/generate_cloud_local_light.h>
 #include <rtx_shaders/generate_cloud_neural_light.h>
@@ -115,19 +114,6 @@ namespace dxvk {
     };
 
     PREWARM_SHADER_PIPELINE(AirShadowShader);
-
-    class AirShadowReduceShader : public ManagedShader {
-      SHADER_SOURCE(AirShadowReduceShader, VK_SHADER_STAGE_COMPUTE_BIT, air_shadow_reduce)
-      BEGIN_PARAMETER()
-        TEXTURE2DARRAY(AIR_SHADOW_REDUCE_SOURCE_BINDING)
-        RW_TEXTURE2DARRAY(AIR_SHADOW_REDUCE_MIP1_BINDING)
-        RW_TEXTURE2DARRAY(AIR_SHADOW_REDUCE_MIP2_BINDING)
-        RW_TEXTURE2DARRAY(AIR_SHADOW_REDUCE_MIP3_BINDING)
-        RW_TEXTURE2DARRAY(AIR_SHADOW_REDUCE_MIP4_BINDING)
-      END_PARAMETER()
-    };
-
-    PREWARM_SHADER_PIPELINE(AirShadowReduceShader);
 
     class GenerateCloudSkyShader : public ManagedShader {
       SHADER_SOURCE(GenerateCloudSkyShader, VK_SHADER_STAGE_COMPUTE_BIT, generate_cloud_sky)
@@ -733,44 +719,20 @@ namespace dxvk {
 
   void RtxGlobalVolumetrics::dispatchAirShadows(RtxContext* ctx, const AirArgs& air) {
     if (!air.enable) {
-      m_airShadowMips = {};
       m_airShadowDepth.reset();
       return;
     }
-    ScopedGpuProfileZone(ctx, "Air shadow depth and hierarchy");
+    ScopedGpuProfileZone(ctx, "Air shadow depth");
     constexpr VkExtent3D extent { AIR_SHADOW_RESOLUTION, AIR_SHADOW_RESOLUTION, 1 };
     if (!m_airShadowDepth.isValid()) {
       Rc<DxvkContext> resourceContext = ctx;
       m_airShadowDepth = Resources::createImageResource(resourceContext, "Air shadow depth", extent,
-        VK_FORMAT_R32G32_SFLOAT, 2, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY,
-        0, VK_IMAGE_USAGE_STORAGE_BIT, {}, AIR_SHADOW_LEVELS);
-      DxvkImageViewCreateInfo viewInfo {};
-      viewInfo.type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
-      viewInfo.format = VK_FORMAT_R32G32_SFLOAT;
-      viewInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
-      viewInfo.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-      viewInfo.numLevels = 1;
-      viewInfo.numLayers = 2;
-      for (uint32_t mip = 0; mip < AIR_SHADOW_LEVELS; mip++) {
-        viewInfo.minLevel = mip;
-        m_airShadowMips.push_back(ctx->getDevice()->createImageView(m_airShadowDepth.image, viewInfo));
-      }
+        VK_FORMAT_R32_SFLOAT, 2, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
     }
     ctx->bindCommonRayTracingResources();
-    ctx->bindResourceView(AIR_SHADOW_BUILD_BINDING, m_airShadowMips[0], nullptr);
+    ctx->bindResourceView(AIR_SHADOW_BUILD_BINDING, m_airShadowDepth.view, nullptr);
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, AirShadowShader::getShader());
     ctx->dispatch(AIR_SHADOW_RESOLUTION / 8, AIR_SHADOW_RESOLUTION / 8, 2);
-    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, AirShadowReduceShader::getShader());
-    static_assert(AIR_SHADOW_RESOLUTION == 1 << (AIR_SHADOW_LEVELS - 1) && (AIR_SHADOW_LEVELS - 1) % 4 == 0);
-    for (uint32_t mip = 0; mip + 4 < AIR_SHADOW_LEVELS; mip += 4) {
-      const uint32_t groups = AIR_SHADOW_RESOLUTION >> (mip + 4);
-      ctx->bindResourceView(AIR_SHADOW_REDUCE_SOURCE_BINDING, m_airShadowMips[mip], nullptr);
-      ctx->bindResourceView(AIR_SHADOW_REDUCE_MIP1_BINDING, m_airShadowMips[mip + 1], nullptr);
-      ctx->bindResourceView(AIR_SHADOW_REDUCE_MIP2_BINDING, m_airShadowMips[mip + 2], nullptr);
-      ctx->bindResourceView(AIR_SHADOW_REDUCE_MIP3_BINDING, m_airShadowMips[mip + 3], nullptr);
-      ctx->bindResourceView(AIR_SHADOW_REDUCE_MIP4_BINDING, m_airShadowMips[mip + 4], nullptr);
-      ctx->dispatch(groups, groups, 2);
-    }
   }
 
   void RtxGlobalVolumetrics::dispatchCloudSky(RtxContext* ctx, const VolumeArgs& volume) {

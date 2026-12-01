@@ -98,7 +98,7 @@ Sampler3D<float4> CloudDetailSampler;
 layout(binding = COMPOSITE_CLOUD_SHADOW_SAMPLER)
 Sampler2DArray<float> CloudShadowSampler;
 layout(binding = COMPOSITE_AIR_SHADOW_DEPTH_INPUT)
-Texture2DArray<float2> AirShadowDepth;
+Texture2DArray<float> AirShadowDepth;
 
 
 layout(binding = COMPOSITE_CLOUD_WEATHER_SAMPLER)

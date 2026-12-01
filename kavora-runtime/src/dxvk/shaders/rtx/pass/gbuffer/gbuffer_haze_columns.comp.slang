@@ -53,7 +53,9 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
   const float2 air = ray.airInterval;
   const float2 fog = ray.fogInterval;
   const float end = max(air.y, fog.y);
-  prepareAtmosphereDirectLighting(volume, ray, sky ? end : min(scene.y, end));
+  const AirTables airTables = sceneAirTables(volume.air, LinearWrapSampler);
+  prepareDirectFog<SceneAtmosphereFog, SceneAirVisibility>(volume, airTables, ray,
+    sky ? end : min(scene.y, end));
   const float finiteNear = scene.x == floatMax ? 0.0f : min(scene.x, end);
   const float finiteFar = scene.x == floatMax ? end : min(scene.y, end);
   // Keep scene depths, the fog boundaries and depth samples through the air.
@@ -73,7 +75,6 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
   }
   let haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility>(
     NeuralFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg));
-  const AirTables airTables = sceneAirTables(volume.air, LinearWrapSampler);
   const uint base = hazeColumnOffset(column);
   AtmosphereSegment prefix = emptyAtmosphereSegment();
   float previous = 0;
