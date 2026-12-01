@@ -21,19 +21,74 @@ Ray volumeNrcRay(float3 origin, float3 direction, float distance)
   return ray;
 }
 
-float3 volumeNrcVisibleLight(Ray ray, float distance, bool cloudTransportAlreadyIncluded, uint cloudShadowSlot,
-  inout uint medium)
+uint volumeNrcAnchoredOrigin(Ray sky, float blockerDistance)
 {
-  float3 transmission = volumePathVisibility<true>(ray, distance, medium);
+  const float3 delta = cameraGetWorldPosition(cb.camera) - sky.origin;
+  const float distance = length(delta);
+  if (distance == 0) return cb.startInMediumMaterialIndex;
+  Ray ray = volumeNrcRay(sky.origin, delta / distance, distance);
+  uint endpointMedium = cb.startInMediumMaterialIndex;
+  const uint attempts = blockerDistance > 0 && cb.volumeArgs.hasTranslucentGeometry ? 2u : 1u;
+  [loop]
+  for (uint i = 0; i < attempts; ++i)
+  {
+    VolumePathMedia media = { volumeMediumUnknown, volumeMediumUnknown, 0, 0 };
+    volumeTranslucentVisibility<true, true, true>(ray, ray.tMax, media, endpointMedium);
+    if (media.origin != volumeMediumUnknown) return media.origin;
+    // A covered pool can exit water before the roof blocks the sky. The
+    // accepted opaque hit only bounds this search; stop at the nearest wall.
+    ray = sky;
+    ray.tMax = blockerDistance;
+    endpointMedium = volumeMediumUnknown;
+  }
+  return volumeMediumUnknown;
+}
+
+// A sealed region can hide both its interfaces and the camera. Keep taking
+// samples there with the existing air estimate until a path establishes a side.
+uint volumeNrcOpticalMedium(uint medium)
+{
+  return medium == volumeMediumUnknown ? SURFACE_INDEX_INVALID : medium;
+}
+
+// Light and continuation proposals share these traversals and material decoders.
+[noinline]
+float3 volumeNrcVisibleLight(Ray ray, float distance, bool cloudTransportAlreadyIncluded, uint cloudShadowSlot,
+  bool tryCamera, inout uint originMedium, out uint endMedium)
+{
+  VolumePathMedia media = { originMedium, originMedium, 0, 0 };
+  // A sky bank with zero total radiance carries a zero direction.
+  float3 transmission = 0;
+  if (!tryCamera || any(ray.direction != 0))
+  {
+    transmission = volumePathVisibilityWithMedia<true, true>(ray, distance, media);
+  }
+  if (tryCamera && media.origin == volumeMediumUnknown)
+  {
+    media.origin = volumeNrcAnchoredOrigin(ray, media.blockerDistance);
+  }
+  originMedium = media.origin;
+  endMedium = media.end == volumeMediumUnknown ? media.origin : media.end;
   if (!any(transmission > 0))
   {
     return 0;
+  }
+  if (media.unresolvedLength > 0)
+  {
+    transmission *= volumeSegmentVisibility<true>(ray, 0, media.unresolvedLength, volumeNrcOpticalMedium(media.origin));
   }
   if (!cloudTransportAlreadyIncluded)
   {
     transmission *= visibilityCloudTransmittance(ray, distance, cloudShadowSlot);
   }
   return transmission;
+}
+
+float3 volumeNrcSkyResidual(float3 weightedRadiance, float3 transmission, float skyVisibility, out float skyTransmission)
+{
+  const float luminance = calcBt709Luminance(weightedRadiance);
+  skyTransmission = luminance > 0 ? saturate(calcBt709Luminance(weightedRadiance * transmission) / luminance) : 0;
+  return transmission - skyVisibility;
 }
 
 struct VolumeNrcLight
@@ -119,10 +174,10 @@ struct VolumeNrcVertex
   float3 surfaceWeight;
 };
 
-VolumeNrcVertex volumeNrcContinuation(float3 position, inout RAB_RandomSamplerState random)
+VolumeNrcVertex volumeNrcContinuation(float3 position, uint originMedium, inout RAB_RandomSamplerState random)
 {
   VolumeNrcVertex vertex = {};
-  vertex.medium = SURFACE_INDEX_INVALID;
+  vertex.medium = originMedium;
   float pdf;
   const float3 direction = calcUniformSphereDirectionSample(float2(RAB_GetNextRandom(random), RAB_GetNextRandom(random)), pdf);
   vertex.direction = direction;
@@ -189,12 +244,13 @@ VolumeNrcVertex volumeNrcContinuation(float3 position, inout RAB_RandomSamplerSt
   }
   if (any(vertex.throughput > 0) || any(vertex.surfaceWeight > 0))
   {
-    const float3 transmission = volumeNrcVisibleLight(ray, sampleDistance, false, 0, vertex.medium);
+    const float3 transmission = volumeNrcVisibleLight(ray, sampleDistance, false, 0, false, originMedium, vertex.medium);
     if (vertex.scattered)
     {
-      const float3 scattering = isWaterMedium(vertex.medium, cb.waterMediumMaterialIndex)
+      const uint medium = volumeNrcOpticalMedium(vertex.medium);
+      const float3 scattering = isWaterMedium(medium, cb.waterMediumMaterialIndex)
         ? args.waterScattering
-        : (vertex.medium == SURFACE_INDEX_INVALID && sampleDistance >= airRange.x && sampleDistance < airRange.y
+        : (medium == SURFACE_INDEX_INVALID && sampleDistance >= airRange.x && sampleDistance < airRange.y
           ? SceneAtmosphereFog.sampleMedium(args, vertex.position, vertex.position, 0).scattering : float3(0));
       vertex.throughput *= scattering;
     }
@@ -224,7 +280,8 @@ VolumeNrcObservation volumeNrcTraceTarget(float3 position, Texture2D<float4> sky
   VolumeNrcVertex vertex = {};
   vertex.position = position;
   vertex.throughput = 1;
-  vertex.medium = SURFACE_INDEX_INVALID;
+  vertex.medium = cb.volumeArgs.hasTranslucentGeometry || cb.waterMediumMaterialIndex != SURFACE_INDEX_INVALID ||
+    cb.startInMediumMaterialIndex != SURFACE_INDEX_INVALID ? volumeMediumUnknown : SURFACE_INDEX_INVALID;
   bool learnedVolumeTail = false;
   // Share the same local-light and sky visibility evaluation between both
   // vertices. Keeping it inside the loop limits driver code duplication.
@@ -234,7 +291,7 @@ VolumeNrcObservation volumeNrcTraceTarget(float3 position, Texture2D<float4> sky
     const bool continuation = proposal >= 2;
     if (proposal == 2)
     {
-      vertex = volumeNrcContinuation(position, random);
+      vertex = volumeNrcContinuation(position, vertex.medium, random);
       if (any(vertex.surfaceWeight > 0) && !Nrc::isDeltaLobe(half(vertex.surface.roughness), surfaceMaterialTypeOpaque))
       {
         observation.surfaceQuery = surfaceCache.append(vertex.surface);
@@ -262,7 +319,10 @@ VolumeNrcObservation volumeNrcTraceTarget(float3 position, Texture2D<float4> sky
         learnedVolumeTail = true;
       }
     }
-    const bool sky = (proposal & 1) != 0;
+    // Sample the root sky first: its ordered interfaces can establish the
+    // receiver medium for the local connection and the continuation.
+    const bool rootSky = proposal == 0;
+    const bool sky = rootSky || proposal == 3;
     // Direct sun and moon at the origin are integrated on the view ray.
     if (sky && learnedVolumeTail)
     {
@@ -270,24 +330,26 @@ VolumeNrcObservation volumeNrcTraceTarget(float3 position, Texture2D<float4> sky
     }
     const VolumeNrcLight light = sky ? volumeNrcSkyLight(skySamples, random)
       : volumeNrcLocalLight(vertex.position, continuation, learnedVolumeTail, random);
-    if (any(light.weightedRadiance > 0))
+    const bool gatherRootMedium = rootSky && vertex.medium == volumeMediumUnknown;
+    if (any(light.weightedRadiance > 0) || gatherRootMedium)
     {
-      const float anisotropy = isWaterMedium(vertex.medium, cb.waterMediumMaterialIndex)
-        ? cb.volumeArgs.waterAnisotropy : cb.volumeArgs.volumetricFogAnisotropy;
-      const float response = !continuation ? 1.0f : vertex.scattered
-        ? volumeNrcPhase(dot(vertex.direction, light.direction), anisotropy)
-        : saturate(dot(vertex.normal, light.direction));
-      if (response > 0.0f)
+      float response = continuation && !vertex.scattered ? saturate(dot(vertex.normal, light.direction)) : 1.0f;
+      if (response > 0)
       {
         // The sky bank already includes cloud transport.
         const Ray ray = volumeNrcRay(vertex.position, light.direction, light.distance);
-        uint medium = vertex.medium;
-        float3 transmission = volumeNrcVisibleLight(ray, ray.tMax, sky, light.cloudShadowSlot, medium);
-        if (sky && !continuation)
+        uint endMedium;
+        float3 transmission = volumeNrcVisibleLight(ray, ray.tMax, sky, light.cloudShadowSlot,
+          gatherRootMedium, vertex.medium, endMedium);
+        if (rootSky)
         {
-          skyTransmission = saturate(calcBt709Luminance(light.weightedRadiance * transmission)
-            / calcBt709Luminance(light.weightedRadiance));
-          transmission -= skyVisibility;
+          transmission = volumeNrcSkyResidual(light.weightedRadiance, transmission, skyVisibility, skyTransmission);
+        }
+        if (continuation && vertex.scattered)
+        {
+          const float anisotropy = isWaterMedium(vertex.medium, cb.waterMediumMaterialIndex)
+            ? cb.volumeArgs.waterAnisotropy : cb.volumeArgs.volumetricFogAnisotropy;
+          response = volumeNrcPhase(dot(vertex.direction, light.direction), anisotropy);
         }
         const float3 value = vertex.throughput * light.weightedRadiance * transmission * response;
         radiance.addRadiance(sanitize(value, float3(0)), continuation ? vertex.direction : light.direction);
