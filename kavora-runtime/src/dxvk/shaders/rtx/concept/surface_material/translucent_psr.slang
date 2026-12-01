@@ -552,6 +552,13 @@ public void translucentSurfaceMaterialInteractionCalcPSRSample(
     const float viewLambda = waterSmithLambda(dot(meanNormal, view), waterRoughness);
     weightWaterPsrSample(meanNormal, viewLambda, waterRoughness, reflectionWeight, surfaceMaterialInteractionReflectionPSRSample);
     weightWaterPsrSample(-meanNormal, viewLambda, waterRoughness, 1.0f, surfaceMaterialInteractionTransmissionPSRSample);
+    if (surfaceMaterialInteractionReflectionPSRSample.performPSR && !any(surfaceMaterialInteractionReflectionPSRSample.attenuation > 0.0f))
+    {
+      // The mean ray can still publish geometry for this reflection lobe.
+      // This sample contributes zero radiance to the estimate.
+      surfaceMaterialInteractionReflectionPSRSample.inputDirection = reflect(-view, meanNormal);
+      surfaceMaterialInteractionReflectionPSRSample.vectorTransform = getReflectionQuaternion(meanNormal);
+    }
   }
 
   // Determine which PSR surface should be selected for integration and the probability of this choice

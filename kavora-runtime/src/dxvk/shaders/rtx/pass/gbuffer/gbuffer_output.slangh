@@ -555,7 +555,7 @@ void geometryResolverOutputSurfaceDynamic(
     const float3 normal = rrVirtualNormal(float3(rrMaterial.worldShadingNormal), accumulatedRotation,
       directionAltered && cb.enableCalculateVirtualShadingNormals);
     resolveWaterReflectionGuide(pixelCoordinate, primarySurface && push.psrTransmission,
-      calcBt709Luminance(attenuation) * waterSeed.weightScale, projection.depth, waterMotion, waterHistoryValid && !surface.hasMaterialChanged,
+      waterSeed.guideThroughput, projection.depth, waterMotion, waterHistoryValid && !surface.hasMaterialChanged,
       normal, waterReflectedGuideRoughness(rrMaterial.perceptualRoughness, waterSeed.roughness), rrMaterial.albedo, false);
 
     if (waterHistoryValid)
