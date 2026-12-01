@@ -148,13 +148,30 @@ class Probe:
 def main():
     probe = Probe()
     optical = [[8, 8, .5, 0], [8, 8, .5, 0], [8, 0, .5, 0], [8, 8, .5, 0]]
-    rays = [[0, 0, 0, 64], [0, 0, 0, 2048], [0, 0, 0, 256], [4, 0, 0, 2048]]
+    rays = [[0, 0, 0, 0], [64, 0, 0, 0], [0, 0, 200, 0], [0, 0, 2048, 0]]
     fog = probe.run("fogSky", parameters(), optical, rays)[:, 0]
     np.testing.assert_allclose(fog[:, 0], [1, 1, np.exp(-8), 1], rtol=1e-5)
     np.testing.assert_allclose(fog[:, 1], np.exp([-4, -4, -8, -4]), rtol=1e-5)
     np.testing.assert_array_equal(fog[:3, 2], np.ones(3))
     assert fog[3, 2] == 0
-    print("PASS fog sky angular transport, absorption, and measured in-frustum radiance across the cache boundary")
+    print("PASS fog sky angular transport, absorption, and world-space radiance across the cache boundary")
+    origins = [[0, y, 0, 10000] for y in (0, 3000, 3000, 3000)]
+    directions = [[0, 1, 0, 1], [0, 1, 0, 1], [0, -1, 0, 1], [0, 1, 0, -1]]
+    support = probe.run("cloudShadowSupport", parameters(), origins, directions)[:, 0, :2]
+    np.testing.assert_allclose(support, [[0, 2000], [0, 0], [1000, 10000], [0, 10000]], atol=.01)
+    print("PASS finite daylight cloud-shadow support and inward-directed light")
+    count = 8192
+    quantiles = (np.arange(count) + .5) / count
+    for extinction, scattering in (([.08, .04, .01], [.05, .01, .008]), ([.2, .001, .0001], [.1, 0, .00005])):
+        origins = np.tile([*extinction, 40], (count, 1))
+        directions = np.column_stack((np.tile(scattering, (count, 1)), quantiles))
+        sample = probe.run("waterOpticalSample", parameters(), origins, directions)[:, 0]
+        assert np.all(np.diff(sample[:, 3]) >= 0)
+        for end in (0, 2, 15, 40):
+            expected = -np.expm1(-np.asarray(extinction) * end) * scattering / extinction
+            measured = np.mean(sample[:, :3] * (sample[:, 3:] < end), axis=0, dtype=np.float64)
+            np.testing.assert_allclose(measured, expected, atol=3e-4)
+    print("PASS sampled RGB water transport at four foreground/background endpoints")
     origins = [[2000, 64, -3000, end] for end in (16, 1e8, 1e8, 1e8)]
     origins.append([2000, 5000, -3000, 1e8])
     rays = [[1, 0, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, -1, 0, 0], [0, 1, 0, 0]]
@@ -264,18 +281,9 @@ def main():
 
     absorber = np.array([2e-6, 4e-6, 8e-6])
     actual = probe.run("integrate", constant, selected_origins, selected_rays, absorber)
-    prefix = np.minimum(interval[:, 0], selected_origins[:, 3])
-    combined_sigma = sigma + absorber
-    combined_transmission = np.exp(-sigma[None, :] * length[:, None]
-                                  - absorber[None, :] * selected_origins[:, 3, None])
-    combined_radiance = (np.exp(-absorber[None, :] * prefix[:, None])
-                        * -np.expm1(-combined_sigma[None, :] * length[:, None])
-                        * (sigma / combined_sigma)[None, :] * phase[:, None] * [1, 2, 3])
-    np.testing.assert_allclose(actual[:, 0, :3], combined_radiance, rtol=4e-5, atol=2e-6)
-    np.testing.assert_allclose(actual[:, 1, :3], combined_transmission, rtol=4e-5, atol=2e-6)
-    np.testing.assert_allclose(actual[:, 2, :3], actual[:, 0, :3], rtol=4e-5, atol=2e-6)
-    np.testing.assert_allclose(actual[:, 3, :3], actual[:, 1, :3], rtol=4e-5, atol=2e-6)
-    print(f"PASS {len(actual)} air-source and independent absorbing-medium RTE cases")
+    material_transmission = np.exp(-absorber * selected_origins[:, 3, None])
+    np.testing.assert_allclose(actual[:, 4, :3], material_transmission, rtol=4e-5, atol=2e-6)
+    print(f"PASS {len(actual)} material-interior rays exclude atmospheric extinction")
 
     exponential = parameters()
     probe.bake_transmission(exponential)

@@ -6,6 +6,9 @@ import "rtx/algorithm/atmosphere.slang";
 import "rtx/algorithm/fog_medium.slang";
 import "rtx/algorithm/fog_radiance_cache.slang";
 import "rtx/algorithm/cloud_lighting_cache.slang";
+import "rtx/algorithm/volume_optical_sampling.slang";
+import "rtx/algorithm/cloud_shadow.slang";
+import "rtx/pass/cloud_parameters.slang";
 import "rtx/pass/air_parameters.slang";
 import "rtx/pass/volume_parameters.slang";
 #include "rtx/utility/volume_integral.h"
@@ -34,19 +37,36 @@ void fogSky(uint index : SV_DispatchThreadID)
   float3 mean, directional;
   fogSkyBandTransmittance(depth, Origins[index].z, mean, directional);
   VolumeArgs volume = {};
-  volume.numActiveFroxelVolumes = 1;
-  volume.inverseNumFroxelVolumes = 1;
-  volume.maxFilteredRadianceU = 1;
-  volume.froxelDepthSlices = 48;
-  volume.froxelDepthSliceDistributionExponent = 2;
-  volume.froxelMaxDistance = 256;
-  volume.cameras[0].translatedWorldToView = float4x4(1, 0, 0, 0, 0, 1, 0, 0,
-    0, 0, 1, 0, 0, 0, 0, 1);
-  volume.cameras[0].translatedWorldToProjectionJittered = float4x4(1, 0, 0, 0, 0, 1, 0, 0,
-    0, 0, 1, 0, 0, 0, 1, 1);
   const FogRadianceSample field = fogIncidentRadiance(volume, Sampler3D<float4>(Volume),
-    Sampler3D<float2>(Chroma), float3(Directions[index].x, 0, 1) * Directions[index].w, 0);
-  Results[index] = float4(mean.x, directional.x, field.evaluate(float4(0, 0, 0, 1), 0).x, 0);
+    Sampler3D<float2>(Chroma), Directions[index].xyz);
+  Results[index] = float4(mean.x, directional.x, field.evaluate(float4(0, 0, 0, 1)).x, 0);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void waterOpticalSample(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count) return;
+  const float4 input = Origins[index];
+  const float4 scatter = Directions[index];
+  const OpticalSample sample = sampleWaterScattering(input.xyz, scatter.xyz, input.w, scatter.w);
+  Results[index] = float4(sample.weight, sample.distance);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cloudShadowSupport(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count) return;
+  CloudArgs clouds = {};
+  clouds.enable = 1;
+  clouds.planetRadius = 6360000;
+  clouds.up = float3(0, 1, 0);
+  clouds.baseHeight = 1000;
+  clouds.thickness = 1000;
+  clouds.extinction = 0.01f;
+  const float4 origin = Origins[index], ray = Directions[index];
+  Results[index] = float4(atmosphericCloudShadowRange(clouds, origin.xyz, ray.xyz, clouds.up * ray.w, origin.w), 0, 0);
 }
 
 [shader("compute")]
@@ -101,8 +121,8 @@ void probeTransport<Visibility : IAirLightVisibility>(uint index)
   VolumeArgs volume = {};
   volume.air = Air;
   const AirTables tables = { Texture2D<float4>(Transmission), Texture2D<float4>(Scattering), SamplerState(TableSampler), DiffuseBoundary };
-  const AtmosphereRay ray = createAtmosphereRay<NoFog>(volume, Sampler2D<float>(Phase), Origins[index].xyz, Directions[index].xyz, 0, MediumExtinction);
   const float end = Origins[index].w;
+  const AtmosphereRay ray = createAtmosphereRay<NoFog>(volume, Sampler2D<float>(Phase), Origins[index].xyz, Directions[index].xyz, end);
   const float split = end * Directions[index].w;
   const CloudLightingCache noCloudLighting = { Sampler3D<float2>(Chroma), Sampler3D<float4>(Volume) };
   const AtmosphereSegment full = integrateAtmosphereRange<NoFog, Visibility>(volume, Sampler3D<float4>(Volume),
@@ -120,7 +140,8 @@ void probeTransport<Visibility : IAirLightVisibility>(uint index)
   Results[index * 5 + 2] = float4(composed.radiance, 0);
   Results[index * 5 + 3] = float4(composed.transmittance, 0);
   Results[index * 5 + 4] = float4(atmosphereTransmittance<NoFog>(volume, Sampler2DArray<float4>(Weather),
-    Sampler3D<float4>(Volume), Sampler3D<float4>(Volume), ray.origin, ray.direction, end, 0, tables), 0);
+    Sampler3D<float4>(Volume), Sampler3D<float4>(Volume), ray.origin, ray.direction, end, MediumExtinction,
+    any(MediumExtinction > 0), tables), 0);
 }
 
 [shader("compute")]
@@ -129,22 +150,10 @@ void integrate(uint index : SV_DispatchThreadID) { probeTransport<UnobstructedAi
 
 struct Roof : IAirLightVisibility
 {
-  static float3 directIntegral(AirArgs args, uint light, float3 origin, float3 direction,
-    float2 interval, float3 extinction, float3 unshadowed, float sampleOffset)
-  {
-    if (direction.x == 0)
-    {
-      return origin.x >= 32 ? unshadowed : float3(0);
-    }
-    const float crossing = clamp((32.0f - origin.x) / direction.x, interval.x, interval.y);
-    const float2 lit = direction.x > 0.0f ? float2(crossing, interval.y) : float2(interval.x, crossing);
-    const float distance = lit.y - lit.x;
-    const float3 transmission = volumeTransmittance(extinction, distance);
-    return volumeTransmittance(extinction, lit.x - interval.x)
-      * float3(volumeSourceIntegral(extinction.x, distance, transmission.x),
-        volumeSourceIntegral(extinction.y, distance, transmission.y),
-        volumeSourceIntegral(extinction.z, distance, transmission.z));
-  }
+  static float projectedVisibility(AirArgs args, uint light, float3 position) { return float(position.x >= 32); }
+  static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end) { return 0; }
+  static float3 directFogTransmission(AirArgs args, uint light, float3 position, float3 transmission, bool water)
+  { return transmission * projectedVisibility(args, light, position); }
   static float cloudTransmission(uint light, float3 position, float3 direction) { return 1; }
   static float3 diffuseIncident(float3 exterior, float3 position) { return exterior; }
 }

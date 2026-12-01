@@ -295,6 +295,12 @@ public struct FogScatterReservoir
   FogScatterSample selected;
   float total;
 
+  public __init()
+  {
+    selected = {};
+    total = 0;
+  }
+
   [mutating] public void add(FogScatterSample sample, float3 prefix, inout uint rng)
   {
     sample.weight *= prefix;
