@@ -435,9 +435,7 @@ class ConfLayerDriverTest {
 
     @Test
     void onlyWaterGatesTheDriverOnAcquireFailure() {
-        // water.conf replaces the legacy volumetric path, so losing it must
-        // disable the driver; every other layer is an additive extra that is
-        // skipped and retried on reload instead.
+        // Water is the required authored profile. Optional layers may be retried on reload.
         assertTrue(ConfLayerDriver.acquireFailureDisablesDriver(LogicChannels.UNDERWATER));
         assertFalse(ConfLayerDriver.acquireFailureDisablesDriver(LogicChannels.VIEW_DISTANCE));
         assertFalse(ConfLayerDriver.acquireFailureDisablesDriver(LogicChannels.VOLUMETRICS_SETTLING));
@@ -629,11 +627,11 @@ class ConfLayerDriverTest {
     }
 
     @Test
-    void underwaterFogEditIsSparseAndInactiveOnLand(@TempDir Path gameDir) throws IOException {
+    void waterFogEditAppliesRegardlessOfCameraMedium(@TempDir Path gameDir) throws IOException {
         Path authored = gameDir.resolve("rtx-remix/mods/minecraft-logic/confs/water.conf");
         Files.createDirectories(authored.getParent());
-        String distance = "rtx.volumetrics.transmittanceMeasurementDistanceMeters";
-        Files.writeString(authored, distance + " = 27\nrtx.volumetrics.enable = True\n");
+        String distance = "rtx.volumetrics.waterTransmittanceMeasurementDistanceMeters";
+        Files.writeString(authored, distance + " = 27\nrtx.volumetrics.waterVolumeEnabled = True\n");
 
         var api = new FakeConfigLayerApi();
         var driver = new ConfLayerDriver();
@@ -645,7 +643,7 @@ class ConfLayerDriverTest {
         String override = api.livePaths.values().stream().filter(path -> path.contains("kavora-fog-underwater-"))
                 .findFirst().orElseThrow();
         assertTrue(api.priorities.get(override) > api.priorityOf(authored));
-        assertEquals(new ConfLayerDriver.LayerStatus(overrideId, 0.0f, true), statusesByName(driver).get(overrideId));
+        assertEquals(new ConfLayerDriver.LayerStatus(overrideId, 1.0f, true), statusesByName(driver).get(overrideId));
 
         driver.replaceUnderwaterFogOverrides(Map.of());
         assertFalse(api.livePaths.containsValue(override));

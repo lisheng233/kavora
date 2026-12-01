@@ -58,8 +58,8 @@ import net.minecraft.world.phys.Vec3;
  * Smoothed layers converge on their target with an exponential decay whose
  * gap to the target halves every 0.5 s, so a transition looks settled after a
  * few seconds and snaps to the target (gap under 0.001) by roughly 5 s from
- * a full swing. mc.underwater is deliberately unsmoothed so entering or
- * leaving water switches instantly. Time-of-day strengths are also
+ * a full swing. The water profile is active in every dimension, with its
+ * effect bounded by water interfaces. Time-of-day strengths are
  * unsmoothed: the Minecraft clock and hardcoded smoothstep windows are the
  * curve, so commands and benchmark time jumps must take effect immediately.
  * Automatic view distance is unsmoothed as well, so each discrete Minecraft
@@ -161,7 +161,7 @@ public final class ConfLayerDriver {
      * Biome and zone layers are NOT listed here: they are discovered
      * from their conf file names at acquire and reload time, so a new authored
      * look needs no code.
-     * Priorities: water dominates everything, zones beat biomes, thunder
+     * Priorities: water overrides other profiles for water optics, zones beat biomes, thunder
      * beats rain, time supplies the environmental foundation, local mist sits below time,
      * and the two
      * integration-owned controllers (automatic view distance, volumetric
@@ -544,8 +544,7 @@ public final class ConfLayerDriver {
     }
 
     public void replaceUnderwaterFogOverrides(Map<String, String> options) {
-        var authored = layersById.get(LogicChannels.UNDERWATER);
-        replaceFogOverrides(PLAYER_UNDERWATER_FOG, options, authored == null ? 0.0f : authored.target);
+        replaceFogOverrides(PLAYER_UNDERWATER_FOG, options, 1.0f);
     }
 
     private void replaceFogOverrides(LayerSpec spec, Map<String, String> options, float strength) {
@@ -866,7 +865,7 @@ public final class ConfLayerDriver {
         }
         float dtSeconds = frameDtSeconds();
 
-        setTarget(LogicChannels.UNDERWATER, underwater ? 1.0f : 0.0f);
+        setTarget(LogicChannels.UNDERWATER, 1.0f);
         currentDimension = AtmosphereDimension.of(world.dimension());
         setTarget(LogicChannels.DIMENSION_OVERWORLD_LIGHTING, currentDimension == AtmosphereDimension.OVERWORLD ? 1.0f : 0.0f);
         setTarget(LogicChannels.DIMENSION_NETHER_LIGHTING, currentDimension == AtmosphereDimension.NETHER ? 1.0f : 0.0f);

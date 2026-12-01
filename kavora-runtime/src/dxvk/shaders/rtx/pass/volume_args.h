@@ -82,6 +82,11 @@ VOLUME_PARAMETER struct VolumeArgs {
   VOLUME_PARAMETER float groundMistBaseHeight;
   VOLUME_PARAMETER float groundMistFalloff;
   VOLUME_PARAMETER float groundMistRegionSize;
+
+  VOLUME_PARAMETER vec3 waterExtinction;
+  VOLUME_PARAMETER float waterAnisotropy;
+  VOLUME_PARAMETER vec3 waterScattering;
+  VOLUME_PARAMETER uint paddingWaterVolume;
 };
 
 #undef VOLUME_PARAMETER

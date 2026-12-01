@@ -17,6 +17,7 @@ layout(push_constant)
 ConstantBuffer<GbufferPushConstants> push;
 
 #include "rtx/pass/gbuffer/primary_haze_cache.slangh"
+#include "rtx/algorithm/material_medium.slangh"
 #include "rtx/algorithm/environment_radiance.slangh"
 #include "rtx/algorithm/scene_cloud_lighting.slangh"
 #include "rtx/algorithm/cloud_camera_samples.slangh"
@@ -32,14 +33,27 @@ void main(uint2 invocation : SV_DispatchThreadID)
   }
 
   const float2 center = float2(pixel) + 0.5f;
-  const Ray cameraRay = rayCreatePrimaryFromPixel(cb.camera, pixel);
-  const float3 medium = translucentMediumExtinction(cb.startInMediumMaterialIndex, surfaceMaterials);
-  const AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(cb.volumeArgs, CloudPhaseSampler,
-    cameraRay.origin, cameraRay.direction, 0, medium);
-  const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(cb.volumeArgs.clouds) : float3(0);
-  const CachedAtmosphereHaze haze = CachedAtmosphereHaze(center);
-  const float sampleOffset = cloudPixelSampleOffset(pixel, cb.frameIdx);
   const float endpoint = loadAtmosphereEndpoint(pixel);
+  const CachedAtmosphereHaze haze = CachedAtmosphereHaze(center);
+  const uint medium = cb.startInMediumMaterialIndex;
+  if (medium != SURFACE_INDEX_INVALID)
+  {
+    const float3 extinction = materialMediumExtinction(medium);
+    AtmosphereSegment transfer = emptyAtmosphereSegment();
+    if (isWaterMedium(medium, cb.waterMediumMaterialIndex) && any(cb.volumeArgs.waterScattering > 0))
+    {
+      transfer.radiance = haze.prefix(endpoint, extinction).radiance;
+    }
+    transfer.transmittance = volumeTransmittance(extinction, endpoint);
+    storePrimaryAtmosphere(pixel, transfer);
+    return;
+  }
+
+  const Ray cameraRay = rayCreatePrimaryFromPixel(cb.camera, pixel);
+  const AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(cb.volumeArgs, CloudPhaseSampler,
+    cameraRay.origin, cameraRay.direction);
+  const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(cb.volumeArgs.clouds) : float3(0);
+  const float sampleOffset = cloudPixelSampleOffset(pixel, cb.frameIdx);
   const AirTables air = sceneAirTables(cb.volumeArgs.air, LinearWrapSampler);
   const CloudLightingCache light = sceneCloudLightingCache();
   const bool sampled = cb.enableDLSSRR;

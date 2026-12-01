@@ -119,10 +119,10 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
 
   AtmosphereSegment range(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables)
   {
-    AtmosphereSegment result = prefix(end, ray.mediumExtinction);
+    AtmosphereSegment result = prefix(end, float3(0));
     if (begin > 0)
     {
-      const AtmosphereSegment start = prefix(begin, ray.mediumExtinction);
+      const AtmosphereSegment start = prefix(begin, float3(0));
       const float3 invT = rcp(max(start.transmittance, 1e-30f));
       result.radiance = max(result.radiance - start.radiance, 0.0f) * invT;
       result.transmittance = saturate(result.transmittance * invT);

@@ -21,12 +21,22 @@ SamplerCube<float3> SkyProbe;
 #include "rtx/pass/gbuffer/atmosphere_call.slangh"
 import "rtx/algorithm/atmosphere.slang";
 #include "rtx/algorithm/scene_atmosphere.slangh"
+#include "rtx/algorithm/water_volume.slangh"
 
 [shader("callable")]
 void main(inout AtmosphereCallData data)
 {
-  const AtmosphereSegment segment = resolveSceneAtmosphere<true>(data.origin, data.direction, data.distance,
-    data.volumeHint, data.mediumExtinction, data.allowFarTail, data.cloudAngularFootprint, data.cameraPixel);
+  AtmosphereSegment segment;
+  if (data.medium != SURFACE_INDEX_INVALID)
+  {
+    const float u = volumeLightingSampleOffset(data.cameraPixel, cb.frameIdx);
+    segment = integrateWaterSegment(data.origin, data.direction, data.distance, data.medium, u, LinearWrapSampler);
+  }
+  else
+  {
+    segment = resolveSceneAtmosphere<true>(data.origin, data.direction, data.distance,
+      data.volumeHint, data.cloudAngularFootprint, data.cameraPixel);
+  }
   data.radiance = segment.radiance;
   data.transmittance = segment.transmittance;
   data.cloudMoments = segment.cloudMoments;

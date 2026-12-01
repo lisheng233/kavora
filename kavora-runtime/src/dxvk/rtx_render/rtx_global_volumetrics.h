@@ -255,6 +255,19 @@ namespace dxvk {
     RtxGlobalVolumetrics(DxvkDevice* device);
     ~RtxGlobalVolumetrics() = default;
 
+    RTX_OPTION("rtx.volumetrics", bool, waterVolumeEnabled, true,
+               "Enable scattering and its associated extinction inside water boundaries.");
+    RTX_OPTION("rtx.volumetrics", Vector3, waterTransmittanceColor, Vector3(0.6f, 0.9f, 0.89f),
+               "Water volume transmittance in sRGB at the specified distance.");
+    RTX_OPTION_ARGS("rtx.volumetrics", float, waterTransmittanceMeasurementDistanceMeters, 20.0f,
+               "Measurement distance of water volume transmittance.",
+               args.minValue = 1.0f);
+    RTX_OPTION("rtx.volumetrics", Vector3, waterSingleScatteringAlbedo, Vector3(0.206f, 0.999f, 0.903f),
+               "Fraction of water volume extinction that scatters light.");
+    RTX_OPTION_ARGS("rtx.volumetrics", float, waterAnisotropy, 0.4f,
+               "Henyey-Greenstein asymmetry of water volume scattering.",
+               args.minValue = -0.95f, args.maxValue = 0.95f);
+
     VolumeArgs getVolumeArgs(const CameraManager& cameraManager, const FogState& fogState);
     void invalidateVolumeField() { m_volumeNrcReset = true; }
 

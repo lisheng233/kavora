@@ -5,7 +5,7 @@
 #include "rtx/algorithm/visibility.slangh"
 #include "rtx/concept/surface_material/surface_material.slangh"
 #include "rtx/utility/volume_integral.h"
-import "rtx/concept/surface_material/translucent_medium.slang";
+#include "rtx/algorithm/material_medium.slangh"
 import "rtx/algorithm/visibility_material.slang";
 import "rtx/utility/material_optics.slang";
 
@@ -13,11 +13,10 @@ import "rtx/utility/material_optics.slang";
 // segment. Thick boundaries contribute extinction over distance, while
 // sheet materials contribute once at their hit. Specular caustics remain
 // transport paths and are not represented by this connection.
-float3 volumeTranslucentVisibility(Ray ray)
+float3 volumeTranslucentVisibility(Ray ray, uint medium)
 {
   RayDesc trace = rayToRayDesc(ray);
   float3 transmission = 1;
-  uint medium = SURFACE_INDEX_INVALID;
   float previous = 0;
   [loop]
   for (uint layer = 0; layer < 12 && trace.TMin < trace.TMax; layer++)
@@ -26,7 +25,7 @@ float3 volumeTranslucentVisibility(Ray ray)
       ray.coneRadius, ray.spreadAngle);
     if (!hit.hasHit)
     {
-      return transmission * volumeTransmittance(translucentMediumExtinction(medium, surfaceMaterials), ray.tMax - previous);
+      return transmission * volumeTransmittance(materialMediumExtinction(medium), ray.tMax - previous);
     }
     trace.TMin = asfloat(asuint(hit.hitDistance) + 1);
     const RayInteraction interaction = rayInteractionCreate(ray, hit);
@@ -35,7 +34,7 @@ float3 volumeTranslucentVisibility(Ray ray)
     {
       float uniformExtinction;
       const SurfaceInteraction boundary = surfaceInteractionCreateMatchedIorBoundary(surface, interaction, ray, uniformExtinction);
-      transmission *= volumeTransmittance(translucentMediumExtinction(medium, surfaceMaterials), hit.hitDistance - previous);
+      transmission *= volumeTransmittance(materialMediumExtinction(medium), hit.hitDistance - previous);
       medium = translucentBoundaryMedium(surface.surfaceMaterialIndex, boundary, uniformExtinction);
       previous = hit.hitDistance;
       continue;
@@ -55,14 +54,17 @@ float3 volumeTranslucentVisibility(Ray ray)
     }
     else
     {
-      const uint materialMedium = translucentMediumEnter(sample);
-      if (!hit.frontHit && medium == SURFACE_INDEX_INVALID)
+      const uint materialMedium = (sample.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER) &&
+        cb.waterMediumMaterialIndex != SURFACE_INDEX_INVALID ? cb.waterMediumMaterialIndex : translucentMediumEnter(sample);
+      const uint exterior = (sample.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_WATER_CONTACT)
+        ? cb.waterMediumMaterialIndex : SURFACE_INDEX_INVALID;
+      if (!hit.frontHit && medium == exterior)
       {
         // The receiver can be inside the first medium encountered.
         medium = materialMedium;
       }
-      transmission *= volumeTransmittance(translucentMediumExtinction(medium, surfaceMaterials), hit.hitDistance - previous);
-      medium = hit.frontHit ? materialMedium : SURFACE_INDEX_INVALID;
+      transmission *= volumeTransmittance(materialMediumExtinction(medium), hit.hitDistance - previous);
+      medium = hit.frontHit ? materialMedium : exterior;
       previous = hit.hitDistance;
       const float cosine = abs(dot(si.geometryNormal, ray.direction));
       transmission *= 1.0f - evalTranslucentSchlickFresnel(sample.baseReflectivity, cosine);
@@ -75,7 +77,7 @@ float3 volumeTranslucentVisibility(Ray ray)
   return transmission;
 }
 
-float3 volumeGeometryVisibility(Ray ray)
+float3 volumeGeometryVisibility(Ray ray, uint medium = SURFACE_INDEX_INVALID)
 {
   RayQuery<0> query = RayQuery<0>();
   const VisibilityResult visibility = traceVisibilityRay<visibilityModeDisableCulling | visibilityModeLeanOpaqueHits>(
@@ -87,7 +89,7 @@ float3 volumeGeometryVisibility(Ray ray)
   }
   if (cb.volumeArgs.hasTranslucentGeometry && any(visibility.attenuation > 0))
   {
-    return visibility.attenuation * volumeTranslucentVisibility(ray);
+    return visibility.attenuation * volumeTranslucentVisibility(ray, medium);
   }
-  return visibility.attenuation;
+  return visibility.attenuation * volumeTransmittance(materialMediumExtinction(medium), ray.tMax);
 }

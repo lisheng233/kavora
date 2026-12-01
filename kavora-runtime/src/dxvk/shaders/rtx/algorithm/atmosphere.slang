@@ -117,9 +117,9 @@ public struct ClearFogRadiance : IAtmosphereFogRadiance
 public float3 atmosphereTransmittance<Fog : IAtmosphereFog>(VolumeArgs args,
   Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail,
   float3 origin, float3 direction, float distance,
-  float3 mediumExtinction, bool solidMedium, AirTables airTables)
+  float3 mediumExtinction, bool insideMaterial, AirTables airTables)
 {
-  if (solidMedium)
+  if (insideMaterial)
   {
     return volumeTransmittance(mediumExtinction, distance);
   }
@@ -127,8 +127,7 @@ public float3 atmosphereTransmittance<Fog : IAtmosphereFog>(VolumeArgs args,
   return Fog.transmittance(args, origin, direction, distance)
     * airTransmittance(args.air, airTables, origin, direction, interval, distance)
     * cloudTransmittance(args.clouds, origin, direction, distance, weather, base, detail,
-        args.air.enable != 0 ? interval.y : floatMax)
-    * volumeTransmittance(mediumExtinction, distance);
+        args.air.enable != 0 ? interval.y : floatMax);
 }
 
 // Distances stay anchored to the original ray across checkpoints and cached tails.
@@ -140,7 +139,6 @@ public struct AtmosphereRay
   public float2 fogInterval;
   public float2 airInterval;
   public float2 cloudIntervals[4];
-  public float3 mediumExtinction;
   public float cloudAngularFootprint;
   public float lightingSampleOffset;
   public AirRayPhase airPhase;
@@ -170,14 +168,13 @@ public AtmosphereSegment composeAtmosphereSegments(AtmosphereSegment first, Atmo
 }
 
 public AtmosphereRay createAtmosphereRay<Fog : IAtmosphereFog>(VolumeArgs args,
-  Sampler2D<float> cloudPhaseTable, float3 origin, float3 direction, uint volumeHint = 0, float3 mediumExtinction = float3(0),
+  Sampler2D<float> cloudPhaseTable, float3 origin, float3 direction, uint volumeHint = 0,
   float cloudAngularFootprint = 0, float lightingSampleOffset = 0.5f)
 {
   AtmosphereRay ray = {};
   ray.origin = origin;
   ray.direction = direction;
   ray.volumeHint = volumeHint;
-  ray.mediumExtinction = mediumExtinction;
   ray.cloudAngularFootprint = max(args.clouds.viewAngularFootprint, cloudAngularFootprint);
   ray.lightingSampleOffset = lightingSampleOffset;
   float2 fog;
@@ -424,7 +421,6 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
   {
     previousAirDepth = airOptics.prefix(args.air, airTables, direction, rangeBegin);
   }
-  float previousEnd = rangeBegin;
 
   const float boundaries[4] = { fog.x, fog.y, airGrid.interval.x, airGrid.interval.y };
   for (float intervalBegin = min(fog.x, airGrid.interval.x); intervalBegin < limit;)
@@ -453,7 +449,6 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
       intervalBegin = intervalEnd;
       continue;
     }
-    result.transmittance *= volumeTransmittance(ray.mediumExtinction, max(0.0f, begin - previousEnd));
     uint fogCell = fogActive ? fogGrid.cellAt(begin) : 0;
     float nextFog = fogActive ? fogGrid.boundary(fogCell + 1) : floatMax;
     uint airCell = airActive ? airGrid.cellAt(begin) : 0;
@@ -495,7 +490,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
         airExtinction = max(0.0f, opticalDepth - previousAirDepth) / length;
         previousAirDepth = opticalDepth;
       }
-      const float3 extinction = fogMedium.extinction + airExtinction + ray.mediumExtinction;
+      const float3 extinction = fogMedium.extinction + airExtinction;
       const float3 stepTransmittance = exp(-extinction * length);
       const float3 integral = float3(volumeSourceIntegral(extinction.x, length, stepTransmittance.x),
         volumeSourceIntegral(extinction.y, length, stepTransmittance.y),
@@ -596,11 +591,9 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
         nextFog = fogGrid.boundary(++fogCell + 1);
       }
     }
-    previousEnd = end;
     intervalBegin = intervalEnd;
   }
   result.radiance += fogEstimate.evaluate(fogRadiance, args, ray, nextOpticalRandom(fogRng));
-  result.transmittance *= volumeTransmittance(ray.mediumExtinction, max(0.0f, rangeEnd - previousEnd));
   return result;
 }
 

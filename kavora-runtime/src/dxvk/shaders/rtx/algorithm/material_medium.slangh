@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: MIT */
+#pragma once
+
+import "rtx/concept/surface_material/translucent_medium.slang";
+import "rtx/pass/volume_parameters.slang";
+
+float3 materialMediumExtinction(uint mediumState)
+{
+  const float3 absorption = translucentMediumExtinction(mediumState, surfaceMaterials);
+  return isWaterMedium(mediumState, cb.waterMediumMaterialIndex)
+    ? absorption + cb.volumeArgs.waterExtinction : absorption;
+}

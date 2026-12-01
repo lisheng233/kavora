@@ -21,8 +21,8 @@
 */
 #pragma once
 
-import "rtx/concept/surface_material/translucent_medium.slang";
 import "rtx/algorithm/atmosphere.slang";
+#include "rtx/algorithm/material_medium.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
 #include "rtx/algorithm/scene_air.slangh"
 #include "rtx/utility/volume_integral.h"
@@ -46,18 +46,21 @@ uint portalSpaceToVolumeHint(PortalSpace2BitsType portalSpace)
 #include "rtx/pass/gbuffer/atmosphere_call.slangh"
 #else
 #include "rtx/algorithm/scene_atmosphere.slangh"
+#include "rtx/algorithm/water_volume.slangh"
 #endif
 
 float3 resolveAtmosphere(float3 origin, float3 direction, float distance, uint volumeHint,
   inout float3 attenuation, inout float3 radiance, uint mediumState = SURFACE_INDEX_INVALID,
   float cloudAngularFootprint = 0)
 {
-  const float3 mediumExtinction = translucentMediumExtinction(mediumState, surfaceMaterials);
-  const bool solidMedium = mediumState != SURFACE_INDEX_INVALID &&
-    !isWaterMedium(mediumState, cb.waterMediumMaterialIndex);
-  if (solidMedium || (!cb.volumeArgs.enable && !cb.volumeArgs.clouds.enable && !cb.volumeArgs.air.enable))
+  if (mediumState != SURFACE_INDEX_INVALID &&
+      (!isWaterMedium(mediumState, cb.waterMediumMaterialIndex) || !any(cb.volumeArgs.waterScattering > 0)))
   {
-    attenuation *= volumeTransmittance(mediumExtinction, distance);
+    attenuation *= volumeTransmittance(materialMediumExtinction(mediumState), distance);
+    return 0;
+  }
+  if (mediumState == SURFACE_INDEX_INVALID && !cb.volumeArgs.enable && !cb.volumeArgs.clouds.enable && !cb.volumeArgs.air.enable)
+  {
     return 0;
   }
 #ifdef RESOLVER_ATMOSPHERE_CALLABLE
@@ -66,20 +69,27 @@ float3 resolveAtmosphere(float3 origin, float3 direction, float distance, uint v
   data.direction = direction;
   data.distance = distance;
   data.volumeHint = volumeHint;
-  data.mediumExtinction = mediumExtinction;
-  data.allowFarTail = mediumState == SURFACE_INDEX_INVALID;
+  data.medium = mediumState;
   data.cloudAngularFootprint = cloudAngularFootprint;
   data.cameraPixel = getDispatchRaysIndex().xy;
   CallShader(0, data);
   const AtmosphereSegment segment = { data.radiance, data.transmittance, data.cloudMoments };
 #else
+  AtmosphereSegment segment;
+  if (mediumState != SURFACE_INDEX_INVALID)
+  {
+    const float u = volumeLightingSampleOffset(getDispatchRaysIndex().xy, cb.frameIdx);
+    segment = integrateWaterSegment(origin, direction, distance, mediumState, u, LinearWrapSampler);
+  }
+  else
+  {
 #if defined(RESOLVER_PRECOMPUTED_PRIMARY_ATMOSPHERE) && GBUFFER_FEATURE_DLSSRR
-  const AtmosphereSegment segment = resolveSceneAtmosphere<true>(origin, direction, distance, volumeHint,
-    mediumExtinction, mediumState == SURFACE_INDEX_INVALID, cloudAngularFootprint, getDispatchRaysIndex().xy);
+    segment = resolveSceneAtmosphere<true>(origin, direction, distance, volumeHint,
+      cloudAngularFootprint, getDispatchRaysIndex().xy);
 #else
-  const AtmosphereSegment segment = resolveSceneAtmosphere(origin, direction, distance, volumeHint,
-    mediumExtinction, mediumState == SURFACE_INDEX_INVALID, cloudAngularFootprint);
+    segment = resolveSceneAtmosphere(origin, direction, distance, volumeHint, cloudAngularFootprint);
 #endif
+  }
 #endif
   radiance += attenuation * segment.radiance;
   attenuation *= segment.transmittance;

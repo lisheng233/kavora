@@ -145,9 +145,8 @@ float resolveVertexUnorderedParticles<
     return 1.0f;
   }
 
-  const float3 mediumExtinction = translucentMediumExtinction(mediumState, surfaceMaterials);
-  const bool solidMedium = mediumState != SURFACE_INDEX_INVALID &&
-    !isWaterMedium(mediumState, cb.waterMediumMaterialIndex);
+  const float3 mediumExtinction = materialMediumExtinction(mediumState);
+  const bool insideMaterial = mediumState != SURFACE_INDEX_INVALID;
 
   if (useIntersectionBillboards)
   {
@@ -396,7 +395,7 @@ float resolveVertexUnorderedParticles<
 
     float3 volumeAttenuation = atmosphereTransmittance<SceneAtmosphereFog>(cb.volumeArgs,
       CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, ray.origin, ray.direction, rayHitInfo.hitDistance,
-      mediumExtinction, solidMedium, sceneAirTables(cb.volumeArgs.air, samplers[uint(cb.volumeArgs.air.tableSamplerIndex)]));
+      mediumExtinction, insideMaterial, sceneAirTables(cb.volumeArgs.air, samplers[uint(cb.volumeArgs.air.tableSamplerIndex)]));
 
     float w = oitDepthWeight(rayHitInfo.hitDistance, ray.tMax);
 
@@ -495,9 +494,8 @@ void resolveVertexUnordered<
     return;
   }
 
-  const float3 mediumExtinction = translucentMediumExtinction(mediumState, surfaceMaterials);
-  const bool solidMedium = mediumState != SURFACE_INDEX_INVALID &&
-    !isWaterMedium(mediumState, cb.waterMediumMaterialIndex);
+  const float3 mediumExtinction = materialMediumExtinction(mediumState);
+  const bool insideMaterial = mediumState != SURFACE_INDEX_INVALID;
 
   uint rayFlags = RAY_FLAG_CULL_OPAQUE;
 
@@ -818,7 +816,7 @@ void resolveVertexUnordered<
 
       float3 volumeAttenuation = atmosphereTransmittance<SceneAtmosphereFog>(cb.volumeArgs,
         CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, ray.origin, ray.direction, rayHitInfo.hitDistance,
-        mediumExtinction, solidMedium, sceneAirTables(cb.volumeArgs.air, samplers[uint(cb.volumeArgs.air.tableSamplerIndex)]));
+        mediumExtinction, insideMaterial, sceneAirTables(cb.volumeArgs.air, samplers[uint(cb.volumeArgs.air.tableSamplerIndex)]));
 
       // depth weight for this hit
       float w = oitDepthWeight(rayHitInfo.hitDistance, ray.tMax);

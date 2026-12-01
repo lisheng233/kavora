@@ -186,8 +186,8 @@ shipped empty profiles are. A misspelled option name changes nothing either,
 even though the profile still loads and still reports a strength.
 
 For a quick live sweep, use a profile that `/kavora conf status` shows at strength
-`1.0`, such as `time/day.conf` in the daytime Overworld or `water.conf` while
-submerged. Append an option, run `/kavora conf reload`, and judge the next update.
+`1.0`, such as `time/day.conf` in the daytime Overworld. Append an option, run
+`/kavora conf reload`, and judge the next update.
 This avoids relaunching for every value. Initialization-only runtime options
 still need a restart, and stronger layers still win. Edit the profile in the
 game folder of the instance you are playing, or in that world's
@@ -240,7 +240,7 @@ from several places with a shared channel.
 
 | Profile | What drives its strength | Priority | Discrete threshold | Timing |
 |---|---|---:|---:|---|
-| `confs/water.conf` | Camera underwater: 0 or 1 | 20000 | 0.50 | Immediate |
+| `confs/water.conf` | Always | 20000 | 0.50 | Immediate |
 | Map `zones/<name>.conf` | Distance falloff: 0 to 1 | 11500 | 0.01 | Half-second half-life |
 | `confs/zones/<name>.conf` | Distance falloff: 0 to 1 | 11000 | 0.01 | Half-second half-life |
 | Map `biomes/<biome>.conf` | Camera is in that biome: 0 or 1 | 6500 | 0.01 | Half-second half-life |
@@ -385,25 +385,14 @@ in step with the ramp. Thunder is stronger than rain.
 
 ### Water
 
-`water.conf` switches the moment the camera enters
-or leaves water. It is also the one profile every install must have: if it
-cannot be loaded, the whole system reports itself inactive.
+`water.conf` defines water scattering and its associated extinction. The
+settings apply to ray segments within water, including segments reached by
+reflection or refraction. The profile is required for the layer driver.
 
-**Materials → Water** controls the surface material. **Underwater Medium & Fog**
-controls the submerged camera medium and its fog. `water.conf` supplies the
-fog defaults and player edits override the edited values while submerged.
-
-The runtime has one global homogeneous volumetric medium, and this mod keys
-it to the camera. When submerged, `water.conf` supplies it. Otherwise it comes
-from `rtx.conf` and active profiles such as rain, thunder or the cave.
-`volumetrics/settling.conf` only shortens accumulation; it does not attach
-another medium to water.
-
-Seen from above, a pool's interior is absorption through a translucent surface,
-not a separately lit volume. A light can illuminate the seabed through colored
-water while the water column itself stays dark and its reflected beam is
-absent. This is a runtime limitation, not a broken conf. Neither an underwater
-fog adjustment nor a brighter light creates that missing above-water volume.
+**Materials → Water** controls surface optics and material absorption.
+**Underwater Medium & Fog** controls water volume transport. Values edited in
+the UI override the corresponding keys in `water.conf`. Atmospheric fog
+continues to use the active dimension, weather and local profiles.
 
 ### Automatic View Distance
 

@@ -20,6 +20,9 @@ final class FogProfileOptions {
         Parameter(String id, String key, double min, double max) { this(id, key, min, max, false); }
         String runtimeKey() { return "rtx.volumetrics." + key; }
         String componentId(int channel) { return color ? id + "." + RGB.get(channel) : id; }
+        Parameter waterParameter() {
+            return new Parameter(id, "water" + Character.toUpperCase(key.charAt(0)) + key.substring(1), min, max, color);
+        }
     }
 
     private static final List<String> RGB = List.of("red", "green", "blue");
@@ -78,7 +81,11 @@ final class FogProfileOptions {
             profiles.put(scope, List.copyOf(values));
         }
         var waterDefaults = driver.underwaterFogDefaults();
-        underwater = OPTICS.stream().map(parameter -> authoredValue(parameter, waterDefaults, runtimeDefaults)).toList();
+        var waterParameters = OPTICS.stream().map(Parameter::waterParameter).toList();
+        for (var parameter : waterParameters) {
+            runtimeDefaults.put(parameter, parse(parameter, api.getConfigVariableResolved(parameter.runtimeKey())));
+        }
+        underwater = waterParameters.stream().map(parameter -> authoredValue(parameter, waterDefaults, runtimeDefaults)).toList();
         for (var value : underwater) {
             addControls(settings, SettingGroup.WATER_FOG, "water.fog", "fog", value);
         }

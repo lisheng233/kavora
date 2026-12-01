@@ -928,7 +928,8 @@ namespace dxvk {
       }
     };
     const uint32_t hazeStride = hazeColumnStride(volume);
-    const bool hasAtmosphere = volume.enable || volume.clouds.enable || volume.air.enable;
+    const bool hasAtmosphere = volume.enable || volume.clouds.enable || volume.air.enable
+      || args.startInMediumMaterialIndex != SURFACE_INDEX_INVALID;
     ensurePathBuffers(rayDims, volume);
     ctx->bindResourceBuffer(GBUFFER_BINDING_PATH_STORAGE, DxvkBufferSlice(m_pathStorage, 0, m_pathStorage->info().size));
     if (hasAtmosphere) {

@@ -9,8 +9,7 @@ struct AtmosphereCallData
   float distance;
   float3 direction;
   uint volumeHint;
-  float3 mediumExtinction;
-  bool allowFarTail;
+  uint medium;
   float cloudAngularFootprint;
   uint2 cameraPixel;
   float3 radiance;

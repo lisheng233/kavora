@@ -23,6 +23,7 @@ layout(binding = GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT)
 Sampler3D<float2> VolumeFilteredRadianceCoCg;
 
 #include "rtx/pass/gbuffer/primary_haze_cache.slangh"
+#include "rtx/algorithm/water_volume.slangh"
 
 float2 hazeSceneDepths(uint2 begin, uint2 end, out bool sky)
 {
@@ -48,20 +49,8 @@ float2 hazeSceneDepths(uint2 begin, uint2 end, out bool sky)
   return float2(nearest, farthest);
 }
 
-void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky, VolumeArgs volume)
+void sortHazeDepths(inout float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS], float end)
 {
-  const float2 air = ray.airInterval;
-  const float2 fog = ray.fogInterval;
-  const float mediaEnd = max(air.y, fog.y);
-  const float end = sky ? mediaEnd : min(mediaEnd, scene.y);
-  const AirTables airTables = sceneAirTables(volume.air, LinearWrapSampler);
-  prepareDirectFog<SceneAtmosphereFog, SceneAirVisibility>(volume, airTables, ray, end, cb.enableDLSSRR);
-  const float finiteNear = scene.x == floatMax ? 0.0f : min(scene.x, end);
-  const float finiteFar = scene.x == floatMax ? end : min(scene.y, end);
-  // Keep scene depths, the fog boundaries and depth samples through the air.
-  // The uppermost anchor covers the end of all radiance-producing media.
-  float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS] = { finiteNear, finiteFar, fog.x, fog.y,
-    lerp(air.x, air.y, 0.03125f), lerp(air.x, air.y, 0.125f), lerp(air.x, air.y, 0.5f), end };
   [unroll]
   for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS; ++i)
   {
@@ -78,6 +67,42 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
       depths[i] = near;
     }
   }
+}
+
+void integrateWaterColumn(uint2 column, Ray ray, uint medium, float2 scene, bool sky, float u)
+{
+  ray.tMax = sky ? floatMax : scene.y;
+  const float3 extinction = materialMediumExtinction(medium);
+  const float4 sample = sampleWaterInscatter(ray, medium, extinction, u, LinearWrapSampler);
+  const float scale = rcp(max(dot(extinction, float3(0.2126f, 0.7152f, 0.0722f)), 1e-6f));
+  float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS] = {
+    scene.x, scene.y, scale * 0.25f, scale * 0.5f, scale, scale * 2.0f, scale * 4.0f, ray.tMax
+  };
+  sortHazeDepths(depths, ray.tMax);
+  const uint base = hazeColumnOffset(column);
+  [unroll]
+  for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS; ++i)
+  {
+    storeHazePrefix(base + i * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS, depths[i],
+      waterTransfer(depths[i], extinction, sample));
+  }
+}
+
+void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky, VolumeArgs volume)
+{
+  const float2 air = ray.airInterval;
+  const float2 fog = ray.fogInterval;
+  const float mediaEnd = max(air.y, fog.y);
+  const float end = sky ? mediaEnd : min(mediaEnd, scene.y);
+  const AirTables airTables = sceneAirTables(volume.air, LinearWrapSampler);
+  prepareDirectFog<SceneAtmosphereFog, SceneAirVisibility>(volume, airTables, ray, end, cb.enableDLSSRR);
+  const float finiteNear = scene.x == floatMax ? 0.0f : min(scene.x, end);
+  const float finiteFar = scene.x == floatMax ? end : min(scene.y, end);
+  // Keep scene depths, the fog boundaries and depth samples through the air.
+  // The uppermost anchor covers the end of all radiance-producing media.
+  float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS] = { finiteNear, finiteFar, fog.x, fog.y,
+    lerp(air.x, air.y, 0.03125f), lerp(air.x, air.y, 0.125f), lerp(air.x, air.y, 0.5f), end };
+  sortHazeDepths(depths, end);
   let haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility>(
     NeuralFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg), volume, ray, end, airTables);
   const uint base = hazeColumnOffset(column);
@@ -109,11 +134,6 @@ void main(uint2 column : SV_DispatchThreadID)
   const uint2 end = min(begin + stride - 1, cb.camera.resolution - 1);
   const float2 center = 0.5f * float2(begin + end) + 0.5f;
   const Ray cameraRay = rayCreatePrimary(cb.camera, center / float2(cb.camera.resolution), cb.screenSpacePixelSpreadHalfAngle, true);
-  const float3 medium = translucentMediumExtinction(cb.startInMediumMaterialIndex, surfaceMaterials);
-  VolumeArgs volume = cb.volumeArgs;
-  volume.clouds.enable = 0;
-  const AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, cameraRay.origin, cameraRay.direction,
-    0, medium, 0, volumeLightingSampleOffset(column, cb.frameIdx));
   // A column is used by bilinear reconstruction beyond its own tile. Include
   // every pixel with a nonzero weight before shortening the integral.
   const uint padding = stride / 2;
@@ -121,5 +141,20 @@ void main(uint2 column : SV_DispatchThreadID)
   const uint2 supportEnd = min(end + padding, cb.camera.resolution - 1);
   bool sky;
   const float2 scene = hazeSceneDepths(supportBegin, supportEnd, sky);
+  const float u = volumeLightingSampleOffset(column, cb.frameIdx);
+  const uint medium = cb.startInMediumMaterialIndex;
+  if (medium != SURFACE_INDEX_INVALID)
+  {
+    if (isWaterMedium(medium, cb.waterMediumMaterialIndex) && any(cb.volumeArgs.waterScattering > 0))
+    {
+      integrateWaterColumn(column, cameraRay, medium, scene, sky, u);
+    }
+    return;
+  }
+
+  VolumeArgs volume = cb.volumeArgs;
+  volume.clouds.enable = 0;
+  const AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, cameraRay.origin,
+    cameraRay.direction, 0, 0, u);
   integrateHazeColumn(column, ray, scene, sky, volume);
 }

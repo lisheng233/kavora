@@ -602,6 +602,14 @@ namespace dxvk {
     volumeArgs.ambientRadiance = multiScatteringEstimate;
     volumeArgs.fogCacheMaxSamples = historyInputsChanging() ? 8 : 24;
     volumeArgs.volumetricFogAnisotropy = anisotropy();
+    if (waterVolumeEnabled()) {
+      const Vector3 t = clamp(sRGBGammaToLinear(waterTransmittanceColor()), Vector3(MinTransmittanceValue), Vector3(1.0f));
+      const float distance = waterTransmittanceMeasurementDistanceMeters() * RtxOptions::getMeterToWorldUnitScale();
+      const Vector3 extinction(-std::log(t.x) / distance, -std::log(t.y) / distance, -std::log(t.z) / distance);
+      volumeArgs.waterExtinction = extinction;
+      volumeArgs.waterAnisotropy = waterAnisotropy();
+      volumeArgs.waterScattering = extinction * clamp(waterSingleScatteringAlbedo(), Vector3(0), Vector3(1));
+    }
     volumeArgs.fogIntegrationMode = std::min(fogIntegrationMode(), 1u);
     volumeArgs.fogIntegrationPixelStride = std::clamp(fogIntegrationPixelStride(), 2u, 32u);
 

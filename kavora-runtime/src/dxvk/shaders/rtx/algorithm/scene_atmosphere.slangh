@@ -25,7 +25,7 @@ bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float distan
   depthProjection = 0;
   cacheDirection = 0;
   if (distance != floatMax || volumeHint != 0
-      || !ray.hasCloud || any(ray.mediumExtinction > 0))
+      || !ray.hasCloud)
   {
     return false;
   }
@@ -79,20 +79,20 @@ bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float distan
 }
 
 AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool = false>(float3 origin, float3 direction,
-  float distance, uint volumeHint, float3 mediumExtinction, bool allowFarTail, float cloudAngularFootprint = 0,
+  float distance, uint volumeHint, float cloudAngularFootprint = 0,
   uint2 cameraPixel = uint2(0))
 {
   const VolumeArgs volume = cb.volumeArgs;
   const uint2 lightingPixel = CameraRadiance ? cameraPixel : getDispatchRaysIndex().xy;
   const float lightingOffset = volumeLightingSampleOffset(lightingPixel, cb.frameIdx);
   AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, origin, direction,
-    volumeHint, mediumExtinction, cloudAngularFootprint, lightingOffset);
+    volumeHint, cloudAngularFootprint, lightingOffset);
   const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(volume.clouds) : float3(0);
   float cachedBegin;
   float2 cachedUV;
   float2 cachedDepthProjection;
   float3 cachedDirection;
-  const bool useTail = allowFarTail && findSharedAtmosphereTail(volume, ray, distance, volumeHint,
+  const bool useTail = findSharedAtmosphereTail(volume, ray, distance, volumeHint,
     cachedBegin, cachedUV, cachedDepthProjection, cachedDirection);
   const float end = useTail ? cachedBegin : distance;
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
