@@ -28,6 +28,7 @@ namespace dxvk {
 
   using DlssNeuralRenderingFrame = FrameResourceView<
     &RaytracingFrame::m_primaryScreenSpaceMotionVector,
+    &RaytracingFrame::m_rayReconstructionPrimaryMotion,
     &RaytracingFrame::m_primaryDepth,
     &RaytracingFrame::m_primaryDepthDLSSRR,
     &RaytracingFrame::m_neuralRenderingInput,
@@ -50,7 +51,8 @@ namespace dxvk {
       DxvkBarrierSet& barriers,
       DlssNeuralRenderingFrame frame,
       bool resetHistory,
-      bool useRayReconstructionGuides);
+      bool useRayReconstructionGuides,
+      bool useOpticalGuides);
 
     void release();
 

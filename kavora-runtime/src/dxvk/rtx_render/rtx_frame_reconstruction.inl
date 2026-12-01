@@ -85,7 +85,10 @@ namespace dxvk {
         ctx.takeScreenshot("rrSpecularGuide", compacted ? rtOutput.m_primarySpecularAlbedoDLSSRR.image : rtOutput.m_primarySpecularAlbedo.image(Resources::AccessType::Read));
         ctx.takeScreenshot("rrNormalGuide", rtOutput.m_primaryWorldShadingNormalDLSSRR.image(Resources::AccessType::Read));
         ctx.takeScreenshot("rrDepthGuide", rtOutput.m_primaryDepthDLSSRR.image(Resources::AccessType::Read));
-        ctx.takeScreenshot("rrMotionGuide", rtOutput.m_primaryScreenSpaceMotionVector.image);
+        const auto& motion = rtOutput.m_raytraceArgs.waterOpticsMode
+          ? rtOutput.m_rayReconstructionPrimaryMotion
+          : rtOutput.m_primaryScreenSpaceMotionVector;
+        ctx.takeScreenshot("rrMotionGuide", motion.image);
         ctx.takeScreenshot("rrSpecularMotionGuide", rtOutput.m_rayReconstructionSpecularMotion.image);
         ctx.takeScreenshot("rrRoughnessGuide", rtOutput.m_primaryPerceptualRoughness.image);
         ctx.takeScreenshot("primaryResolvedDepth", rtOutput.m_primaryDepth.image);
@@ -111,6 +114,7 @@ namespace dxvk {
       .debugView = args.debugView,
       .debugKnob = args.debugKnob,
       .frameIdx = args.frameIdx,
+      .useOpticalGuides = args.waterOpticsMode != 0,
       .sparseRenderingArgs = args.sparseRenderingArgs,
     }, {
       .resetHistory = ctx.m_resetHistory,

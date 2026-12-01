@@ -80,7 +80,8 @@ namespace dxvk {
       DxvkBarrierSet& barriers,
       DlssNeuralRenderingFrame frame,
       bool resetHistory,
-      bool useRayReconstructionGuides) {
+      bool useRayReconstructionGuides,
+      bool useOpticalGuides) {
     ScopedGpuProfileZone(ctx, "DlssNeuralRendering");
     ctx->setFramePassStage(RtxFramePassStage::DLSSNR);
 
@@ -103,7 +104,9 @@ namespace dxvk {
       return false;
     }
 
-    const Resources::Resource* pMotionVectorInput = &frame.get<&RaytracingFrame::m_primaryScreenSpaceMotionVector>();
+    const Resources::Resource* pMotionVectorInput = useOpticalGuides
+      ? &frame.get<&RaytracingFrame::m_rayReconstructionPrimaryMotion>()
+      : &frame.get<&RaytracingFrame::m_primaryScreenSpaceMotionVector>();
     const Resources::Resource* pDepthInput = useRayReconstructionGuides
       ? &frame.get<&RaytracingFrame::m_primaryDepthDLSSRR>().resource(Resources::AccessType::Read)
       : &frame.get<&RaytracingFrame::m_primaryDepth>();

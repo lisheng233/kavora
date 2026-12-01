@@ -250,6 +250,36 @@ void polymorphicSurfaceMaterialInteractionCalcSample<DiffuseDirections : IOpaque
   }
 }
 
+WaterLobeProposal waterCelestialProposal(TranslucentSurfaceMaterialInteraction material, float3 view)
+{
+  WaterLobeProposal proposal = {};
+  if (cb.volumeArgs.air.enable)
+  {
+    const float3 mirror = reflect(-normalize(view), normalize(float3(material.shadingNormal)));
+    [unroll]
+    for (uint index = 0; index < 2; ++index)
+    {
+      let light = cb.volumeArgs.air.lights[index];
+      if (light.angularRadius > 0.0f && any(light.irradiance > 0.0f))
+      {
+        // Select the proposal by overlap in direction space. The visible
+        // normal proposal continues to cover the rest of the distribution.
+        const float extent = light.angularRadius + 2.0f * material.waterReflectionFootprint;
+        const float3 delta = mirror - light.directionToLight;
+        const float probability = 0.5f * saturate(1.0f - dot(delta, delta) / (extent * extent));
+        if (probability > proposal.probability)
+        {
+          proposal.direction = light.directionToLight;
+          const float sine = sin(light.angularRadius * 0.5f);
+          proposal.solidAngleOverTwoPi = 2.0f * sine * sine;
+          proposal.probability = probability;
+        }
+      }
+    }
+  }
+  return proposal;
+}
+
 void polymorphicSurfaceMaterialInteractionCalcPSRSample(
   PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction,
   inout RNG randomState,
@@ -290,10 +320,13 @@ void polymorphicSurfaceMaterialInteractionCalcPSRSample(
     };
     const bool sampleWaterLobe = translucentPsrUsesWaterLobe(translucentSurfaceMaterialInteraction,
       boundary, cb.screenSpacePixelSpreadHalfAngle);
-    const float2 waterSample = sampleWaterLobe ? sampleBsdfDirection(randomState, false, 0) : float2(0);
+    const float2 waterSample = sampleWaterLobe ? min(sampleBsdfDirection(randomState, false, 0), 0.99999994f) : float2(0);
+    const WaterLobeProposal waterProposal = sampleWaterLobe
+      ? waterCelestialProposal(translucentSurfaceMaterialInteraction, minimalRayInteraction.viewDirection)
+      : WaterLobeProposal(0.0f, 0.0f, 0.0f);
 
     translucentSurfaceMaterialInteractionCalcPSRSample(
-      translucentSurfaceMaterialInteraction, random, sampleWaterLobe, waterSample, minimalRayInteraction.viewDirection,
+      translucentSurfaceMaterialInteraction, random, sampleWaterLobe, waterSample, waterProposal, minimalRayInteraction.viewDirection,
       boundary, waterMediumIndex, translucentLobeSampling(cb), history,
       surfaceMaterialInteractionReflectionPSRSample, surfaceMaterialInteractionTransmissionPSRSample,
       diffuseLayerWeight, reflectionSelectedIntegrationSurface, selectedIntegrationSurfacePdf,

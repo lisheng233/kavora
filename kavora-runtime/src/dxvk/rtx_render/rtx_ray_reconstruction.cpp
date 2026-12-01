@@ -175,7 +175,7 @@ namespace dxvk {
     const auto& reflectionGuide = resources.get<&RaytracingFrame::m_rayReconstructionReflectionGuide>();
     const auto& reflectionMotion = resources.get<&RaytracingFrame::m_rayReconstructionSpecularMotion>();
     auto depthInput = &resources.get<&RaytracingFrame::m_primaryDepthDLSSRR>().resource(Resources::AccessType::ReadWrite);
-    const bool resolveOpticalGuides = reflectionGuide.isValid() && sceneManager.hasSimulatedWater();
+    const bool resolveOpticalGuides = frameConstants.useOpticalGuides;
     
     // The compacted GBuffer's albedo sources are compacted, so DLSS-RR reads the dense copies instead.
     const bool compactedGBuffer = frameConstants.sparseRenderingArgs.mode != SparseRenderingMode::Off;
