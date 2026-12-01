@@ -136,7 +136,7 @@ void main(uint2 column : SV_DispatchThreadID)
 
   VolumeArgs volume = cb.volumeArgs;
   volume.clouds.enable = 0;
-  const AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, cameraRay.origin,
+  const AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, cameraRay.origin,
     cameraRay.direction, sky ? floatMax : scene.y, 0, 0, u);
   integrateHazeColumn(column, ray, scene, sky, volume);
 }

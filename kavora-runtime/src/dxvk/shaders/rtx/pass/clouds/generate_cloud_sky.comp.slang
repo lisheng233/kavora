@@ -30,20 +30,20 @@ void main(uint2 pixel : SV_DispatchThreadID)
   const VolumeArgs volume = cb.volumeArgs;
   const float3 direction = cloudSkyDirection((float2(pixel) + 0.5f) / float2(extent), volume.clouds.up);
   const float3 origin = cameraGetWorldPosition(cb.camera);
-  const AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(volume, CloudPhaseSampler, origin, direction,
+  const AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(volume, origin, direction,
     floatMax, 0, kCloudSkyTexelAngle, volumeLightingSampleOffset(pixel, cb.frameIdx));
   const float split = cloudSkyTailStart(volume, origin, direction);
-  const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(volume.clouds) : float3(0);
+  const CloudRayLighting cloudLight = sceneCloudRayLighting(volume.clouds, direction, ray.firstCloud < ray.endpoint);
   const CloudLightingCache lighting = sceneCloudLightingCache();
   const AirTables air = sceneAirTables(volume.air, CloudAirSampler);
   const AtmosphereSegment tail = integrateAtmosphereRange<ClearAtmosphereFog, ClearFogRadiance, SceneAirVisibility>(volume, {},
-    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, split, floatMax, ambient, air);
+    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, split, floatMax, cloudLight, air);
   CloudSky[uint3(pixel, kCloudSkyTailRadianceLayer)] = float4(tail.radiance, tail.cloudMoments.y);
   CloudSky[uint3(pixel, kCloudSkyTailTransmittanceLayer)] = float4(tail.transmittance, tail.cloudMoments.x);
   // The sky bank samples this layer every frame, including clear skies and
   // underwater transport when camera fog and Ray Reconstruction are off.
   const AtmosphereSegment near = integrateAtmosphereRange<ClearAtmosphereFog, ClearFogRadiance, SceneAirVisibility>(volume, {},
-    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, split, ambient, air);
+    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, split, cloudLight, air);
   const float3 boundary = sampleIndirectEnvironmentRadiance(direction, CloudSkyProbe, CloudAirSampler);
   const float3 radiance = applySkyTransfer(near.radiance, near.transmittance,
     applySkyTransfer(tail.radiance, tail.transmittance, boundary));

@@ -484,6 +484,12 @@ public struct CloudRayPhase
   public CloudNeuralAngle skyAngle;
 };
 
+public struct CloudRayLighting
+{
+  public CloudRayPhase phase;
+  public float3 ambient;
+};
+
 public CloudRayPhase createCloudRayPhase(CloudArgs args, float3 direction, Sampler2D<float> phaseTable)
 {
   CloudRayPhase result = {};

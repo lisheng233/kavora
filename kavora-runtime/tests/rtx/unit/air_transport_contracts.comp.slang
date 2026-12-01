@@ -23,7 +23,6 @@ SamplerState.Handle TableSampler;
 Sampler2DArray<float4>.Handle Weather;
 Sampler3D<float4>.Handle Volume;
 Sampler3D<float2>.Handle Chroma;
-Sampler2D<float>.Handle Phase;
 float3 MediumExtinction;
 float3 DiffuseBoundary;
 uint Count;
@@ -121,18 +120,18 @@ void probeTransport<Visibility : IAirLightVisibility>(uint index)
   volume.air = Air;
   const AirTables tables = { Texture2D<float4>(Transmission), Texture2D<float4>(Scattering), SamplerState(TableSampler), DiffuseBoundary };
   const float end = Origins[index].w;
-  const AtmosphereRay ray = createAtmosphereRay<NoFog>(volume, Sampler2D<float>(Phase), Origins[index].xyz, Directions[index].xyz, end);
+  const AtmosphereRay ray = createAtmosphereRay<NoFog>(volume, Origins[index].xyz, Directions[index].xyz, end);
   const float split = end * Directions[index].w;
   const CloudLightingCache noCloudLighting = { Sampler3D<float2>(Chroma), Sampler3D<float4>(Volume) };
   const AtmosphereSegment full = integrateAtmosphereRange<NoFog, Visibility>(volume, Sampler3D<float4>(Volume),
     Sampler2DArray<float4>(Weather), Sampler3D<float4>(Volume), Sampler3D<float4>(Volume),
-    noCloudLighting, ray, 0, end, 0, tables);
+    noCloudLighting, ray, 0, end, {}, tables);
   const AtmosphereSegment first = integrateAtmosphereRange<NoFog, Visibility>(volume, Sampler3D<float4>(Volume),
     Sampler2DArray<float4>(Weather), Sampler3D<float4>(Volume), Sampler3D<float4>(Volume),
-    noCloudLighting, ray, 0, split, 0, tables);
+    noCloudLighting, ray, 0, split, {}, tables);
   const AtmosphereSegment second = integrateAtmosphereRange<NoFog, Visibility>(volume, Sampler3D<float4>(Volume),
     Sampler2DArray<float4>(Weather), Sampler3D<float4>(Volume), Sampler3D<float4>(Volume),
-    noCloudLighting, ray, split, end, 0, tables);
+    noCloudLighting, ray, split, end, {}, tables);
   const AtmosphereSegment composed = composeAtmosphereSegments(first, second);
   Results[index * 5 + 0] = float4(full.radiance, 0);
   Results[index * 5 + 1] = float4(full.transmittance, 0);

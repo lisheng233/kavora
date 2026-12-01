@@ -37,7 +37,7 @@ bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float coneRa
 {
   begin = 0;
   tail = {};
-  if (!ray.hasCloud && !volume.air.enable)
+  if (ray.firstCloud >= ray.endpoint && !volume.air.enable)
   {
     return false;
   }
@@ -98,39 +98,30 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
   const VolumeArgs volume = cb.volumeArgs;
   const uint2 lightingPixel = CameraRadiance ? cameraPixel : getDispatchRaysIndex().xy;
   const float lightingOffset = volumeLightingSampleOffset(lightingPixel, cb.frameIdx);
-  AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, CloudPhaseSampler, origin, direction,
+  AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, origin, direction,
     distance, volumeHint, cloudAngularFootprint, lightingOffset);
-  if (sky.valid() && ray.hasCloud)
-  {
-    float firstCloud = floatMax;
-    [unroll]
-    for (uint i = 0; i < 4; i++)
-    {
-      if (ray.cloudIntervals[i].y > ray.cloudIntervals[i].x)
-      {
-        firstCloud = min(firstCloud, ray.cloudIntervals[i].x);
-      }
-    }
-    // Local density has an isotropic filter. Only its narrowest guaranteed width
-    // is supported at every cloud sample along this water ray.
-    ray.cloudAngularFootprint = max(ray.cloudAngularFootprint, sky.inscribedAngularDiameter(firstCloud));
-  }
-  const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(volume.clouds) : float3(0);
   float cachedBegin;
   AtmosphereSegment tail;
   const bool useTail = findSharedAtmosphereTail(volume, ray, cloudAngularFootprint, sky, skySampler, cachedBegin, tail);
   const float end = useTail ? cachedBegin : distance;
+  const bool localCloud = ray.firstCloud < end;
+  if (localCloud && sky.valid())
+  {
+    // The inscribed diameter is supported at every local sample of this optical footprint.
+    ray.cloudAngularFootprint = max(ray.cloudAngularFootprint, sky.inscribedAngularDiameter(ray.firstCloud));
+  }
+  const CloudRayLighting cloudLight = sceneCloudRayLighting(volume.clouds, direction, localCloud);
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
   const CloudLightingCache lighting = sceneCloudLightingCache();
   const bool sampled = CameraRadiance && cb.enableDLSSRR && !volume.clouds.referenceViewScattering;
-  const float scatteringQuantile = sampled && ray.hasCloud ? cloudScatteringQuantile(cameraPixel, cb.frameIdx) : 0.0f;
+  const float scatteringQuantile = sampled && localCloud ? cloudScatteringQuantile(cameraPixel, cb.frameIdx) : 0.0f;
   const NeuralFogRadiance fog = NeuralFogRadiance(VolumeFilteredRadiance);
   typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true>;
   const float4 fogPhase = projectFogPhase(volume.volumetricFogAnisotropy, direction);
   const float3 exteriorFog = ray.fogInterval.y > ray.fogInterval.x ? evaluateFogSky(fogPhase) : float3(0);
   AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, CameraRadiance>(volume,
     Haze(fog, volume, ray, distance, air, exteriorFog),
-    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, end, ambient, air,
+    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, end, cloudLight, air,
     fogScattering, sampled, scatteringQuantile);
   if (!DeferFog && any(fogScattering.weight > 0))
   {

@@ -3,6 +3,19 @@
 #pragma once
 
 import "rtx/algorithm/cloud_lighting_cache.slang";
+import "rtx/algorithm/clouds.slang";
+
+CloudRayLighting sceneCloudRayLighting(CloudArgs clouds, float3 direction, bool intersectsCloud)
+{
+  CloudRayLighting result = {};
+  if (intersectsCloud)
+  {
+    result.phase = createCloudRayPhase(clouds, direction, CloudPhaseSampler);
+    // The diffuse cloud source is the upper-hemisphere radiance integral divided by 4 pi.
+    result.ambient = CloudAmbientInput.Load(int3(0, 0, 0)).rgb;
+  }
+  return result;
+}
 
 CloudLightingCache sceneCloudLightingCache()
 {

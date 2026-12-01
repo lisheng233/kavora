@@ -44,16 +44,6 @@ float3 sampleEnvironmentRadiance(DomeLightArgs dome, float brightness, SamplerCu
   return brightness * probe.SampleLevel(direction, 0);
 }
 
-// The diffuse cloud source is the upper-hemisphere radiance integral divided by 4 pi.
-float3 sampleCloudAmbientRadiance(CloudArgs clouds)
-{
-  if (!clouds.enable)
-  {
-    return 0;
-  }
-  return CloudAmbientInput.Load(int3(0, 0, 0)).rgb;
-}
-
 float3 sampleIndirectEnvironmentRadiance(float3 direction, SamplerCube<float3> probe, SamplerState sampler)
 {
   // World-space transport has already composed any cached sky tail for this ray.

@@ -142,8 +142,7 @@ public struct AtmosphereRay
   public CloudDensityPhase cloudDensityPhase;
   public float lightingSampleOffset;
   public AirRayPhase airPhase;
-  public CloudRayPhase cloudPhase;
-  public bool hasCloud;
+  public float firstCloud;
 };
 
 public AtmosphereSegment emptyAtmosphereSegment()
@@ -165,13 +164,14 @@ public AtmosphereSegment composeAtmosphereSegments(AtmosphereSegment first, Atmo
 }
 
 public AtmosphereRay createAtmosphereRay<Fog : IAtmosphereFog>(VolumeArgs args,
-  Sampler2D<float> cloudPhaseTable, float3 origin, float3 direction, float endpoint = floatMax,
+  float3 origin, float3 direction, float endpoint = floatMax,
   uint volumeHint = 0, float cloudAngularFootprint = 0, float lightingSampleOffset = 0.5f)
 {
   AtmosphereRay ray = {};
   ray.origin = origin;
   ray.direction = direction;
   ray.endpoint = endpoint;
+  ray.firstCloud = floatMax;
   ray.volumeHint = volumeHint;
   ray.cloudAngularFootprint = max(args.clouds.viewAngularFootprint, cloudAngularFootprint);
   ray.lightingSampleOffset = lightingSampleOffset;
@@ -189,7 +189,8 @@ public AtmosphereRay createAtmosphereRay<Fog : IAtmosphereFog>(VolumeArgs args,
       const float4 clouds = cloudLayerIntervals(args.clouds, origin, direction, cloudEnd, layer);
       ray.cloudIntervals[layer * 2] = clouds.xy;
       ray.cloudIntervals[layer * 2 + 1] = clouds.zw;
-      ray.hasCloud = ray.hasCloud || min(clouds.y, endpoint) > clouds.x || min(clouds.w, endpoint) > clouds.z;
+      if (clouds.y > clouds.x) ray.firstCloud = min(ray.firstCloud, clouds.x);
+      if (clouds.w > clouds.z) ray.firstCloud = min(ray.firstCloud, clouds.z);
     }
   }
   if (!hasFog)
@@ -199,14 +200,9 @@ public AtmosphereRay createAtmosphereRay<Fog : IAtmosphereFog>(VolumeArgs args,
 
   ray.fogInterval = fog;
   ray.airPhase = {};
-  ray.cloudPhase = {};
   if (ray.airInterval.y > ray.airInterval.x)
   {
     ray.airPhase = createAirRayPhase(args.air, direction);
-  }
-  if (ray.hasCloud)
-  {
-    ray.cloudPhase = createCloudRayPhase(args.clouds, direction, cloudPhaseTable);
   }
   return ray;
 }
@@ -718,7 +714,7 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
 public AtmosphereSegment integrateAtmosphereWithHaze<Haze : IAtmosphereHaze, let CanSampleCloudScattering : bool>(
   VolumeArgs args, Haze haze,
   Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, CloudLightingCache cloudLighting,
-  AtmosphereRay ray, float rangeBegin, float rangeEnd, float3 cloudAmbient, AirTables airTables,
+  AtmosphereRay ray, float rangeBegin, float rangeEnd, CloudRayLighting lighting, AirTables airTables,
   out FogScatterSample fogScattering,
   bool sampleCloudScattering = false, float scatteringQuantile = 0)
 {
@@ -734,7 +730,7 @@ public AtmosphereSegment integrateAtmosphereWithHaze<Haze : IAtmosphereHaze, let
   {
     uint nearest = 4;
     float nearestStart = rangeEnd;
-    if (ray.hasCloud)
+    if (ray.firstCloud < rangeEnd)
     {
       [unroll]
       for (uint i = 0; i < 4; i++)
@@ -757,8 +753,8 @@ public AtmosphereSegment integrateAtmosphereWithHaze<Haze : IAtmosphereHaze, let
       nextCloudStart = end;
       const uint layer = nearest / 2;
       CloudViewTransfer<CanSampleCloudScattering> cloud = CloudViewTransfer<CanSampleCloudScattering>(args.clouds, layer,
-        float2(nearestStart, end), cloudAmbient,
-        cloudLighting, ray.cloudPhase, weather, base, detail, scatteringQuantile + float(nearest) * 0.472135955f,
+        float2(nearestStart, end), lighting.ambient,
+        cloudLighting, lighting.phase, weather, base, detail, scatteringQuantile + float(nearest) * 0.472135955f,
         sampleCloudScattering);
       marchCloudView(args.clouds, ray.origin, ray.direction, layer, interval, float2(nearestStart, end),
         ray.cloudAngularFootprint, weather, base, detail, cloud, ray.cloudDensityPhase);
@@ -787,30 +783,30 @@ public AtmosphereSegment integrateAtmosphereWithHaze<Haze : IAtmosphereHaze, let
 public AtmosphereSegment integrateAtmosphereWithHaze<Haze : IAtmosphereHaze, let CanSampleCloudScattering : bool>(
   VolumeArgs args, Haze haze,
   Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, CloudLightingCache cloudLighting,
-  AtmosphereRay ray, float rangeBegin, float rangeEnd, float3 cloudAmbient, AirTables airTables,
+  AtmosphereRay ray, float rangeBegin, float rangeEnd, CloudRayLighting lighting, AirTables airTables,
   bool sampleCloudScattering = false, float scatteringQuantile = 0)
 {
   FogScatterSample unused;
   return integrateAtmosphereWithHaze<Haze, CanSampleCloudScattering>(args, haze,
-    weather, base, detail, cloudLighting, ray, rangeBegin, rangeEnd, cloudAmbient, airTables,
+    weather, base, detail, cloudLighting, ray, rangeBegin, rangeEnd, lighting, airTables,
     unused, sampleCloudScattering, scatteringQuantile);
 }
 
 public AtmosphereSegment integrateAtmosphereRange<Fog : IAtmosphereFog, FogRadiance : IAtmosphereFogRadiance, Visibility : IAirLightVisibility>(VolumeArgs args,
   FogRadiance fogRadiance,
   Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, CloudLightingCache cloudLighting,
-  AtmosphereRay ray, float rangeBegin, float rangeEnd, float3 cloudAmbient, AirTables airTables)
+  AtmosphereRay ray, float rangeBegin, float rangeEnd, CloudRayLighting lighting, AirTables airTables)
 {
   return integrateAtmosphereWithHaze<IntegratedAtmosphereHaze<Fog, FogRadiance, Visibility>, false>(
     args, IntegratedAtmosphereHaze<Fog, FogRadiance, Visibility>(fogRadiance, args, ray, ray.endpoint, airTables),
-    weather, base, detail, cloudLighting, ray, rangeBegin, rangeEnd, cloudAmbient, airTables);
+    weather, base, detail, cloudLighting, ray, rangeBegin, rangeEnd, lighting, airTables);
 }
 
 public AtmosphereSegment integrateAtmosphereRange<Fog : IAtmosphereFog, Visibility : IAirLightVisibility>(VolumeArgs args,
   Sampler3D<float4> radiance,
   Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, CloudLightingCache cloudLighting,
-  AtmosphereRay ray, float rangeBegin, float rangeEnd, float3 cloudAmbient, AirTables airTables)
+  AtmosphereRay ray, float rangeBegin, float rangeEnd, CloudRayLighting lighting, AirTables airTables)
 {
   return integrateAtmosphereRange<Fog, NeuralFogRadiance, Visibility>(args, NeuralFogRadiance(radiance),
-    weather, base, detail, cloudLighting, ray, rangeBegin, rangeEnd, cloudAmbient, airTables);
+    weather, base, detail, cloudLighting, ray, rangeBegin, rangeEnd, lighting, airTables);
 }

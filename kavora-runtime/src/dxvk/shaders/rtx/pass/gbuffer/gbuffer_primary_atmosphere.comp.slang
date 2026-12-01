@@ -51,9 +51,10 @@ void main(uint2 invocation : SV_DispatchThreadID)
   }
 
   const Ray cameraRay = rayCreatePrimaryFromPixel(cb.camera, pixel);
-  AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(cb.volumeArgs, CloudPhaseSampler,
+  AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(cb.volumeArgs,
     cameraRay.origin, cameraRay.direction, endpoint);
-  if (cb.enableDLSSRR && ray.hasCloud && endpoint == floatMax && cb.domeLightArgs.active)
+  const bool hasCloud = ray.firstCloud < endpoint;
+  if (cb.enableDLSSRR && hasCloud && endpoint == floatMax && cb.domeLightArgs.active)
   {
     const float phaseWeight = min(cloudBackgroundPhaseWeight(cb.domeLightArgs.projectedBackgrounds[0],
       ray.direction, ray.cloudAngularFootprint), cloudBackgroundPhaseWeight(cb.domeLightArgs.projectedBackgrounds[1],
@@ -63,13 +64,13 @@ void main(uint2 invocation : SV_DispatchThreadID)
     ray.cloudDensityPhase = cloudCameraDensityPhase(cloudNoiseHash(uint3(pixel, 0), kCloudNoiseSeed),
       cb.frameIdx, phaseWeight);
   }
-  const float3 ambient = ray.hasCloud ? sampleCloudAmbientRadiance(cb.volumeArgs.clouds) : float3(0);
+  const CloudRayLighting cloudLight = sceneCloudRayLighting(cb.volumeArgs.clouds, cameraRay.direction, hasCloud);
   const AirTables air = sceneAirTables(cb.volumeArgs.air, LinearWrapSampler);
   const CloudLightingCache light = sceneCloudLightingCache();
   const bool sampled = cb.enableDLSSRR && !cb.volumeArgs.clouds.referenceViewScattering;
-  const float scatteringQuantile = sampled && ray.hasCloud ? cloudScatteringQuantile(pixel, cb.frameIdx) : 0.0f;
+  const float scatteringQuantile = sampled && hasCloud ? cloudScatteringQuantile(pixel, cb.frameIdx) : 0.0f;
   const AtmosphereSegment transfer = integrateAtmosphereWithHaze<CachedAtmosphereHaze, true>(cb.volumeArgs, haze,
-    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, light, ray, 0, endpoint, ambient, air,
+    CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, light, ray, 0, endpoint, cloudLight, air,
     sampled, scatteringQuantile);
   storePrimaryAtmosphere(pixel, transfer);
 }
