@@ -199,6 +199,9 @@ bool solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing, WaterOpticalEn
   {
     return false;
   }
+  // An unbounded sky signal integrates the whole lobe at this pixel. Its
+  // reference direction follows the filtered normal across frames.
+  const float3 previousTarget = distant && sampledLobe ? predicted : endpoint.previousTarget;
   const float3 eye = cameraGetPreviousWorldPosition(cb.camera);
   const float4 clip = mul(cb.camera.prevWorldToProjectionJittered, float4(current - eye, 0.0f));
   if (clip.w <= 0.0f)
@@ -209,7 +212,7 @@ bool solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing, WaterOpticalEn
   float2 error;
   uint4 endpoints;
   float targetDistance;
-  if (!waterOpticalResidual(center, water.y, eye, endpoint.previousTarget, distant, transmission, eta, error, endpoints, targetDistance))
+  if (!waterOpticalResidual(center, water.y, eye, previousTarget, distant, transmission, eta, error, endpoints, targetDistance))
   {
     return false;
   }
@@ -219,8 +222,8 @@ bool solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing, WaterOpticalEn
     float2 dx, dy;
     uint4 ignoredEndpoints;
     float ignoredDistance;
-    if (!waterOpticalResidual(center + float2(1, 0), water.y, eye, endpoint.previousTarget, distant, transmission, eta, dx, ignoredEndpoints, ignoredDistance) ||
-        !waterOpticalResidual(center + float2(0, 1), water.y, eye, endpoint.previousTarget, distant, transmission, eta, dy, ignoredEndpoints, ignoredDistance))
+    if (!waterOpticalResidual(center + float2(1, 0), water.y, eye, previousTarget, distant, transmission, eta, dx, ignoredEndpoints, ignoredDistance) ||
+        !waterOpticalResidual(center + float2(0, 1), water.y, eye, previousTarget, distant, transmission, eta, dy, ignoredEndpoints, ignoredDistance))
     {
       return false;
     }
@@ -232,7 +235,7 @@ bool solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing, WaterOpticalEn
       return false;
     }
     center -= float2(error.x * dy.y - error.y * dy.x, dx.x * error.y - dx.y * error.x) / determinant;
-    if (!waterOpticalResidual(center, water.y, eye, endpoint.previousTarget, distant, transmission, eta, error, endpoints, targetDistance))
+    if (!waterOpticalResidual(center, water.y, eye, previousTarget, distant, transmission, eta, error, endpoints, targetDistance))
     {
       return false;
     }
