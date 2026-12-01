@@ -54,15 +54,22 @@ uint2 samplingTilePixel(uint morton)
     ((morton >> 1) & 1u) | ((morton >> 2) & 2u));
 }
 
-bool selectStratifiedPixel(uint2 tileOrigin, uint2 extent, uint baseLevel, uint pixelLevel)
+bool selectStratifiedPixel(uint2 tileOrigin, uint2 extent, uint baseLevel, uint pixelLevel, uint noiseRank)
 {
   const uint rows = min(ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT, extent.y - tileOrigin.y);
+  const uint columns = min(ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH, extent.x - tileOrigin.x);
   const uint precedingPixels = tileOrigin.y * extent.x + tileOrigin.x * rows;
   const uint phase = uintHash(cb.frameIdx ^ 0x6a1208ebu) % 255u;
-  const uint before = (precedingPixels % 255u) * baseLevel + WavePrefixSum(pixelLevel) + phase;
-  // All tiles share the same systematic grid. The total will be either the
-  // floor or ceiling of the same frame budget, and each interval has its encoded probability.
-  return before % 255u + pixelLevel >= 255u;
+  const uint tilePhase = ((precedingPixels % 255u) * baseLevel + phase) % 255u;
+  const uint remainder = (rows * columns * baseLevel) % 255u;
+  const uint split = 255u - remainder;
+  // Rotate the phase inside its fixed-count interval. This preserves the
+  // frame budget and the marginal probabilities while decorrelating tiles.
+  const bool extraSample = tilePhase >= split;
+  const uint start = extraSample ? split : 0u;
+  const uint size = extraSample ? remainder : split;
+  const uint localPhase = start + (tilePhase - start + noiseRank) % size;
+  return (localPhase + WavePrefixSum(pixelLevel)) % 255u + pixelLevel >= 255u;
 }
 
 // Input-Outputs
@@ -87,7 +94,8 @@ void main(uint3 groupId : SV_GroupID)
   const uint lane = WaveGetLaneIndex();
   const uint2 tileOrigin = groupId.xy * uint2(ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH, ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT);
   // The frame's blue-noise layer decorrelates each tile's Morton ordering.
-  const uint scramble = adaptive ? quantizeSamplingRate(BlueNoise.Load(int4(groupId.xy & 127u, cb.frameIdx & 63u, 0)).r) >> 3u : 0u;
+  const uint noiseRank = adaptive ? quantizeSamplingRate(BlueNoise.Load(int4(groupId.xy & 127u, cb.frameIdx & 63u, 0)).r) : 0u;
+  const uint scramble = noiseRank >> 3u;
   const uint2 local = samplingTilePixel(lane ^ scramble);
   const uint2 pixelCoordinate = tileOrigin + local;
   const bool inBounds = all(pixelCoordinate < cb.camera.resolution);
@@ -115,7 +123,7 @@ void main(uint3 groupId : SV_GroupID)
 
   // Use the same quantized level for the mask and for the R8 radiance compensation input.
   const float quantizedRate = dequantizeSamplingRate(level);
-  const bool active = adaptive ? selectStratifiedPixel(tileOrigin, cb.camera.resolution, baseLevel, level)
+  const bool active = adaptive ? selectStratifiedPixel(tileOrigin, cb.camera.resolution, baseLevel, level, noiseRank)
     : inBounds && isActivePixelFromSamplingRate(pixelCoordinate, quantizedRate, args, cb.frameIdx);
   const uint ballot = WaveActiveBallot(active).x;
   if (lane < 4u)
