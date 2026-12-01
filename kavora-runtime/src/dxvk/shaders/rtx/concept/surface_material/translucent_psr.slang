@@ -27,6 +27,8 @@ import "rtx/concept/surface_material/translucent_interface_optics.slang";
 import "rtx/concept/surface_material/translucent_bsdf.slang";
 import "rtx/utility/material_optics.slang";
 import "rtx/utility/quaternion.slang";
+import "rtx/utility/ggx_sampling.slang";
+import "rtx/utility/orthonormal_basis.slang";
 
 #include "rtx/utility/shared_constants.h"
 
@@ -37,6 +39,32 @@ public struct TranslucentPsrHistory
   public float reflectionNormalDetailThreshold;
   public float transmissionNormalDetailThreshold;
 };
+
+public bool translucentPsrUsesWaterLobe(TranslucentSurfaceMaterialInteraction material, TranslucentInterface boundary,
+  float pixelSpread)
+{
+  return (material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER) &&
+    !(material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_USE_DIFFUSE_LAYER) &&
+    !boundary.thin && material.waterReflectionFootprint > pixelSpread;
+}
+
+float waterSmithLambda(float cosine, float roughness)
+{
+  const float cosineSquared = cosine * cosine;
+  return 0.5f * (sqrt(1.0f + roughness * roughness * max(0.0f, 1.0f - cosineSquared) /
+    max(cosineSquared, 1e-10f)) - 1.0f);
+}
+
+void maskWaterPsrSample(float3 hemisphere, float viewLambda, float roughness, inout SurfaceMaterialInteractionPSRSample sample)
+{
+  if (sample.performPSR)
+  {
+    const float cosine = dot(hemisphere, sample.inputDirection);
+    // The visible-normal PDF cancels D and the incident Smith term.
+    sample.attenuation *= cosine > 0.0f
+      ? (1.0f + viewLambda) / (1.0f + viewLambda + waterSmithLambda(cosine, roughness)) : 0.0f;
+  }
+}
 
 [ForceInline]
 bool alternateDisocclusionThreshold(TranslucentSurfaceMaterialInteraction material, TranslucentPsrHistory history,
@@ -398,7 +426,7 @@ SurfaceMaterialInteractionPSRSample translucentSurfaceMaterialInteractionCalcPSR
 [ForceInline]
 public void translucentSurfaceMaterialInteractionCalcPSRSample(
   TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteraction,
-  float random,
+  float random, bool sampleWaterLobe, float2 waterSample,
   float3 viewDirection,
   TranslucentInterface boundary, uint waterMediumMaterialIndex, TranslucentLobeSampling sampling, TranslucentPsrHistory history,
   inout SurfaceMaterialInteractionPSRSample surfaceMaterialInteractionReflectionPSRSample,
@@ -408,6 +436,19 @@ public void translucentSurfaceMaterialInteractionCalcPSRSample(
   inout float selectedIntegrationSurfacePdf,
   inout uint medium, inout bool penetrateSurface)
 {
+  const float3 meanNormal = normalize(float3(translucentSurfaceMaterialInteraction.shadingNormal));
+  const float3 view = normalize(viewDirection);
+  // The slope statistic is twice the per-axis standard deviation, expressed
+  // as a reflection angle. Match the median radius of its Gaussian slopes.
+  const float waterRoughness = 0.588705011f * translucentSurfaceMaterialInteraction.waterReflectionFootprint;
+  if (sampleWaterLobe && dot(meanNormal, view) > 0.0f)
+  {
+    float3 tangent, bitangent;
+    orthonormalBasis(meanNormal, tangent, bitangent);
+    const float3 localView = float3(dot(view, tangent), dot(view, bitangent), dot(view, meanNormal));
+    const float3 facet = calcGGXVisibleNormalDistributionSphericalCapSample(waterRoughness.xx, localView, waterSample);
+    translucentSurfaceMaterialInteraction.shadingNormal = tangent * facet.x + bitangent * facet.y + meanNormal * facet.z;
+  }
 
   // Calculate shared diffuse layer weight contribution
 
@@ -436,6 +477,13 @@ public void translucentSurfaceMaterialInteractionCalcPSRSample(
 
   surfaceMaterialInteractionTransmissionPSRSample = translucentSurfaceMaterialInteractionCalcPSRTransmissionSample(
     translucentSurfaceMaterialInteraction, viewDirection, diffuseLayerWeight, boundary, waterMediumMaterialIndex, history, medium, penetrateSurface);
+
+  if (sampleWaterLobe)
+  {
+    const float viewLambda = waterSmithLambda(dot(meanNormal, view), waterRoughness);
+    maskWaterPsrSample(meanNormal, viewLambda, waterRoughness, surfaceMaterialInteractionReflectionPSRSample);
+    maskWaterPsrSample(-meanNormal, viewLambda, waterRoughness, surfaceMaterialInteractionTransmissionPSRSample);
+  }
 
   // Determine which PSR surface should be selected for integration and the probability of this choice
   // Note: TIR is handled here in a good way as reflection PSR should be requested and transmission PSR should not be, meaning

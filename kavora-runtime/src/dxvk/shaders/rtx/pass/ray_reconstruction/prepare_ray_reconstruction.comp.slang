@@ -55,13 +55,20 @@ layout(r16ui, binding = RAY_RECONSTRUCTION_SHARED_FLAGS_INPUT)
 Texture2D<uint16_t> SharedFlags;
 
 layout(rgba16f, binding = RAY_RECONSTRUCTION_NORMALS_DLSSRR_INPUT)
-Texture2D<float4> InNormalsDLSSRR;
+RWTexture2D<float4> InNormalsDLSSRR;
 
 layout(r32f, binding = RAY_RECONSTRUCTION_DEPTHS_INPUT)
-Texture2D<float> InDepth;
+RWTexture2D<float> InDepth;
 
 layout(rg16f, binding = RAY_RECONSTRUCTION_MOTION_VECTOR_INPUT)
 Texture2D<float2> InMotionVector;
+
+layout(binding = RAY_RECONSTRUCTION_REFLECTION_GUIDE_INPUT)
+Texture2D<uint4> ReflectionGuide;
+layout(binding = RAY_RECONSTRUCTION_REFLECTION_MOTION_INPUT)
+Texture2D<float2> ReflectionMotion;
+layout(rg16f, binding = RAY_RECONSTRUCTION_RESOLVED_MOTION_OUTPUT)
+RWTexture2D<float2> ResolvedMotion;
 
 // Color fed into DLSS-RR (composite output); used for the input-color debug view.
 layout(binding = RAY_RECONSTRUCTION_INPUT_COLOR_INPUT)
@@ -176,7 +183,7 @@ void writeDebugViewOutputs(uint2 pixelCoordinate)
   switch (cb.debugView)
   {
   case DEBUG_VIEW_RAY_RECONSTRUCTION_PRIMARY_DISOCCLUSION_MASK:
-    if (cb.enableDisocclusionMaskBlur)
+    if (cb.enableDisocclusionMaskBlur || cb.enableOpticalGuide)
     {
       storeInDebugView(pixelCoordinate, DisocclusionMaskOutput[pixelCoordinate]);
     }
@@ -198,7 +205,7 @@ void writeDebugViewOutputs(uint2 pixelCoordinate)
     storeInDebugView(pixelCoordinate, InDepth[pixelCoordinate]);
     break;
   case DEBUG_VIEW_RAY_RECONSTRUCTION_PRIMARY_SCREEN_SPACE_MOTION_VECTOR:
-    storeInDebugView(pixelCoordinate, InMotionVector[pixelCoordinate]);
+    storeInDebugView(pixelCoordinate, cb.enableOpticalGuide ? ResolvedMotion[pixelCoordinate] : InMotionVector[pixelCoordinate]);
     break;
   case DEBUG_VIEW_RAY_RECONSTRUCTION_INPUT_COLOR:
     storeInDebugView(pixelCoordinate, InputColor[pixelCoordinate].rgb);
@@ -207,7 +214,7 @@ void writeDebugViewOutputs(uint2 pixelCoordinate)
     bool isValid = true;
 
     // DEBUG_VIEW_RAY_RECONSTRUCTION_PRIMARY_DISOCCLUSION_MASK
-    if (cb.enableDisocclusionMaskBlur)
+    if (cb.enableDisocclusionMaskBlur || cb.enableOpticalGuide)
     {
       isValid &= isValidValue(DisocclusionMaskOutput[pixelCoordinate]);
     }
@@ -229,7 +236,8 @@ void writeDebugViewOutputs(uint2 pixelCoordinate)
     isValid &= isValidValue(InDepth[pixelCoordinate]);
 
     // DEBUG_VIEW_RAY_RECONSTRUCTION_PRIMARY_SCREEN_SPACE_MOTION_VECTOR
-    isValid &= isValidValue(InMotionVector[pixelCoordinate]);
+    const float2 motion = cb.enableOpticalGuide ? ResolvedMotion[pixelCoordinate] : InMotionVector[pixelCoordinate];
+    isValid &= isValidValue(motion);
 
     // DEBUG_VIEW_RAY_RECONSTRUCTION_INPUT_COLOR
     isValid &= isValidValue(InputColor[pixelCoordinate]);
@@ -255,8 +263,33 @@ void preprocessInputsForRR(uint2 pixelCoordinate)
       unpackSceneAttenuation(SecondaryAttenuation[pixelCoordinate], cb.enableRaytracedRenderTarget));
   }
 
-  // The diffuse guide continues to describe the surface seen through the transmission path.
   PrimarySpecularAlbedo[pixelCoordinate] = vec4(specularGuide, 0.0f);
+}
+
+bool resolveOpticalGuide(uint2 pixel)
+{
+  if (!cb.enableOpticalGuide)
+  {
+    return false;
+  }
+
+  const uint4 guide = ReflectionGuide[pixel];
+  if (asfloat(guide.x) == 0.0f)
+  {
+    ResolvedMotion[pixel] = InMotionVector[pixel];
+    return false;
+  }
+
+  const bool sky = asfloat(guide.x) < 0.0f;
+  const float4 material = unorm4x8ToFloat4x32(guide.w);
+  const float2 motion = ReflectionMotion[pixel];
+  const bool rejected = motion.x < -float(cb.camera.resolution.x);
+  InDepth[pixel] = asfloat(guide.y);
+  InNormalsDLSSRR[pixel] = float4(sky ? float3(0.0f) : snorm2x16ToSphereDirection(guide.z), material.w);
+  PrimaryAlbedo[pixel] = float4(material.xyz, 1.0f);
+  ResolvedMotion[pixel] = motion;
+  DisocclusionMaskOutput[pixel] = rejected ? 10000.0f : 0.0f;
+  return true;
 }
 
 [shader("compute")]
@@ -277,8 +310,17 @@ void main(uint2 threadId : SV_DispatchThreadID)
     preprocessInputsForRR(pixelCoordinate);
   }
 
-  // Reads only the dense disocclusion threshold mix, which every GBuffer pass writes.
-  blurDisocclusionMask(pixelCoordinate);
+  if (!resolveOpticalGuide(pixelCoordinate))
+  {
+    if (cb.enableDisocclusionMaskBlur)
+    {
+      blurDisocclusionMask(pixelCoordinate);
+    }
+    else if (cb.enableOpticalGuide)
+    {
+      DisocclusionMaskOutput[pixelCoordinate] = DisocclusionMask[pixelCoordinate];
+    }
+  }
 
   writeDebugViewOutputs(pixelCoordinate);
 }

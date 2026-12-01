@@ -474,10 +474,9 @@ namespace dxvk {
     return needsRtxdiGradientResources() || DxvkRtxdiRayQuery::enableBestLightSampling();
   }
 
-  // Ray Reconstruction reads the mask only when it is blurred.
-  // When it is not blurred, the compacted GBuffer leaves the mask out, and the surface index it would share stays compacted.
   bool Resources::needsDisocclusionMaskForRR(const uint32_t compactedStorageCapacity) const {
-    return compactedStorageCapacity == 0 || DxvkRayReconstruction::enableDisocclusionMaskBlur();
+    return compactedStorageCapacity == 0 || DxvkRayReconstruction::enableDisocclusionMaskBlur() ||
+      device()->getCommon()->metaRayReconstruction().useRayReconstruction();
   }
 
   bool Resources::needsNrdDenoisingGuideResources() const {
@@ -682,8 +681,14 @@ namespace dxvk {
     auto& specularMotion = m_raytracingOutput.m_rayReconstructionSpecularMotion;
     if (!device()->getCommon()->metaRayReconstruction().useRayReconstruction()) {
       specularMotion = {};
+      m_raytracingOutput.m_rayReconstructionReflectionGuide = {};
+      m_raytracingOutput.m_rayReconstructionPrimaryMotion = {};
     } else if (!specularMotion.isValid() || specularMotion.image->info().extent != m_downscaledExtent) {
       specularMotion = createImageResource(ctx, "DLSS-RR Specular Motion", m_downscaledExtent, VK_FORMAT_R16G16_SFLOAT);
+      m_raytracingOutput.m_rayReconstructionReflectionGuide = createImageResource(ctx, "DLSS-RR Reflection Guide",
+        m_downscaledExtent, VK_FORMAT_R32G32B32A32_UINT);
+      m_raytracingOutput.m_rayReconstructionPrimaryMotion = createImageResource(ctx, "DLSS-RR Primary Motion",
+        m_downscaledExtent, VK_FORMAT_R16G16_SFLOAT);
     }
     // Shares a primary world position the GBuffer writes once the PSR passes have read this scratch back.
     m_raytracingOutput.m_gbufferPSRData[0] = AliasedResource(m_raytracingOutput.getCurrentPrimaryWorldPositionWorldTriangleNormal(), ctx, m_downscaledExtent, VK_FORMAT_R32G32B32A32_SFLOAT, "GBuffer PSR Data 0");
