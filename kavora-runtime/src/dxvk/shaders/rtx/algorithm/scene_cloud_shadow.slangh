@@ -12,9 +12,9 @@ float sceneCloudTransmission(CloudArgs clouds, float3 origin, float3 direction, 
   const float shadowWeight = cloudShadowCoordinates(clouds, origin, direction, distance, lightSlot, uvw);
   if (shadowWeight >= 1.0f)
   {
-    return CloudShadowSampler.SampleLevel(uvw, 0);
+    return CloudShadowSampler.SampleLevel(uvw, 0).y;
   }
   const float integrated = cloudVisibilityTransmittance(clouds, origin, direction, distance,
     CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler);
-  return shadowWeight > 0 ? lerp(integrated, CloudShadowSampler.SampleLevel(uvw, 0), shadowWeight) : integrated;
+  return shadowWeight > 0 ? lerp(integrated, CloudShadowSampler.SampleLevel(uvw, 0).y, shadowWeight) : integrated;
 }

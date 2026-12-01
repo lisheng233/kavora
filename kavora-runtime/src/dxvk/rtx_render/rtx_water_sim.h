@@ -6,7 +6,7 @@
 #include <cmath>
 
 #include "rtx_options.h"
-#include "rtx_resources.h"
+#include "rtx_mipmap.h"
 #include "rtx/pass/water_sim/water_sim_args.h"
 #include "rtx/pass/water_sim/water_surface_args.h"
 
@@ -52,17 +52,10 @@ namespace dxvk {
     void prepareRings(RtxContext* ctx, float time, float strength);
     void prepareImpacts(RtxContext* ctx, ivec2 origin, float delta, uint32_t effects);
 
-    struct WaveTexture : Resources::Resource {
-      Rc<DxvkImageView> baseLevel;
-      void create(RtxContext* ctx, const char* name, uint32_t resolution, VkFormat format,
-                  uint32_t layers = 1);
-      void filter(RtxContext* ctx) const;
-    };
-
-    std::array<WaveTexture, 2> m_state;
-    std::array<WaveTexture, 2> m_impacts;
-    WaveTexture m_wind;
-    WaveTexture m_rings;
+    std::array<LinearMipChain, 2> m_state;
+    std::array<LinearMipChain, 2> m_impacts;
+    LinearMipChain m_wind;
+    LinearMipChain m_rings;
     std::array<WaterSimImpulse, kWaterSimMaxImpulses> m_impulses{};
     WaterSurfaceArgs m_shaderArgs{};
     Rc<DxvkBuffer> m_impulseBuffer;

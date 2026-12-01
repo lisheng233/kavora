@@ -19,6 +19,7 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+#include <bit>
 #include "rtx_mipmap.h"
 #include "dxvk_device.h"
 #include "dxvk_scoped_annotation.h"
@@ -29,6 +30,29 @@
 #include <rtx_shaders/generate_mipmap.h>
 
 namespace dxvk {
+  void LinearMipChain::create(DxvkContext* ctx, const char* name, uint32_t side, VkFormat format, uint32_t layers) {
+    Rc<DxvkContext> owner(ctx);
+    const VkImageViewType type = layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    static_cast<Resources::Resource&>(*this) = Resources::createImageResource(owner, name,
+      VkExtent3D{ side, side, 1 }, format, layers, VK_IMAGE_TYPE_2D, type,
+      0, VK_IMAGE_USAGE_STORAGE_BIT, {}, std::bit_width(side));
+    baseLevel = Resources::createImageView(owner, image, format, layers, type);
+  }
+
+  void LinearMipChain::filter(DxvkContext* ctx) const {
+    const auto& desc = image->info();
+    int32_t side = desc.extent.width;
+    for (uint32_t level = 1; level < desc.mipLevels; ++level) {
+      VkImageBlit region = {};
+      region.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, desc.numLayers };
+      region.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, 0, desc.numLayers };
+      region.srcOffsets[1] = { side, side, 1 };
+      side /= 2;
+      region.dstOffsets[1] = { side, side, 1 };
+      ctx->blitImage(image, {}, image, {}, region, VK_FILTER_LINEAR);
+    }
+  }
+
   // Defined within an unnamed namespace to ensure unique definition across binary
   namespace {
 

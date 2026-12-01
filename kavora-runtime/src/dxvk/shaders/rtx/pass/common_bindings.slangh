@@ -137,7 +137,7 @@ layout(binding = BINDING_CLOUD_SKY_SAMPLER)
 Sampler2DArray<float4> CloudSkySampler;
 
 layout(binding = BINDING_CLOUD_SHADOW_SAMPLER)
-Sampler2DArray<float> CloudShadowSampler;
+Sampler2DArray<float4> CloudShadowSampler;
 
 layout(binding = BINDING_CLOUD_PHASE_SAMPLER)
 Sampler2D<float> CloudPhaseSampler;

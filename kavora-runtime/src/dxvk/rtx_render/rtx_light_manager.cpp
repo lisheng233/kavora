@@ -968,6 +968,20 @@ namespace dxvk {
         }
       }
       raytraceArgs.volumeArgs.clouds.activeCloudLights = uint32_t(powers[0] > 0) | (uint32_t(powers[1] > 0) << 1);
+      // Direct atmospheric light is defined at the top of the atmosphere.
+      // Its shadow must track that source even when the ground is already dark.
+      const auto& air = raytraceArgs.volumeArgs.air;
+      for (uint32_t i = 0; i < 2; ++i) {
+        const auto& cloudLight = cloudLights[i];
+        const auto& airLight = air.lights[i];
+        const auto& power = airLight.irradiance;
+        const bool enabled = air.enable ? power.x > 0 || power.y > 0 || power.z > 0
+          : cloudLight.hasRadianceProfile && powers[i] > 0 && cloudLight.angularRadius <= 0.02f;
+        const auto& direction = air.enable ? airLight.directionToLight : cloudLight.directionToLight;
+        const float radius = air.enable ? airLight.angularRadius : cloudLight.angularRadius;
+        raytraceArgs.volumeArgs.clouds.shadowBeams[i] =
+          Vector4(direction.x, direction.y, direction.z, enabled ? radius : -1.0f);
+      }
     }
     // The algorithm below performs two tasks:
     // 1. Fills raytraceArgs.lightRanges[] with light range offsets and counts;

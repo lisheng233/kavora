@@ -37,10 +37,32 @@ def check_shadow_map(probe, textures):
 
     # A distant light with a large cone stays on the ray integral.
     args["lights"][0]["angularRadius"] = .03
+    args["shadowBeams"][0][3] = -1
     np.testing.assert_array_equal(probe.run("shadowCoordinates", receivers[:1], rays[:1], args)[0], 0)
     texels = [[128, 128, 1, 0], [14, 231, 1, 0], [128, 128, 0, 0]]
-    actual = probe.run("shadowTexels", texels, clouds=args, textures=textures)[:, 0]
-    np.testing.assert_allclose(actual, [np.exp(-.6), np.exp(-.6), 1], atol=2e-6)
+    actual = probe.run("shadowTexels", texels, clouds=args, textures=textures)
+    expected = np.repeat([[np.exp(-.6)], [np.exp(-.6)], [1]], 4, axis=1)
+    np.testing.assert_allclose(actual, expected, atol=2e-6)
+    args["extinction"] = .002
+    # Half the footprint sees both decks clear, half sees both opaque.
+    # The joint transmission is .5 where multiplying the means would give .25.
+    knots = np.tile(np.array([.5, .5, .3, .2], np.float32), (2, 2, 2, 1))
+    shadow = probe.device.create_texture(type=spy.TextureType.texture_2d_array, format=spy.Format.rgba32_float,
+        width=2, height=2, array_length=2, usage=spy.TextureUsage.shader_resource)
+    for layer, pixels in enumerate(knots):
+        shadow.copy_from_numpy(pixels, layer=layer)
+    shadow_view = shadow.create_view(sampler=probe.device.create_sampler())
+    heights = [0, 800, 2000, 2675, 2750, 10000]
+    samples = probe.run("shadowBeam", [[0, height, 0, 1] for height in heights],
+        [[140, 0, 0, 0]] * len(heights), args, {"Shadow": shadow_view})
+    np.testing.assert_allclose(samples[:, 0], [.5, .5, .5, .75, 1, 1], atol=2e-6)
+    # At twilight a ray can cross both arms of a high cloud without hitting ground.
+    args["shadowBeams"][1] = [1, 0, 0, .005]
+    knots[1, ...] = [.5, .5, .5, .25]
+    shadow.copy_from_numpy(knots[1], layer=1)
+    limb = [[x, 2675, 0, 1] for x in (-60000, 0, 60000)]
+    samples = probe.run("shadowBeam", limb, [[90, 0, 0, 0]] * len(limb), args, {"Shadow": shadow_view})
+    np.testing.assert_allclose(samples[:, 0], [.25, .5, 1], atol=2e-6)
     print("PASS cloud shadow map: parallel receivers, finite segments, both lights, edge and Beer transmission")
 
 

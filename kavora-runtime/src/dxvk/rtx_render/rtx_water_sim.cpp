@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 GBwater
 // SPDX-License-Identifier: MIT
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <random>
 
@@ -264,30 +263,6 @@ namespace dxvk {
       m_appliedImpactImpulses = 0;
     }
     m_activity = std::max(0.0f, m_activity - delta);
-  }
-
-  void RtxWaterSimulation::WaveTexture::create(RtxContext* ctx, const char* name,
-      uint32_t resolution, VkFormat format, uint32_t layers) {
-    Rc<DxvkContext> owner(ctx);
-    const VkImageViewType type = layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
-    static_cast<Resources::Resource&>(*this) = Resources::createImageResource(owner, name,
-      VkExtent3D{ resolution, resolution, 1 }, format, layers, VK_IMAGE_TYPE_2D, type,
-      0, VK_IMAGE_USAGE_STORAGE_BIT, {}, std::bit_width(resolution));
-    baseLevel = Resources::createImageView(owner, image, format, layers, type);
-  }
-
-  void RtxWaterSimulation::WaveTexture::filter(RtxContext* ctx) const {
-    const auto& desc = image->info();
-    int32_t size = desc.extent.width;
-    for (uint32_t level = 1; level < desc.mipLevels; ++level) {
-      VkImageBlit region = {};
-      region.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, desc.numLayers };
-      region.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, level, 0, desc.numLayers };
-      region.srcOffsets[1] = { size, size, 1 };
-      size /= 2;
-      region.dstOffsets[1] = { size, size, 1 };
-      ctx->blitImage(image, {}, image, {}, region, VK_FILTER_LINEAR);
-    }
   }
 
   void RtxWaterSimulation::prepareRipples(RtxContext* ctx, ivec2 origin, float delta, float strength) {

@@ -135,6 +135,7 @@ public struct AtmosphereRay
 {
   public float3 origin;
   public float3 direction;
+  public float endpoint;
   public uint volumeHint;
   public float2 fogInterval;
   public float2 airInterval;
@@ -165,12 +166,13 @@ public AtmosphereSegment composeAtmosphereSegments(AtmosphereSegment first, Atmo
 }
 
 public AtmosphereRay createAtmosphereRay<Fog : IAtmosphereFog>(VolumeArgs args,
-  Sampler2D<float> cloudPhaseTable, float3 origin, float3 direction, float endpoint,
+  Sampler2D<float> cloudPhaseTable, float3 origin, float3 direction, float endpoint = floatMax,
   uint volumeHint = 0, float cloudAngularFootprint = 0, float lightingSampleOffset = 0.5f)
 {
   AtmosphereRay ray = {};
   ray.origin = origin;
   ray.direction = direction;
+  ray.endpoint = endpoint;
   ray.volumeHint = volumeHint;
   ray.cloudAngularFootprint = max(args.clouds.viewAngularFootprint, cloudAngularFootprint);
   ray.lightingSampleOffset = lightingSampleOffset;
@@ -382,6 +384,7 @@ struct HazeRayGrid
   FogTransportGrid fog;
   AirRayGrid air;
   AirOpticalDepthRay airOpticalDepth;
+  float airEnd;
   float2 fogRadianceSupport;
   float3 fogAmbient;
   float2 localFogBounds;
@@ -408,7 +411,7 @@ struct AirCloudShadowQuadrature
   float4 transmission;
 
   [mutating] float3 integrate<Visibility : IAirLightVisibility>(uint airCell, uint light, float2 support,
-    AtmosphereRay ray, float3 toLight, float begin, float end, float3 extinction, float3 full)
+    AtmosphereRay ray, float rayEnd, float begin, float end, float3 extinction, float3 full)
   {
     if (cell != airCell)
     {
@@ -421,14 +424,16 @@ struct AirCloudShadowQuadrature
     [unroll]
     for (uint stratumIndex = 0; stratumIndex < 2; stratumIndex++)
     {
-      const float2 stratum = stratumIndex == 0 ? float2(support.x, middle) : float2(middle, support.y);
+      float2 stratum = stratumIndex == 0 ? float2(support.x, middle) : float2(middle, support.y);
+      stratum.y = min(stratum.y, rayEnd);
       if (begin >= stratum.y || end <= stratum.x) continue;
       const uint index = 2 * light + stratumIndex;
       const uint bit = 1u << index;
       if ((valid & bit) == 0)
       {
         const float node = 0.5f * (stratum.x + stratum.y);
-        transmission[index] = Visibility.cloudTransmission(light, ray.origin + ray.direction * node, toLight);
+        transmission[index] = Visibility.cloudBeam(light, ray.origin + ray.direction * node,
+          ray.direction * (stratum.y - stratum.x));
         valid |= bit;
       }
       if (begin >= stratum.x && end <= stratum.y) return transmission[index] * full;
@@ -534,8 +539,8 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
       const bool scatteringFog = any(fogMedium.scattering > 0);
       if (airActive && !airSampleValid)
       {
-        const float3 airPosition = origin + direction * airGrid.sampleAt(airCell);
-        // The terrain endpoint can truncate a cell well before its optical quadrature node.
+        const float sourceDistance = 0.5f * (airGrid.boundary(airCell) + min(nextAir, grid.airEnd));
+        const float3 airPosition = origin + direction * sourceDistance;
         lightPosition = origin + direction * (0.5f * (previous + min(nextAir, end)));
         airMedium = sampleAirMedium<Visibility>(args.air, airTables, airPosition, lightPosition,
           ray.airPhase);
@@ -606,7 +611,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, Visibility : IAirLigh
           {
             const float2 span = float2(max(airGrid.boundary(airCell), support.x), min(nextAir, support.y));
             illuminated = cloudShadow.integrate<Visibility>(airCell, light, span, ray,
-              celestial.directionToLight, previous, next, extinction, integral);
+              grid.airEnd, previous, next, extinction, integral);
           }
           if (deterministicFog && (fogLightsEvaluated & lightMask) == 0)
           {
@@ -666,11 +671,12 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
     cloudShadow = {};
     grid.fog = FogTransportGrid(ray.fogInterval, args.air.worldToKilometers);
     grid.air = { ray.airInterval };
+    grid.airEnd = min(endpoint, ray.airInterval.y);
     [unroll]
     for (uint light = 0; light < 2; light++)
     {
       const AirLight source = args.air.lights[light];
-      grid.cloudShadowRange[light] = ray.airInterval.y > ray.airInterval.x && any(source.irradiance > 0)
+      grid.cloudShadowRange[light] = grid.airEnd > ray.airInterval.x && any(source.irradiance > 0)
         ? Visibility.cloudShadowRange(ray.origin, ray.direction, source.directionToLight, ray.airInterval.y) : float2(0);
     }
     grid.fogRadianceSupport = CollectFogLighting ? ray.fogInterval :
@@ -678,12 +684,11 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
     grid.fogAmbient = CollectFogLighting ? args.ambientRadiance : fogRadiance.ambient(args);
     grid.exteriorFog = exteriorFog;
     grid.localFogBounds = any(exteriorFog > 0.0f) ? fogRadianceInterval(args, ray.origin, ray.direction) : float2(0);
-    const float airEnd = min(endpoint, ray.airInterval.y);
     grid.airOpticalDepth = {};
-    if (airEnd > ray.airInterval.x)
+    if (grid.airEnd > ray.airInterval.x)
     {
       grid.airOpticalDepth = createAirOpticalDepthRay(args.air, airTables, ray.origin, ray.direction,
-        float2(ray.airInterval.x, airEnd));
+        float2(ray.airInterval.x, grid.airEnd));
     }
   }
 
@@ -798,7 +803,7 @@ public AtmosphereSegment integrateAtmosphereRange<Fog : IAtmosphereFog, FogRadia
   AtmosphereRay ray, float rangeBegin, float rangeEnd, float3 cloudAmbient, AirTables airTables)
 {
   return integrateAtmosphereWithHaze<IntegratedAtmosphereHaze<Fog, FogRadiance, Visibility>, false>(
-    args, IntegratedAtmosphereHaze<Fog, FogRadiance, Visibility>(fogRadiance, args, ray, rangeEnd, airTables),
+    args, IntegratedAtmosphereHaze<Fog, FogRadiance, Visibility>(fogRadiance, args, ray, ray.endpoint, airTables),
     weather, base, detail, cloudLighting, ray, rangeBegin, rangeEnd, cloudAmbient, airTables);
 }
 

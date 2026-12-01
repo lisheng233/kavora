@@ -155,6 +155,7 @@ struct Roof : IAirLightVisibility
   static float3 directFogTransmission(AirArgs args, uint light, float3 position, float3 transmission, bool water)
   { return transmission * projectedVisibility(args, light, position); }
   static float cloudTransmission(uint light, float3 position, float3 direction) { return 1; }
+  static float cloudBeam(uint light, float3 position, float3 span) { return 1; }
   static float3 diffuseIncident(float3 exterior, float3 position) { return exterior; }
 }
 
@@ -168,6 +169,11 @@ struct ShadowBand : IAirLightVisibility
   static float projectedVisibility(AirArgs args, uint light, float3 position) { return 1; }
   static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end) { return float2(2, 10); }
   static float cloudTransmission(uint light, float3 position, float3 direction) { return position.x < 6 ? 0.25f : 0.75f; }
+  static float cloudBeam(uint light, float3 position, float3 span)
+  {
+    const float lo = position.x - 0.5f * abs(span.x);
+    return lerp(0.75f, 0.25f, saturate((6.0f - lo) / max(abs(span.x), 1e-6f)));
+  }
   static float3 directFogTransmission(AirArgs args, uint light, float3 position, float3 transmission, bool water)
   { return transmission; }
   static float3 diffuseIncident(float3 exterior, float3 position) { return exterior; }

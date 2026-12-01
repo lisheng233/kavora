@@ -21,6 +21,8 @@ CLOUD_PARAMETER struct CloudLight {
 
 CLOUD_PARAMETER struct CloudArgs {
   CLOUD_PARAMETER CloudLight lights[2];
+  // Atmosphere illuminant order. xyz points to the source, w is its angular radius or -1.
+  CLOUD_PARAMETER vec4 shadowBeams[2];
   CLOUD_PARAMETER vec3 up;
   CLOUD_PARAMETER uint enable;
   CLOUD_PARAMETER vec3 windOffset;
@@ -59,5 +61,5 @@ CLOUD_PARAMETER struct CloudArgs {
 
 #ifdef __cplusplus
 static_assert(sizeof(CloudLight) == 96);
-static_assert(sizeof(CloudArgs) == 368);
+static_assert(sizeof(CloudArgs) == 400);
 #endif

@@ -19,6 +19,7 @@ Sampler3D<float4>.Handle Base;
 Sampler3D<float4>.Handle Detail;
 Sampler3D<float2>.Handle VerticalDepth;
 Sampler3D<float4>.Handle Neural;
+Sampler2DArray<float4>.Handle Shadow;
 uint Count;
 
 [shader("compute")]
@@ -277,9 +278,18 @@ void shadowTexels(uint index : SV_DispatchThreadID)
     return;
   }
   const float4 request = Inputs[index];
-  const float transmission = bakeCloudShadow(Clouds, uint2(request.xy), uint(request.z),
+  Results[index] = bakeCloudShadow(Clouds, uint2(request.xy), uint(request.z),
     Sampler2DArray<float4>(Weather), Sampler3D<float4>(Base), Sampler3D<float4>(Detail));
-  Results[index] = float4(transmission, 0, 0, 0);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void shadowBeam(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count) return;
+  const float4 receiver = Inputs[index];
+  Results[index] = cloudBeamVisibility(Clouds, uint(receiver.w), receiver.xyz, Directions[index].xyz,
+    Sampler2DArray<float4>(Shadow));
 }
 
 [shader("compute")]

@@ -26,6 +26,7 @@ import "rtx/algorithm/atmosphere.slang";
 #include "rtx/algorithm/volume_lighting.slangh"
 #include "rtx/algorithm/scene_air.slangh"
 #include "rtx/utility/volume_integral.h"
+#include "rtx/utility/noise.slangh"
 #include "rtx/algorithm/environment_radiance.slangh"
 #include "rtx/algorithm/scene_cloud_lighting.slangh"
 

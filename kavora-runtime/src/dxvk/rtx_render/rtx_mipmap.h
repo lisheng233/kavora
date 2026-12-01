@@ -28,6 +28,13 @@
 
 namespace dxvk {
 
+  struct LinearMipChain : Resources::Resource {
+    Rc<DxvkImageView> baseLevel;
+    void create(DxvkContext* ctx, const char* name, uint32_t side, VkFormat format, uint32_t layers = 1);
+    void filter(DxvkContext* ctx) const;
+    void reset() { baseLevel = nullptr; Resources::Resource::reset(); }
+  };
+
   class RtxMipmap {   
   public:
     struct Resource : public Resources::Resource {

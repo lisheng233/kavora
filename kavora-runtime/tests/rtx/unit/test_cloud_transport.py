@@ -35,6 +35,8 @@ def cloud_parameters(**changes):
                    {"directionToLight": [-1, 0, 0], "irradiance": [0, 0, 0]}],
     }
     result.update(changes)
+    result["shadowBeams"] = [list(light["directionToLight"]) + [
+        light.get("angularRadius", 0.) if light.get("hasRadianceProfile") else -1.] for light in result["lights"]]
     return result
 
 

@@ -1520,7 +1520,8 @@ namespace dxvk {
     bindResourceView(BINDING_CLOUD_AMBIENT_INPUT, m_common->metaGlobalVolumetrics().getCloudAmbient(), nullptr);
     const auto cloudDepthSampler = getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST,
       VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-    bindResourceSampler(BINDING_CLOUD_SHADOW_SAMPLER, cloudDepthSampler);
+    bindResourceSampler(BINDING_CLOUD_SHADOW_SAMPLER, getResourceManager().getSampler(VK_FILTER_LINEAR,
+      VK_SAMPLER_MIPMAP_MODE_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, 0.f, true));
     bindResourceView(BINDING_CLOUD_PHASE_SAMPLER, getResourceManager().getCloudPhaseLut(), nullptr);
     bindResourceSampler(BINDING_CLOUD_PHASE_SAMPLER, cloudDepthSampler);
     const auto& cloudVolumes = m_common->metaGlobalVolumetrics();

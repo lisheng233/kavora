@@ -727,7 +727,7 @@ namespace dxvk {
     lightingKey.referenceViewScattering = 0;
     // A byte-exact comparison is conservative for the remaining inputs: any
     // changed density, light direction, or cache extent still triggers a rebuild.
-    const bool needsCloudShadow = clouds.activeCloudLights != 0;
+    const bool needsCloudShadow = clouds.shadowBeams[0].w >= 0 || clouds.shadowBeams[1].w >= 0;
     const bool cacheResourcesReady = m_cloudLocalLight.isValid() && m_cloudNeuralLight.isValid()
       && (!needsCloudShadow || m_cloudShadow.isValid());
     if (m_cloudLightingArgsValid && cacheResourcesReady
@@ -743,12 +743,12 @@ namespace dxvk {
       ScopedGpuProfileZone(ctx, "Cloud Shadow Map");
       constexpr VkExtent3D extent { CLOUD_SHADOW_RESOLUTION, CLOUD_SHADOW_RESOLUTION, 1 };
       if (!m_cloudShadow.isValid()) {
-        m_cloudShadow = Resources::createImageResource(resourceContext, "Cloud shadow transmittance", extent,
-          VK_FORMAT_R32_SFLOAT, 2, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
+        m_cloudShadow.create(ctx, "Celestial cloud transmission", extent.width, VK_FORMAT_R16G16B16A16_SFLOAT, 2);
       }
-      ctx->bindResourceView(CLOUD_LIGHTING_BINDING_OUTPUT, m_cloudShadow.view, nullptr);
+      ctx->bindResourceView(CLOUD_LIGHTING_BINDING_OUTPUT, m_cloudShadow.baseLevel, nullptr);
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, GenerateCloudShadowShader::getShader());
       ctx->dispatch(extent.width / 8, extent.height / 8, 2);
+      m_cloudShadow.filter(ctx);
     } else {
       m_cloudShadow.reset();
     }

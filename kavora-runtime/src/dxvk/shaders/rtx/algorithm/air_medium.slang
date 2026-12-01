@@ -113,10 +113,6 @@ public struct AirRayGrid
     return cell;
   }
 
-  public float sampleAt(uint index)
-  {
-    return 0.5f * (boundary(index) + boundary(index + 1));
-  }
 };
 
 float airHeightCoordinate(AirArgs args, float height)
@@ -233,6 +229,7 @@ public interface IAirLightVisibility
 {
   static float projectedVisibility(AirArgs args, uint light, float3 position);
   static float cloudTransmission(uint light, float3 position, float3 direction);
+  static float cloudBeam(uint light, float3 position, float3 span);
   static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end);
   static float3 directFogTransmission(AirArgs args, uint light, float3 position, float3 fogTransmission, bool water);
   static float3 diffuseIncident(float3 exterior, float3 position);
@@ -243,6 +240,7 @@ public struct UnobstructedAir : IAirLightVisibility
 {
   public static float projectedVisibility(AirArgs args, uint light, float3 position) { return 1; }
   public static float cloudTransmission(uint light, float3 position, float3 direction) { return 1; }
+  public static float cloudBeam(uint light, float3 position, float3 span) { return 1; }
   public static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end) { return 0; }
   public static float3 directFogTransmission(AirArgs args, uint light, float3 position, float3 fogTransmission, bool water)
   {

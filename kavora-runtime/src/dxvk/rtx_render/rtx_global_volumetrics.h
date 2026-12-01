@@ -27,6 +27,7 @@
 #include "rtx/pass/volume_args.h"
 #include "rtx/utility/shader_types.h"
 #include "rtx_resources.h"
+#include "rtx_mipmap.h"
 #include "rtx_frame_resources.h"
 #include "rtx_camera_manager.h"
 #include "clouds/rtx_cloud_neural_model.h"
@@ -311,7 +312,7 @@ namespace dxvk {
     Resources::Resource m_cloudSky;
     Resources::Resource m_volumeSkyCdf;
     Resources::Resource m_volumeSkySamples;
-    Resources::Resource m_cloudShadow;
+    LinearMipChain m_cloudShadow;
     Resources::Resource m_airShadowDepth;
     CloudArgs m_previousCloudLightingArgs{};
     bool m_cloudLightingArgsValid = false;

@@ -4,7 +4,7 @@ import "rtx/algorithm/cloud_shadow.slang";
 #include "rtx/pass/clouds/cloud_lighting_binding_indices.h"
 
 layout(binding = CLOUD_LIGHTING_BINDING_OUTPUT)
-RWTexture2DArray<float> CloudShadowOutput;
+RWTexture2DArray<float4> CloudShadowOutput;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
