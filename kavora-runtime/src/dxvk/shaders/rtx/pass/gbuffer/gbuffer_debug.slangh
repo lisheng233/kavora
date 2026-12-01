@@ -26,7 +26,6 @@ import "rtx/pass/gbuffer/gbuffer_motion.slang";
 #include "rtx/algorithm/nee_cache_light.slangh"
 #include "rtx/utility/debug_view_helpers.slangh"
 #include "rtx/pass/volumetrics/volume_nrc.h"
-#include "rtx/concept/light/spherical_harmonics.slangh"
 import "rtx/concept/volume/volume_nrc_grid.slang";
 import "rtx/algorithm/fog_radiance_cache.slang";
 #include "rtx/utility/gpu_printing.slangh"
@@ -509,8 +508,7 @@ void geometryResolverVertexOutputDebugView(
       const float3 probe = float3(frac(tile.x) * volumeNrcProbeCount.x,
         float(slice) + 0.5f, frac(tile.y) * volumeNrcProbeCount.z);
       const float3 uvw = grid.textureCoordinates(probe);
-      radiance = HarmonicsHelpers::loadFiltered3D<SphericalHarmonic>(
-        VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg, uvw).getIrradiance();
+      radiance = sampleVolumeMoments(VolumeFilteredRadiance, uvw).meanRadiance();
     }
     storeInDebugView(pixelCoordinate, radiance);
     break;
@@ -537,8 +535,8 @@ void geometryResolverVertexOutputDebugView(
     break;
   }
   case DEBUG_VIEW_SURFACE_VOLUME_RADIANCE: {
-    const float3 radiance = fogIncidentRadiance(cb.volumeArgs, VolumeFilteredRadianceY,
-      VolumeFilteredRadianceCoCg, surfaceInteraction.position).irradiance();
+    const float3 radiance = fogIncidentRadiance(cb.volumeArgs, VolumeFilteredRadiance,
+      surfaceInteraction.position).meanRadiance();
     storeInDebugView(pixelCoordinate, radiance);
     break;
   }
@@ -726,8 +724,8 @@ void geometryResolverVertexOutputDebugView(
       // Skipped
       // DEBUG_VIEW_VOLUME_RADIANCE_DEPTH_LAYERS
 
-      const float3 volumeRadiance = fogIncidentRadiance(cb.volumeArgs, VolumeFilteredRadianceY,
-        VolumeFilteredRadianceCoCg, surfaceInteraction.position).irradiance();
+      const float3 volumeRadiance = fogIncidentRadiance(cb.volumeArgs, VolumeFilteredRadiance,
+        surfaceInteraction.position).meanRadiance();
       isValid &= isValidValue(volumeRadiance);
 
       // DEBUG_VIEW_PSR_SELECTED_INTEGRATION_SURFACE_PDF:

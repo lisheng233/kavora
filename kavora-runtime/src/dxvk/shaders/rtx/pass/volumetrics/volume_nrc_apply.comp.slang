@@ -18,7 +18,8 @@ float updateParameter(uint row, uint column, float inverseSamples)
   const uint index = row * (VOLUME_NRC_WIDTH + 1) + column;
   float4 state = Parameters[index];
   const float value = nrcParameterValue(state, row, column);
-  const float gradient = nrcFloatGradient(Gradients[index]) * inverseSamples;
+  // Limit the update after averaging so bright, rare paths keep their sample weight.
+  const float gradient = clamp(asfloat(Gradients[index]) * inverseSamples, -4.0f, 4.0f);
   state.y = lerp(gradient, state.y, 0.9f);
   state.z = lerp(gradient * gradient, state.z, 0.99f);
   state.w = min(state.w + 1.0f, 1024.0f);
@@ -32,7 +33,6 @@ float updateParameter(uint row, uint column, float inverseSamples)
 void publishRows(uint pair)
 {
   const float inverseSamples = rcp(float(max(1, Gradients[VOLUME_NRC_PARAMETER_COUNT])));
-  const uint biasBase = 2 * VOLUME_NRC_TENSOR_MATRIX_BYTES;
   float2 biases = 0;
   [unroll]
   for (uint lane = 0; lane < 2; lane++)
@@ -54,15 +54,14 @@ void publishRows(uint pair)
       biases[lane] = updateParameter(row, VOLUME_NRC_WIDTH, inverseSamples);
     }
   }
-  Weights.Store(biasBase + 4 * pair, packHalf2x16(biases));
+  Weights.Store(VOLUME_NRC_BIAS_OFFSET + 4 * pair, packHalf2x16(biases));
 }
 
 [shader("compute")]
 [numthreads(8, 4, 2)]
 void main(uint3 task : SV_DispatchThreadID)
 {
-  // The first eight invocations publish both matrices and their biases.
-  if (task.y == 0 && task.z == 0 && task.x < VOLUME_NRC_WIDTH)
+  if (task.y == 0 && task.z == 0 && task.x < VOLUME_NRC_TENSOR_ROWS / 2)
   {
     publishRows(task.x);
   }
@@ -73,7 +72,7 @@ void main(uint3 task : SV_DispatchThreadID)
   const int3 key = grid.worldBase + cell;
   const uint index = grid.modelIndex(key);
   const uint base = VOLUME_NRC_GRADIENT_FEATURE_BASE + 3 * index;
-  const float weight = nrcFloatGradient(Gradients[base + 2]);
+  const float weight = float(Gradients[base + 2]) * 0x1.0p-16f;
   VolumeNrcFeature feature = Features[index];
   if (any(feature.key != key))
   {
@@ -82,8 +81,8 @@ void main(uint3 task : SV_DispatchThreadID)
   }
   if (weight > 0)
   {
-    const float2 gradient = float2(nrcFloatGradient(Gradients[base]), nrcFloatGradient(Gradients[base + 1]));
-    feature.value = clamp(feature.value - 0.02f * gradient / max(weight, 1.0f), -8.0f, 8.0f);
+    const float2 gradient = asfloat(int2(Gradients[base], Gradients[base + 1])) / max(weight, 1.0f);
+    feature.value = clamp(feature.value - 0.02f * clamp(gradient, -4.0f, 4.0f), -8.0f, 8.0f);
     feature.count = 1;
   }
   Features[index] = feature;

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 
-#include "rtx/concept/light/spherical_harmonics.slangh"
+#include "rtx/utility/volume_radiance.h"
 #include "rtx/pass/volumetrics/volume_sky_sampling.h"
 
 layout(rgba32f, binding = VOLUME_SKY_SAMPLES_BINDING)
@@ -17,7 +17,7 @@ void main(uint lane : SV_GroupIndex)
   float4 moments[3] = { float4(0), float4(0), float4(0) };
   for (uint sample = lane; sample < VOLUME_SKY_SAMPLE_COUNT; sample += kLaneCount)
   {
-    const float4 basis = SphericalHarmonic::create().evalShBasis(VolumeSkySamples[uint2(sample, 0)].xyz);
+    const float4 basis = volumePhaseBasis(VolumeSkySamples[uint2(sample, 0)].xyz, 1.0f);
     const float3 rgb = VolumeSkySamples[uint2(sample, 1)].rgb;
     [unroll]
     for (uint c = 0; c < 3; c++) moments[c] += basis * rgb[c];
@@ -39,15 +39,7 @@ void main(uint lane : SV_GroupIndex)
     [unroll]
     for (uint c = 0; c < 3; c++)
     {
-      moments[c] = skySH[c][0] / float(VOLUME_SKY_SAMPLE_COUNT);
-      VolumeSkySamples[uint2(VOLUME_SKY_RGB_MOMENTS_BEGIN + c, VOLUME_SKY_MOMENTS_ROW)] = moments[c];
+      VolumeSkySamples[uint2(c, VOLUME_SKY_MOMENTS_ROW)] = skySH[c][0] / float(VOLUME_SKY_SAMPLE_COUNT);
     }
-    float4 y;
-    [unroll]
-    for (uint band = 0; band < 4; band++)
-      y[band] = rgbToYCoCg(float3(moments[0][band], moments[1][band], moments[2][band])).x;
-    const float3 dc = float3(moments[0].w, moments[1].w, moments[2].w) / SH_C0;
-    VolumeSkySamples[uint2(0, VOLUME_SKY_MOMENTS_ROW)] = y;
-    VolumeSkySamples[uint2(1, VOLUME_SKY_MOMENTS_ROW)] = float4(rgbToYCoCg(dc).yz, 0, 0);
   }
 }

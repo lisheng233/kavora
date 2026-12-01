@@ -20,7 +20,6 @@ ConstantBuffer<AirArgs> Air;
 Texture2D<float4>.Handle AirTransmission;
 Texture2D<float4>.Handle AirScattering;
 SamplerState.Handle AirSampler;
-Sampler3D<float2>.Handle FogChroma;
 RWStructuredBuffer<float4> TransmissionResults;
 
 struct PreviewFog : IAtmosphereFog
@@ -196,7 +195,7 @@ void main(uint2 pixel : SV_DispatchThreadID)
     volume.air = Air;
     const AirTables tables = { Texture2D<float4>(AirTransmission), Texture2D<float4>(AirScattering), SamplerState(AirSampler), float3(0) };
     const AtmosphereRay ray = createAtmosphereRay<PreviewFog>(volume, Sampler2D<float>(Phase), origin, direction);
-    const AtmosphereSegment result = integrateAtmosphereRange<PreviewFog, UnobstructedAir>(volume, base, Sampler3D<float2>(FogChroma),
+    const AtmosphereSegment result = integrateAtmosphereRange<PreviewFog, UnobstructedAir>(volume, base,
       weather, base, detail,
 #if defined(CLOUD_PREVIEW_HAS_LIGHTING_CACHE)
       previewCloudLighting(),

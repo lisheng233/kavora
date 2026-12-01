@@ -212,11 +212,6 @@ def air_inputs(device, fixture_path, fixture, origin, pixel_count):
                                         usage=spy.TextureUsage.shader_resource)
         texture.copy_from_numpy(array)
         views.append(texture.create_view())
-    chroma = device.create_texture(type=spy.TextureType.texture_3d, format=spy.Format.rg16_float,
-                                   width=1, height=1, depth=1, mip_count=1,
-                                   usage=spy.TextureUsage.shader_resource)
-    chroma.copy_from_numpy(np.zeros((1, 1, 1, 2), np.float16))
-    chroma_view = chroma.create_view(sampler=sampler)
     transmission = device.create_buffer(element_count=pixel_count, struct_size=16,
                                          usage=spy.BufferUsage.unordered_access)
     air = fixture['opticalModel'] | {
@@ -233,8 +228,8 @@ def air_inputs(device, fixture_path, fixture, origin, pixel_count):
              'angularRadius': 0.004625123, 'irradiance': [0, 0, 0]}]}
     bindings = {'Air': air, 'AirTransmission': views[0].descriptor_handle_ro,
                 'AirScattering': views[1].descriptor_handle_ro, 'AirSampler': sampler.descriptor_handle,
-                'FogChroma': chroma_view.descriptor_handle_combined, 'TransmissionResults': transmission}
-    return air, bindings, (views, sampler, chroma_view, transmission)
+                'TransmissionResults': transmission}
+    return air, bindings, (views, sampler, transmission)
 
 
 def main():

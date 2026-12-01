@@ -258,7 +258,7 @@ void main(uint2 thread_id : SV_DispatchThreadID, uint2 localIndex : SV_GroupThre
 
     if (cb.stochasticAlphaBlendUseRadianceVolume && !found)
     {
-      vec3 radiance = incidentVolumeIrradiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg,
+      vec3 radiance = incidentVolumeIrradiance(VolumeFilteredRadiance,
         cb.volumeArgs, surfacePosition);
       surfaceLight = radiance * surface.color.xyz * cb.stochasticAlphaBlendRadianceVolumeMultiplier;
     }

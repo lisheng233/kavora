@@ -105,7 +105,7 @@ float3 evalLighting(GpuDustParticle particle)
   surfaceInteraction.position = particle.position;
   float3 viewDir = particle.position - cameraGetWorldPosition(cb.camera);
   
-  return phaseWeightedVolumeRadiance(FilteredAccumulatedRadianceY, FilteredAccumulatedRadianceCoCg,
+  return phaseWeightedVolumeRadiance(VolumeFilteredRadiance,
     cb.volumeArgs, surfaceInteraction.position, normalize(viewDir), particleCb.anisotropy);
 }
 

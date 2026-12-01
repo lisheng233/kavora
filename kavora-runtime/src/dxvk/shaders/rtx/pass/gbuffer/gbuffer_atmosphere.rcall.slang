@@ -9,10 +9,8 @@
 
 layout(binding = GBUFFER_BINDING_LINEAR_WRAP_SAMPLER)
 SamplerState LinearWrapSampler;
-layout(binding = GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_Y_INPUT)
-Sampler3D<float4> VolumeFilteredRadianceY;
-layout(binding = GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT)
-Sampler3D<float2> VolumeFilteredRadianceCoCg;
+layout(binding = GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT)
+Sampler3D<float4> VolumeFilteredRadiance;
 layout(binding = GBUFFER_BINDING_SKYPROBE)
 SamplerCube<float3> SkyProbe;
 

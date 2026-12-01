@@ -54,11 +54,8 @@ StructuredBuffer<int> RainGroundColumns;
 #include "rtx/pass/gbuffer/gbuffer_rain_ground.slangh"
 #endif
 
-layout(binding = GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_Y_INPUT)
-Sampler3D<float4> VolumeFilteredRadianceY;
-
-layout(binding = GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT)
-Sampler3D<float2> VolumeFilteredRadianceCoCg;
+layout(binding = GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT)
+Sampler3D<float4> VolumeFilteredRadiance;
 
 layout(binding = GBUFFER_BINDING_SKYMATTE)
 Sampler2D<float3> SkyMatte;

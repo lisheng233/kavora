@@ -4,33 +4,54 @@ module fog_radiance_cache;
 import "rtx/pass/volume_parameters.slang";
 import "rtx/concept/volume/volume_nrc_grid.slang";
 
-#include "rtx/concept/light/spherical_harmonics.slangh"
+#include "rtx/utility/volume_radiance.h"
 #include "rtx/pass/volumetrics/volume_nrc.h"
 
-public struct FogRadianceSample
+public float4 projectFogPhase(float anisotropy, float3 direction)
 {
-  SphericalHarmonic radiance;
+  return volumePhaseBasis(direction, anisotropy);
+}
 
-  __init()
+public struct VolumeRadiance
+{
+  public float4 moments[3];
+
+  [mutating] public void addRadiance(float3 value, float3 direction)
   {
-    radiance = SphericalHarmonic::create();
+    const float4 basis = volumePhaseBasis(direction, 1.0f);
+    [unroll]
+    for (uint c = 0; c < 3; c++)
+    {
+      moments[c] += value[c] * basis;
+    }
   }
 
   public float3 evaluate(float4 projectedPhase)
   {
-    return max(0.0f, radiance.evaluateHenyeyGreenstein(projectedPhase));
+    return evaluateVolumeMoments(moments[0], moments[1], moments[2], projectedPhase);
   }
 
-  public float3 irradiance()
+  public float3 meanRadiance()
   {
-    return max(0.0f, radiance.getIrradiance());
+    return evaluate(volumePhaseBasis(float3(0), 0.0f));
   }
 };
 
-public FogRadianceSample fogIncidentRadiance(VolumeArgs args, Sampler3D<float4> radianceY,
-  Sampler3D<float2> radianceCoCg, float3 position)
+public VolumeRadiance sampleVolumeMoments(Sampler3D<float4> atlas, float3 uvw)
 {
-  FogRadianceSample sample;
+  VolumeRadiance sample;
+  [unroll]
+  for (uint c = 0; c < 3; c++)
+  {
+    // Grid coordinates stop at texel centres before mapping into the RGB slabs.
+    sample.moments[c] = atlas.SampleLevel(float3(uvw.xy, (uvw.z + float(c)) / 3.0f), 0);
+  }
+  return sample;
+}
+
+public VolumeRadiance fogIncidentRadiance(VolumeArgs args, Sampler3D<float4> atlas, float3 position)
+{
+  VolumeRadiance sample = {};
   float remaining = 1.0f;
   [loop]
   for (uint level = 0; level < VOLUME_NRC_LEVELS; level++)
@@ -42,10 +63,12 @@ public FogRadianceSample fogIncidentRadiance(VolumeArgs args, Sampler3D<float4> 
     const float weight = remaining * saturate(min(edge.x, min(edge.y, edge.z)) * 0.5f);
     if (weight > 0.0f)
     {
-      const SphericalHarmonic contribution = HarmonicsHelpers::loadFiltered3D<SphericalHarmonic>(
-        radianceY, radianceCoCg, grid.textureCoordinates(probes));
-      sample.radiance.setY(sample.radiance.getY() + weight * contribution.getY());
-      sample.radiance.setCoCg(sample.radiance.getCoCg() + weight * contribution.getCoCg());
+      const VolumeRadiance contribution = sampleVolumeMoments(atlas, grid.textureCoordinates(probes));
+      [unroll]
+      for (uint c = 0; c < 3; c++)
+      {
+        sample.moments[c] += weight * contribution.moments[c];
+      }
       remaining -= weight;
       if (remaining <= 0.0f)
       {
@@ -54,12 +77,6 @@ public FogRadianceSample fogIncidentRadiance(VolumeArgs args, Sampler3D<float4> 
     }
   }
   return sample;
-}
-
-public float4 projectFogPhase(float anisotropy, float3 direction)
-{
-  SphericalHarmonic phase;
-  return float4(anisotropy.xxx, 1.0f) * phase.evalShBasis(direction);
 }
 
 public float fogRadianceCoverage(VolumeArgs args, float3 position)

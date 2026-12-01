@@ -37,8 +37,7 @@ void fogSky(uint index : SV_DispatchThreadID)
   float3 mean, directional;
   fogSkyBandTransmittance(depth, Origins[index].z, mean, directional);
   VolumeArgs volume = {};
-  const FogRadianceSample field = fogIncidentRadiance(volume, Sampler3D<float4>(Volume),
-    Sampler3D<float2>(Chroma), Directions[index].xyz);
+  const VolumeRadiance field = fogIncidentRadiance(volume, Sampler3D<float4>(Volume), Directions[index].xyz);
   Results[index] = float4(mean.x, directional.x, field.evaluate(float4(0, 0, 0, 1)).x, 0);
 }
 
@@ -126,13 +125,13 @@ void probeTransport<Visibility : IAirLightVisibility>(uint index)
   const float split = end * Directions[index].w;
   const CloudLightingCache noCloudLighting = { Sampler3D<float2>(Chroma), Sampler3D<float4>(Volume) };
   const AtmosphereSegment full = integrateAtmosphereRange<NoFog, Visibility>(volume, Sampler3D<float4>(Volume),
-    Sampler3D<float2>(Chroma), Sampler2DArray<float4>(Weather), Sampler3D<float4>(Volume), Sampler3D<float4>(Volume),
+    Sampler2DArray<float4>(Weather), Sampler3D<float4>(Volume), Sampler3D<float4>(Volume),
     noCloudLighting, ray, 0, end, 0, tables);
   const AtmosphereSegment first = integrateAtmosphereRange<NoFog, Visibility>(volume, Sampler3D<float4>(Volume),
-    Sampler3D<float2>(Chroma), Sampler2DArray<float4>(Weather), Sampler3D<float4>(Volume), Sampler3D<float4>(Volume),
+    Sampler2DArray<float4>(Weather), Sampler3D<float4>(Volume), Sampler3D<float4>(Volume),
     noCloudLighting, ray, 0, split, 0, tables);
   const AtmosphereSegment second = integrateAtmosphereRange<NoFog, Visibility>(volume, Sampler3D<float4>(Volume),
-    Sampler3D<float2>(Chroma), Sampler2DArray<float4>(Weather), Sampler3D<float4>(Volume), Sampler3D<float4>(Volume),
+    Sampler2DArray<float4>(Weather), Sampler3D<float4>(Volume), Sampler3D<float4>(Volume),
     noCloudLighting, ray, split, end, 0, tables);
   const AtmosphereSegment composed = composeAtmosphereSegments(first, second);
   Results[index * 5 + 0] = float4(full.radiance, 0);

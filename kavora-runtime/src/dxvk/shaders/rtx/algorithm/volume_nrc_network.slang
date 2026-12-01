@@ -3,6 +3,7 @@ module volume_nrc_network;
 
 import "rtx/concept/volume/volume_nrc_grid.slang";
 import "rtx/pass/volume_parameters.slang";
+import "rtx/algorithm/fog_radiance_cache.slang";
 #include "rtx/pass/volumetrics/volume_nrc.h"
 
 public struct VolumeNrcFeature
@@ -68,9 +69,9 @@ public struct VolumeNrcEncoding
         if (weight > 0)
         {
           const uint base = VOLUME_NRC_GRADIENT_FEATURE_BASE + 3 * indices[index];
-          InterlockedAdd(gradients[base], nrcFixedGradient(weight * partials[2 * level]));
-          InterlockedAdd(gradients[base + 1], nrcFixedGradient(weight * partials[2 * level + 1]));
-          InterlockedAdd(gradients[base + 2], nrcFixedGradient(weight));
+          nrcAddGradient(gradients, base, weight * partials[2 * level]);
+          nrcAddGradient(gradients, base + 1, weight * partials[2 * level + 1]);
+          InterlockedAdd(gradients[base + 2], int(round(weight * 65536.0f)));
         }
       }
     }
@@ -99,16 +100,25 @@ public CoopVec<half, VOLUME_NRC_WIDTH> encodeVolumeQuery(VolumeArgs args,
   return x;
 }
 
-public int nrcFixedGradient(float gradient)
+void nrcAddGradient(RWStructuredBuffer<int> gradients, uint index, float value)
 {
-  // The maximum number of samples times the maximum fixed-point update fits
-  // in int32 even if all samples choose the same parameter.
-  return int(round(clamp(gradient, -4.0f, 4.0f) * 65536.0f));
-}
-
-public float nrcFloatGradient(int gradient)
-{
-  return float(gradient) * 0x1.0p-16f;
+  if (value == 0.0f || !isfinite(value))
+  {
+    return;
+  }
+  // Use core 32-bit atomics for signed HDR sums on every supported device.
+  int previous = 0;
+  [loop]
+  for (;;)
+  {
+    int observed;
+    InterlockedCompareExchange(gradients[index], previous, asint(asfloat(previous) + value), observed);
+    if (observed == previous)
+    {
+      return;
+    }
+    previous = observed;
+  }
 }
 
 public float nrcParameterValue(float4 state, uint row, uint column)
@@ -141,15 +151,15 @@ float nrcActivate(float value)
 
 void nrcAccumulateGradient(RWStructuredBuffer<int> gradients, uint row, uint column, float value)
 {
-  const int partial = WaveActiveSum(nrcFixedGradient(value));
+  const float partial = WaveActiveSum(value);
   if (WaveIsFirstLane())
   {
-    InterlockedAdd(gradients[row * (VOLUME_NRC_WIDTH + 1) + column], partial);
+    nrcAddGradient(gradients, row * (VOLUME_NRC_WIDTH + 1) + column, partial);
   }
 }
 
 public void trainVolumeRadiance(VolumeNrcEncoding encoding, StructuredBuffer<float4> parameters,
-  float target[VOLUME_NRC_OUTPUTS], RWStructuredBuffer<int> gradients)
+  VolumeRadiance target, RWStructuredBuffer<int> gradients)
 {
   float hidden[VOLUME_NRC_WIDTH];
   float activated[VOLUME_NRC_WIDTH];
@@ -179,15 +189,15 @@ public void trainVolumeRadiance(VolumeNrcEncoding encoding, StructuredBuffer<flo
     prediction[c] = value;
   }
 
-  // The normalization depends on the detached prediction, not on the
-  // sampled target, so bright observations do not receive a lower weight.
-  const float normalizer = rcp(0.01f + prediction[3] * prediction[3]);
+  // All channels share the detached DC luminance in the relative L2 loss.
+  const float dc = dot(float3(prediction[3], prediction[7], prediction[11]), float3(0.25f, 0.5f, 0.25f));
+  const float normalizer = rcp(0.01f + dc * dc);
   float hiddenPartials[VOLUME_NRC_WIDTH] = {};
   [unroll]
   for (uint c = 0; c < VOLUME_NRC_OUTPUTS; c++)
   {
     const uint row = VOLUME_NRC_WIDTH + c;
-    const float error = clamp((prediction[c] - target[c]) * normalizer, -4.0f, 4.0f);
+    const float error = (prediction[c] - target.moments[c / 4][c % 4]) * normalizer;
     nrcAccumulateGradient(gradients, row, VOLUME_NRC_WIDTH, error);
     [unroll]
     for (uint h = 0; h < VOLUME_NRC_WIDTH; h++)
@@ -217,20 +227,24 @@ public void trainVolumeRadiance(VolumeNrcEncoding encoding, StructuredBuffer<flo
   encoding.backward(encodingPartials, gradients);
 }
 
-public void predictVolumeRadiance(ByteAddressBuffer weights, CoopVec<half, VOLUME_NRC_WIDTH> x,
-  out float4 radianceY, out float2 radianceCoCg)
+public VolumeRadiance predictVolumeRadiance(ByteAddressBuffer weights, CoopVec<half, VOLUME_NRC_WIDTH> x)
 {
-  const int decoder = VOLUME_NRC_TENSOR_MATRIX_BYTES;
-  const int biases = 2 * VOLUME_NRC_TENSOR_MATRIX_BYTES;
+  const int biases = VOLUME_NRC_BIAS_OFFSET;
   x = coopVecMatMulAdd<half, VOLUME_NRC_WIDTH, VOLUME_NRC_WIDTH, half>(x,
     CoopVecComponentType::Float16, weights, 0, CoopVecComponentType::Float16,
     weights, biases, CoopVecComponentType::Float16,
     CoopVecMatrixLayout::RowMajor, false, VOLUME_NRC_TENSOR_ROW_BYTES);
   x = max(x, half(0.125f) * x);
-  const CoopVec<half, VOLUME_NRC_WIDTH> signal = coopVecMatMulAdd<half, VOLUME_NRC_WIDTH, VOLUME_NRC_WIDTH, half>(x,
-    CoopVecComponentType::Float16, weights, decoder, CoopVecComponentType::Float16,
+  const CoopVec<half, VOLUME_NRC_TENSOR_OUTPUTS> signal = coopVecMatMulAdd<half, VOLUME_NRC_TENSOR_OUTPUTS, VOLUME_NRC_WIDTH, half>(x,
+    CoopVecComponentType::Float16, weights, VOLUME_NRC_DECODER_OFFSET, CoopVecComponentType::Float16,
     weights, biases + VOLUME_NRC_TENSOR_ROW_BYTES, CoopVecComponentType::Float16,
     CoopVecMatrixLayout::RowMajor, false, VOLUME_NRC_TENSOR_ROW_BYTES);
-  radianceY = float4(signal[0], signal[1], signal[2], signal[3]);
-  radianceCoCg = float2(signal[4], signal[5]);
+  VolumeRadiance result;
+  [unroll]
+  for (uint c = 0; c < 3; c++)
+  {
+    const uint offset = 4 * c;
+    result.moments[c] = float4(signal[offset], signal[offset + 1], signal[offset + 2], signal[offset + 3]);
+  }
+  return result;
 }

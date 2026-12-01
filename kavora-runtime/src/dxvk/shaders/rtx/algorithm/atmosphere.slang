@@ -80,18 +80,16 @@ public interface IAtmosphereFogRadiance
 
 public struct NeuralFogRadiance : IAtmosphereFogRadiance
 {
-  public Sampler3D<float4> radianceY;
-  public Sampler3D<float2> radianceCoCg;
+  public Sampler3D<float4> radiance;
 
-  public __init(Sampler3D<float4> radianceY, Sampler3D<float2> radianceCoCg)
+  public __init(Sampler3D<float4> radiance)
   {
-    this.radianceY = radianceY;
-    this.radianceCoCg = radianceCoCg;
+    this.radiance = radiance;
   }
 
   public float3 incident(VolumeArgs args, float3 position, float3 direction, uint volumeHint)
   {
-    return fogIncidentRadiance(args, radianceY, radianceCoCg, position)
+    return fogIncidentRadiance(args, radiance, position)
       .evaluate(projectFogPhase(args.volumetricFogAnisotropy, direction));
   }
 
@@ -808,10 +806,10 @@ public AtmosphereSegment integrateAtmosphereRange<Fog : IAtmosphereFog, FogRadia
 }
 
 public AtmosphereSegment integrateAtmosphereRange<Fog : IAtmosphereFog, Visibility : IAirLightVisibility>(VolumeArgs args,
-  Sampler3D<float4> radianceY, Sampler3D<float2> radianceCoCg,
+  Sampler3D<float4> radiance,
   Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail, CloudLightingCache cloudLighting,
   AtmosphereRay ray, float rangeBegin, float rangeEnd, float3 cloudAmbient, AirTables airTables)
 {
-  return integrateAtmosphereRange<Fog, NeuralFogRadiance, Visibility>(args, NeuralFogRadiance(radianceY, radianceCoCg),
+  return integrateAtmosphereRange<Fog, NeuralFogRadiance, Visibility>(args, NeuralFogRadiance(radiance),
     weather, base, detail, cloudLighting, ray, rangeBegin, rangeEnd, cloudAmbient, airTables);
 }

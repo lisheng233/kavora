@@ -7,15 +7,15 @@ import "rtx/algorithm/fog_radiance_cache.slang";
 
 #include "rtx/utility/procedural_noise.slangh"
 
-float3 incidentVolumeIrradiance(Sampler3D<float4> y, Sampler3D<float2> chroma, VolumeArgs args, float3 position)
+float3 incidentVolumeIrradiance(Sampler3D<float4> atlas, VolumeArgs args, float3 position)
 {
-  return fogIncidentRadiance(args, y, chroma, position).irradiance();
+  return fogIncidentRadiance(args, atlas, position).meanRadiance();
 }
 
-float3 phaseWeightedVolumeRadiance(Sampler3D<float4> y, Sampler3D<float2> chroma, VolumeArgs args,
+float3 phaseWeightedVolumeRadiance(Sampler3D<float4> atlas, VolumeArgs args,
   float3 position, float3 direction, float anisotropy)
 {
-  return fogIncidentRadiance(args, y, chroma, position).evaluate(projectFogPhase(anisotropy, direction));
+  return fogIncidentRadiance(args, atlas, position).evaluate(projectFogPhase(anisotropy, direction));
 }
 
 float fogSegmentDensity(VolumeArgs args, float3 from, float3 to, float distance)

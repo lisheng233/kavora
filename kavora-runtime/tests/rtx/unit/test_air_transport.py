@@ -140,7 +140,7 @@ class Probe:
             bindings["MediumExtinction"] = list(medium_extinction)
             bindings["DiffuseBoundary"] = list(diffuse_boundary)
         elif entry == "fogSky":
-            bindings.update({key: self.bindings[key] for key in ("Volume", "Chroma")})
+            bindings["Volume"] = self.bindings["Volume"]
         self.kernels[entry].dispatch(thread_count=[len(origins), 1, 1], vars=bindings)
         return output.to_numpy().view(np.float32).reshape(len(origins), stride, 4)
 

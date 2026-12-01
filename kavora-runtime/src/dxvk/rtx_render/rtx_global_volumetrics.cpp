@@ -230,8 +230,7 @@ namespace dxvk {
         COMMON_RAYTRACING_BINDINGS
         STRUCTURED_BUFFER(VOLUME_NRC_WEIGHTS_BINDING)
         SAMPLER3D(VOLUME_NRC_ENCODING_BINDING)
-        RW_TEXTURE3D(VOLUME_NRC_RADIANCE_Y_BINDING)
-        RW_TEXTURE3D(VOLUME_NRC_RADIANCE_COCG_BINDING)
+        RW_TEXTURE3D(VOLUME_NRC_RADIANCE_BINDING)
       END_PARAMETER()
     };
 
@@ -920,8 +919,7 @@ namespace dxvk {
     {
       ScopedGpuProfileZone(ctx, "Volume NRC Batch Inference");
       bindVolumeNrcQuery(ctx, VOLUME_NRC_WEIGHTS_BINDING, VOLUME_NRC_ENCODING_BINDING);
-      ctx->bindResourceView(VOLUME_NRC_RADIANCE_Y_BINDING, m_filteredRadianceY.view, nullptr);
-      ctx->bindResourceView(VOLUME_NRC_RADIANCE_COCG_BINDING, m_filteredRadianceCoCg.view, nullptr);
+      ctx->bindResourceView(VOLUME_NRC_RADIANCE_BINDING, m_filteredRadiance.view, nullptr);
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeNrcPredictShader::getShader());
       ctx->dispatch(VOLUME_NRC_BRICKS_X * VOLUME_NRC_LEVELS * VOLUME_NRC_SAMPLES_PER_AXIS / 8,
         VOLUME_NRC_BRICKS_Y * VOLUME_NRC_SAMPLES_PER_AXIS / 4, VOLUME_NRC_BRICKS_Z * VOLUME_NRC_SAMPLES_PER_AXIS / 2);
@@ -969,19 +967,17 @@ namespace dxvk {
   void RtxGlobalVolumetrics::allocateVolumeNrcImages(RtxContext* ctx) {
     Rc<DxvkContext> resourceContext = ctx;
 
-    constexpr VkExtent3D probeExtent {
+    constexpr VkExtent3D radianceExtent {
       VOLUME_NRC_BRICKS_X * VOLUME_NRC_LEVELS * VOLUME_NRC_SAMPLES_PER_AXIS,
       VOLUME_NRC_BRICKS_Y * VOLUME_NRC_SAMPLES_PER_AXIS,
-      VOLUME_NRC_BRICKS_Z * VOLUME_NRC_SAMPLES_PER_AXIS
+      3 * VOLUME_NRC_BRICKS_Z * VOLUME_NRC_SAMPLES_PER_AXIS
     };
-    if (!m_filteredRadianceY.isValid()) {
+    if (!m_filteredRadiance.isValid()) {
       m_volumeNrcEncoding = Resources::createImageResource(resourceContext, "Volume NRC latent features",
         { VOLUME_NRC_BRICKS_X * VOLUME_NRC_LEVELS, VOLUME_NRC_BRICKS_Y, VOLUME_NRC_BRICKS_Z },
         VK_FORMAT_R16G16_SFLOAT, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
-      m_filteredRadianceY = Resources::createImageResource(resourceContext, "Volume NRC radiance SH(Y)", probeExtent,
+      m_filteredRadiance = Resources::createImageResource(resourceContext, "Volume NRC RGB radiance moments", radianceExtent,
         VK_FORMAT_R16G16B16A16_SFLOAT, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
-      m_filteredRadianceCoCg = Resources::createImageResource(resourceContext, "Volume NRC radiance (Co, Cg)", probeExtent,
-        VK_FORMAT_R16G16_SFLOAT, 1, VK_IMAGE_TYPE_3D, VK_IMAGE_VIEW_TYPE_3D);
     }
   }
 

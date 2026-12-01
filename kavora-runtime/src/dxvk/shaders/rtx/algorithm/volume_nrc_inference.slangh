@@ -2,34 +2,34 @@
 #pragma once
 
 import "rtx/algorithm/volume_nrc_network.slang";
-#include "rtx/concept/light/spherical_harmonics.slangh"
+import "rtx/algorithm/fog_radiance_cache.slang";
 #include "rtx/pass/volumetrics/volume_sky_sampling.h"
 #include "rtx/utility/common.slangh"
 
-SphericalHarmonic volumeSkyMoments(Texture2D<float4> sky)
+VolumeRadiance volumeSkyMoments(Texture2D<float4> sky)
 {
-  SphericalHarmonic incident = SphericalHarmonic::create();
-  incident.setY(sky[uint2(0, VOLUME_SKY_MOMENTS_ROW)]);
-  incident.setCoCg(sky[uint2(1, VOLUME_SKY_MOMENTS_ROW)].xy);
+  VolumeRadiance incident;
+  [unroll]
+  for (uint c = 0; c < 3; c++)
+  {
+    incident.moments[c] = sky[uint2(c, VOLUME_SKY_MOMENTS_ROW)];
+  }
   return incident;
 }
 
-SphericalHarmonic volumeNrcIncident(ByteAddressBuffer weights, Sampler3D<float2> encoding,
+VolumeRadiance volumeNrcIncident(ByteAddressBuffer weights, Sampler3D<float2> encoding,
   VolumeArgs volume, float3 position)
 {
-  float4 y;
-  float2 chroma;
-  predictVolumeRadiance(weights, encodeVolumeQuery(volume, encoding, position), y, chroma);
-  y = clamp(sanitize(y, float4(0)), -65504.0f, 65504.0f);
-  chroma = clamp(sanitize(chroma, float2(0)), -65504.0f, 65504.0f);
-  // Bound the first moment by the zeroth and keep its mean colour nonnegative.
-  y.w = max(y.w, 0.0f);
-  const float angularLimit = (SH_C1 / SH_C0) * y.w;
-  y.xyz *= min(1.0f, angularLimit / max(length(y.xyz), 1e-6f));
-  const float3 rgb = yCoCgToRGB(float3(0.0f, chroma * SH_C0));
-  chroma *= min(1.0f, y.w / max(1e-6f, -min(rgb.x, min(rgb.y, rgb.z))));
-  SphericalHarmonic result = SphericalHarmonic::create();
-  result.setY(y);
-  result.setCoCg(chroma);
-  return result;
+  VolumeRadiance incident = predictVolumeRadiance(weights, encodeVolumeQuery(volume, encoding, position));
+  [unroll]
+  for (uint c = 0; c < 3; c++)
+  {
+    float4 sh = sanitize(incident.moments[c], float4(0));
+    sh.w = max(sh.w, 0.0f);
+    // A nonnegative angular distribution has |first moment| <= sqrt(3) * DC.
+    const float limit = sqrt(3.0f) * sh.w;
+    sh.xyz *= min(1.0f, limit / max(length(sh.xyz), 1e-20f));
+    incident.moments[c] = sh;
+  }
+  return incident;
 }

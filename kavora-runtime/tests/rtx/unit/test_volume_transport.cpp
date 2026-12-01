@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "../../../src/dxvk/shaders/rtx/utility/shader_types.h"
 #include "../../../src/dxvk/shaders/rtx/utility/volume_integral.h"
+#include "../../../src/dxvk/shaders/rtx/utility/volume_radiance.h"
 
 #include <array>
 #include <cstdio>
@@ -40,9 +41,43 @@ namespace {
     require(std::abs(actual.radiance - expected.radiance) < 0.00002 * std::max(1.0, std::abs(expected.radiance))
       && std::abs(actual.transmittance - expected.transmittance) < 0.00002, message);
   }
+
+  void verifyDirectionalRadiance() {
+    constexpr double sphereArea = 12.56637061435917295;
+    const dxvk::float3 east(1, 0, 0), west(-1, 0, 0);
+    const dxvk::float4 red = dxvk::volumePhaseBasis(east, 1);
+    const dxvk::float4 blue = dxvk::volumePhaseBasis(west, 1);
+    const dxvk::float4 green(0.0f);
+    for (float g : { -0.25f, 0.0f, 0.25f }) {
+      for (const auto& view : { east, west, dxvk::float3(0, 1, 0) }) {
+        const auto result = dxvk::evaluateVolumeMoments(red, green, blue, dxvk::volumePhaseBasis(view, g));
+        // Two opposite unit-energy lights have equal DC and opposite first moments.
+        require(std::abs(result.x - (1.0 + 3.0 * g * view.x) / sphereArea) < 1e-7 &&
+          std::abs(result.z - (1.0 - 3.0 * g * view.x) / sphereArea) < 1e-7 && result.y == 0.0f,
+          "Opposite red and blue light directions lost their independent phase response");
+      }
+    }
+
+    // A sky linear in direction has no energy above degree one. Six antipodal
+    // samples integrate its moments exactly, including its white isotropic mean.
+    std::array<dxvk::float4, 3> sky = {};
+    for (auto ray : { east, west, dxvk::float3(0, 1, 0), dxvk::float3(0, -1, 0),
+                               dxvk::float3(0, 0, 1), dxvk::float3(0, 0, -1) }) {
+      const auto basis = dxvk::volumePhaseBasis(ray, 1) * float(sphereArea / 6.0);
+      sky[0] += basis * (1.0f + 0.8f * ray.x);
+      sky[1] += basis;
+      sky[2] += basis * (1.0f - 0.8f * ray.x);
+    }
+    for (float g : { -0.8f, 0.0f, 0.8f }) {
+      const auto result = dxvk::evaluateVolumeMoments(sky[0], sky[1], sky[2], dxvk::volumePhaseBasis(east, g));
+      require(std::abs(result.x - (1.0f + 0.8f * g)) < 1e-6f && std::abs(result.y - 1.0f) < 1e-6f &&
+        std::abs(result.z - (1.0f - 0.8f * g)) < 1e-6f, "HG convolution changed the sky's colour or mean energy");
+    }
+  }
 }
 
 int main() {
+  verifyDirectionalRadiance();
   require(dxvk::volumeSourceIntegral(0, 0, 1) == 0, "Empty segment emits light");
   require(dxvk::volumeSourceIntegral(0, 7, 1) == 7, "Zero extinction loses its finite integral");
   require(dxvk::volumeTransmittance(0, std::numeric_limits<float>::infinity()) == 1,

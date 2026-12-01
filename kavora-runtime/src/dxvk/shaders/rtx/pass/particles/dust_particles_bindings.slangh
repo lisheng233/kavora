@@ -29,11 +29,8 @@
 layout(push_constant)
 ConstantBuffer<DustParticleSystemConstants> particleCb;
 
-layout(binding = DUST_PARTICLES_BINDING_FILTERED_RADIANCE_Y_INPUT)
-Sampler3D<float4> FilteredAccumulatedRadianceY;
-
-layout(binding = DUST_PARTICLES_BINDING_FILTERED_RADIANCE_CO_CG_INPUT)
-Sampler3D<float2> FilteredAccumulatedRadianceCoCg;
+layout(binding = DUST_PARTICLES_BINDING_FILTERED_RADIANCE_INPUT)
+Sampler3D<float4> VolumeFilteredRadiance;
 
 layout(binding = DUST_PARTICLES_BINDING_DEPTH_INPUT)
 Sampler2D<float> PrimaryDepth;

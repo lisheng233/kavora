@@ -5,7 +5,6 @@
 #include "rtx/algorithm/volume_lighting.slangh"
 #include "rtx/algorithm/volume_visibility.slangh"
 #include "rtx/algorithm/rtxdi/rtxdi.slangh"
-#include "rtx/concept/light/spherical_harmonics.slangh"
 #include "rtx/concept/surface_material/surface_material.slangh"
 #include "rtx/pass/volumetrics/volume_sky_sampling.h"
 #include "rtx/algorithm/volume_nrc_surface.slangh"
@@ -214,8 +213,12 @@ VolumeNrcObservation volumeNrcTraceTarget(float3 position, Texture2D<float4> sky
   // Add the mean of the sky bank scaled by previous visibility. The current
   // ray estimates the difference, so open sky and deep shadow both converge
   // without injecting the variation of an unrelated sampled direction.
-  SphericalHarmonic radiance = volumeSkyMoments(skySamples);
-  radiance.scale(skyVisibility);
+  VolumeRadiance radiance = volumeSkyMoments(skySamples);
+  [unroll]
+  for (uint c = 0; c < 3; c++)
+  {
+    radiance.moments[c] *= skyVisibility;
+  }
   skyTransmission = 0;
   VolumeNrcVertex vertex = {};
   vertex.position = position;
@@ -250,10 +253,10 @@ VolumeNrcObservation volumeNrcTraceTarget(float3 position, Texture2D<float4> sky
       // that the cache excludes at each query point.
       if (vertex.scattered && allowBootstrap && fogRadianceContains(cb.volumeArgs, vertex.position))
       {
-        const SphericalHarmonic incident = volumeNrcIncident(weights, encoding, cb.volumeArgs, vertex.position);
+        const VolumeRadiance incident = volumeNrcIncident(weights, encoding, cb.volumeArgs, vertex.position);
         const float g = isWaterMedium(vertex.medium, cb.waterMediumMaterialIndex)
           ? cb.volumeArgs.waterAnisotropy : cb.volumeArgs.volumetricFogAnisotropy;
-        const float3 value = incident.evaluateHenyeyGreenstein(vertex.direction, g);
+        const float3 value = incident.evaluate(projectFogPhase(g, vertex.direction));
         radiance.addRadiance(vertex.throughput * value, vertex.direction);
         learnedVolumeTail = true;
       }
@@ -290,7 +293,6 @@ VolumeNrcObservation volumeNrcTraceTarget(float3 position, Texture2D<float4> sky
       }
     }
   }
-  observation.y = radiance.getY();
-  observation.chroma = radiance.getCoCg();
+  observation.radiance = radiance;
   return observation;
 }

@@ -47,8 +47,7 @@ namespace dxvk {
       BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
 
-        SAMPLER3D(DUST_PARTICLES_BINDING_FILTERED_RADIANCE_Y_INPUT)
-        SAMPLER3D(DUST_PARTICLES_BINDING_FILTERED_RADIANCE_CO_CG_INPUT)
+        SAMPLER3D(DUST_PARTICLES_BINDING_FILTERED_RADIANCE_INPUT)
         RW_STRUCTURED_BUFFER(DUST_PARTICLES_BINDING_PARTICLES_BUFFER_INOUT)
       END_PARAMETER()
 
@@ -291,10 +290,8 @@ namespace dxvk {
     Rc<DxvkSampler> linearSampler = resourceManager.getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT);
 
     const RtxGlobalVolumetrics& globalVolumetrics = ctx->getCommonObjects()->metaGlobalVolumetrics();
-    ctx->bindResourceView(DUST_PARTICLES_BINDING_FILTERED_RADIANCE_Y_INPUT, globalVolumetrics.getFilteredRadianceY().view, nullptr);
-    ctx->bindResourceSampler(DUST_PARTICLES_BINDING_FILTERED_RADIANCE_Y_INPUT, linearSampler);
-    ctx->bindResourceView(DUST_PARTICLES_BINDING_FILTERED_RADIANCE_CO_CG_INPUT, globalVolumetrics.getFilteredRadianceCoCg().view, nullptr);
-    ctx->bindResourceSampler(DUST_PARTICLES_BINDING_FILTERED_RADIANCE_CO_CG_INPUT, linearSampler);
+    ctx->bindResourceView(DUST_PARTICLES_BINDING_FILTERED_RADIANCE_INPUT, globalVolumetrics.getFilteredRadiance().view, nullptr);
+    ctx->bindResourceSampler(DUST_PARTICLES_BINDING_FILTERED_RADIANCE_INPUT, linearSampler);
     ctx->bindResourceBuffer(DUST_PARTICLES_BINDING_PARTICLES_BUFFER_INOUT, DxvkBufferSlice(m_particles));
     ctx->bindResourceView(DUST_PARTICLES_BINDING_DEPTH_INPUT, resources.get<&RaytracingFrame::m_primaryDepth>().view, nullptr);
     ctx->bindResourceSampler(DUST_PARTICLES_BINDING_DEPTH_INPUT, linearSampler);

@@ -87,7 +87,7 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
   const CloudLightingCache lighting = sceneCloudLightingCache();
   const bool sampled = CameraRadiance && cb.enableDLSSRR && !volume.clouds.referenceViewScattering;
   const float scatteringQuantile = sampled && ray.hasCloud ? cloudScatteringQuantile(cameraPixel, cb.frameIdx) : 0.0f;
-  const NeuralFogRadiance fog = NeuralFogRadiance(VolumeFilteredRadianceY, VolumeFilteredRadianceCoCg);
+  const NeuralFogRadiance fog = NeuralFogRadiance(VolumeFilteredRadiance);
   typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true>;
   const float4 fogPhase = projectFogPhase(volume.volumetricFogAnisotropy, direction);
   const float3 exteriorFog = ray.fogInterval.y > ray.fogInterval.x ? evaluateFogSky(fogPhase) : float3(0);

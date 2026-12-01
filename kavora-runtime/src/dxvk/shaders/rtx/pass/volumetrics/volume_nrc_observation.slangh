@@ -2,11 +2,11 @@
 #pragma once
 
 #include "rtx/pass/volumetrics/volume_nrc.h"
+import "rtx/algorithm/fog_radiance_cache.slang";
 
 struct VolumeNrcObservation
 {
-  float4 y;
-  float2 chroma;
+  VolumeRadiance radiance;
   uint active;
   uint surfaceQuery;
   float3 surfaceWeight;

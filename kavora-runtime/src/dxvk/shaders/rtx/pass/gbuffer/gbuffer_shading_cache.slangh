@@ -49,8 +49,8 @@ vec3 approximateDiffuseLayerRadiance(SurfaceInteraction surfaceInteraction,
 
   // Fetch data from the radiance cache for the current surface interaction
 
-  const vec3 accumulatedOutgoingRadiance = incidentVolumeIrradiance(VolumeFilteredRadianceY,
-    VolumeFilteredRadianceCoCg, cb.volumeArgs, surfaceInteraction.position);
+  const vec3 accumulatedOutgoingRadiance = incidentVolumeIrradiance(VolumeFilteredRadiance,
+    cb.volumeArgs, surfaceInteraction.position);
 
   // Light the surface to add in a diffuse layer approximation
 

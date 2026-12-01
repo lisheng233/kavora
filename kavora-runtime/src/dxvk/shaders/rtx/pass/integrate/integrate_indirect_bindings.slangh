@@ -97,11 +97,8 @@ Texture2D<float2> GBufferLast;
 layout(rgba32f, binding = INTEGRATE_INDIRECT_BINDING_PREV_WORLD_POSITION_INPUT)
 Texture2D<float4> PreviousWorldPosition_WorldTriangleNormal;
 
-layout(binding = INTEGRATE_INDIRECT_BINDING_VOLUME_FILTERED_RADIANCE_Y_INPUT)
-Sampler3D<float4> VolumeFilteredRadianceY;
-
-layout(binding = INTEGRATE_INDIRECT_BINDING_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT)
-Sampler3D<float2> VolumeFilteredRadianceCoCg;
+layout(binding = INTEGRATE_INDIRECT_BINDING_VOLUME_FILTERED_RADIANCE_INPUT)
+Sampler3D<float4> VolumeFilteredRadiance;
 
 layout(r32f, binding = INTEGRATE_INDIRECT_BINDING_PRIMARY_HIT_DISTANCE_INPUT)
 Texture2D<float> PrimaryHitDistance;

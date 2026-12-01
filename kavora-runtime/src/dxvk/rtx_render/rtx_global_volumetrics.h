@@ -290,8 +290,7 @@ namespace dxvk {
     Rc<DxvkImageView> getSkyLuminanceCdf() const { return m_volumeSkyCdf.view; }
     Rc<DxvkImageView> getSkySamples() const { return m_volumeSkySamples.view; }
     
-    const Resources::Resource& getFilteredRadianceY() const { return m_filteredRadianceY; }
-    const Resources::Resource& getFilteredRadianceCoCg() const { return m_filteredRadianceCoCg; }
+    const Resources::Resource& getFilteredRadiance() const { return m_filteredRadiance; }
 
     void showImguiUserSettings();
     void showImguiSettings();
@@ -330,8 +329,7 @@ namespace dxvk {
     Rc<DxvkBuffer> m_volumeNrcObservations;
     Rc<DxvkBuffer> m_volumeNrcWeights;
     Resources::Resource m_volumeNrcEncoding;
-    Resources::Resource m_filteredRadianceY;
-    Resources::Resource m_filteredRadianceCoCg;
+    Resources::Resource m_filteredRadiance;
     bool m_volumeNrcReset = true;
 
     virtual bool isEnabled() const override;

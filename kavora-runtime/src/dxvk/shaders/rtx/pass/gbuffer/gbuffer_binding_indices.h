@@ -31,8 +31,7 @@
 #define GBUFFER_BINDING_LINEAR_WRAP_SAMPLER                                     37
 #define GBUFFER_BINDING_SKYPROBE                                                38
 #define GBUFFER_BINDING_SKYMATTE                                                39
-#define GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_Y_INPUT                        40
-#define GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_CO_CG_INPUT                    41
+#define GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT                        40
 #define GBUFFER_BINDING_WATER_SIMULATION                                       42
 #define GBUFFER_BINDING_WATER_WIND                                             43
 #define GBUFFER_BINDING_WATER_RINGS                                            44
