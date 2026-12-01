@@ -233,7 +233,7 @@ public interface IAirLightVisibility
 {
   static float projectedVisibility(AirArgs args, uint light, float3 position);
   static float cloudTransmission(uint light, float3 position, float3 direction);
-  static float3 directFogTransmission(AirArgs args, uint light, float3 position, float3 fogTransmission);
+  static float3 directFogVisibility(AirArgs args, uint light, float3 position);
   static float3 diffuseIncident(float3 exterior, float3 position);
 };
 
@@ -242,10 +242,7 @@ public struct UnobstructedAir : IAirLightVisibility
 {
   public static float projectedVisibility(AirArgs args, uint light, float3 position) { return 1; }
   public static float cloudTransmission(uint light, float3 position, float3 direction) { return 1; }
-  public static float3 directFogTransmission(AirArgs args, uint light, float3 position, float3 fogTransmission)
-  {
-    return fogTransmission;
-  }
+  public static float3 directFogVisibility(AirArgs args, uint light, float3 position) { return 1; }
   public static float3 diffuseIncident(float3 exterior, float3 position) { return exterior; }
 };
 
