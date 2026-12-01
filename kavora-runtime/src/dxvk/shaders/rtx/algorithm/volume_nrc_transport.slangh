@@ -175,10 +175,16 @@ VolumeNrcVertex volumeNrcContinuation(float3 position, inout RAB_RandomSamplerSt
   return vertex;
 }
 
-void volumeNrcTraceTarget(float3 position, Texture2D<float4> skySamples,
-  inout RAB_RandomSamplerState random, out float target[VOLUME_NRC_OUTPUTS])
+void volumeNrcTraceTarget(float3 position, Texture2D<float4> skySamples, float skyVisibility,
+  inout RAB_RandomSamplerState random, out float target[VOLUME_NRC_OUTPUTS], out float skyTransmission)
 {
   SphericalHarmonic radiance = SphericalHarmonic::create();
+  // Add the mean of the sky bank scaled by previous visibility. The current
+  // ray estimates the difference, so open sky and deep shadow both converge
+  // without injecting the variation of an unrelated sampled direction.
+  radiance.setY(skyVisibility * skySamples[uint2(0, VOLUME_SKY_MOMENTS_ROW)]);
+  radiance.setCoCg(skyVisibility * skySamples[uint2(1, VOLUME_SKY_MOMENTS_ROW)].xy);
+  skyTransmission = 0;
   VolumeNrcVertex vertex = { position, 0, 0, float3(1), false };
   // Share the same local-light and sky visibility evaluation between both
   // vertices. Keeping it inside the loop limits driver code duplication.
@@ -207,7 +213,13 @@ void volumeNrcTraceTarget(float3 position, Texture2D<float4> skySamples,
       {
         // The sky bank already includes cloud transport.
         const Ray ray = volumeNrcRay(vertex.position, light.direction, light.distance);
-        const float3 transmission = volumeNrcVisibleLight(ray, sky, light.cloudShadowSlot);
+        float3 transmission = volumeNrcVisibleLight(ray, sky, light.cloudShadowSlot);
+        if (sky && !continuation)
+        {
+          skyTransmission = saturate(calcBt709Luminance(light.weightedRadiance * transmission)
+            / calcBt709Luminance(light.weightedRadiance));
+          transmission -= skyVisibility;
+        }
         const float3 value = vertex.throughput * light.weightedRadiance * transmission * response;
         radiance.addRadiance(sanitize(value, float3(0)), continuation ? vertex.direction : light.direction);
       }

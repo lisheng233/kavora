@@ -8,9 +8,9 @@
 #define VOLUME_NRC_SAMPLES_PER_AXIS 2
 #define VOLUME_NRC_WIDTH 8
 #define VOLUME_NRC_OUTPUTS 6
-// A world-brick key and count, four parameters per hidden unit, and
+// A world-brick key, count and mean sky visibility, four parameters per hidden unit, and
 // one coefficient per hidden unit plus a bias per output.
-#define VOLUME_NRC_MODEL_WORDS (4 + 4 * VOLUME_NRC_WIDTH + (VOLUME_NRC_WIDTH + 1) * VOLUME_NRC_OUTPUTS)
+#define VOLUME_NRC_MODEL_WORDS (5 + 4 * VOLUME_NRC_WIDTH + (VOLUME_NRC_WIDTH + 1) * VOLUME_NRC_OUTPUTS)
 
 #define VOLUME_NRC_TENSOR_ROW_BYTES (2 * VOLUME_NRC_WIDTH)
 #define VOLUME_NRC_TENSOR_MATRIX_BYTES (VOLUME_NRC_WIDTH * VOLUME_NRC_TENSOR_ROW_BYTES)

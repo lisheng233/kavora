@@ -34,9 +34,11 @@ void main(uint3 task : SV_DispatchThreadID)
   RAB_RandomSamplerState random = RAB_InitRandomSampler(uint2(index, keyHash), cb.frameIdx, 0);
   const float3 offset = float3(RAB_GetNextRandom(random), RAB_GetNextRandom(random), RAB_GetNextRandom(random));
   float target[VOLUME_NRC_OUTPUTS];
-  volumeNrcTraceTarget(grid.position(cell, offset), SkySamples, random, target);
+  float skyTransmission;
+  const float skyVisibility = fresh ? 0 : Models[index].skyVisibility;
+  volumeNrcTraceTarget(grid.position(cell, offset), SkySamples, skyVisibility, random, target, skyTransmission);
   VolumeNrcModel model = fresh ? VolumeNrcModel::create(key) : Models[index];
-  model.train(offset, target, cb.volumeArgs.fogCacheMaxSamples);
+  model.train(offset, target, skyTransmission, cb.volumeArgs.fogCacheMaxSamples);
   Models[index] = model;
   model.publish(Weights, index);
 }

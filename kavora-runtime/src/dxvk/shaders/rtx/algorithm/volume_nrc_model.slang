@@ -7,6 +7,7 @@ public struct VolumeNrcModel
 {
   public int3 brick;
   public uint sampleCount;
+  public float skyVisibility;
   float4 encoder[VOLUME_NRC_WIDTH];
   float decoder[VOLUME_NRC_OUTPUTS][VOLUME_NRC_WIDTH + 1];
 
@@ -76,7 +77,7 @@ public struct VolumeNrcModel
   }
 
   [mutating]
-  public void train(float3 offset, float target[VOLUME_NRC_OUTPUTS], uint maxSamples)
+  public void train(float3 offset, float target[VOLUME_NRC_OUTPUTS], float skyTransmission, uint maxSamples)
   {
     // Bootstrap a constant estimate from the first observation. Subsequent
     // samples train the spatial residual and the nonlinear encoding together.
@@ -87,6 +88,7 @@ public struct VolumeNrcModel
       {
         decoder[c][VOLUME_NRC_WIDTH] = target[c];
       }
+      skyVisibility = skyTransmission;
       sampleCount = 1;
       return;
     }
@@ -102,6 +104,7 @@ public struct VolumeNrcModel
       norm = mad(features[h], features[h], norm);
     }
     const float rate = rcp(float(min(sampleCount, maxSamples - 1) + 1));
+    skyVisibility = lerp(skyVisibility, skyTransmission, rate);
     [unroll]
     for (uint c = 0; c < VOLUME_NRC_OUTPUTS; c++)
     {

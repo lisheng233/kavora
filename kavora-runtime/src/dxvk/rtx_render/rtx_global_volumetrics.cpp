@@ -155,6 +155,15 @@ namespace dxvk {
 
     PREWARM_SHADER_PIPELINE(VolumeSkySamplesShader);
 
+    class VolumeSkyMomentsShader : public ManagedShader {
+      SHADER_SOURCE(VolumeSkyMomentsShader, VK_SHADER_STAGE_COMPUTE_BIT, volume_sky_moments)
+      BEGIN_PARAMETER()
+        RW_TEXTURE2D(VOLUME_SKY_SAMPLES_BINDING)
+      END_PARAMETER()
+    };
+
+    PREWARM_SHADER_PIPELINE(VolumeSkyMomentsShader);
+
     class VolumeNrcTrainShader : public ManagedShader {
       SHADER_SOURCE(VolumeNrcTrainShader, VK_SHADER_STAGE_COMPUTE_BIT, volume_nrc_train)
       BINDLESS_ENABLED()
@@ -792,7 +801,7 @@ namespace dxvk {
         { CLOUD_SKY_RESOLUTION * 2, CLOUD_SKY_RESOLUTION, 1 }, VK_FORMAT_R32_SFLOAT,
         1, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D);
       m_volumeSkySamples = Resources::createImageResource(resourceContext, "Weighted volume sky samples",
-        { VOLUME_SKY_SAMPLE_COUNT, VOLUME_SKY_MARGINAL_ROW + 1, 1 }, VK_FORMAT_R32G32B32A32_SFLOAT,
+        { VOLUME_SKY_SAMPLE_COUNT, VOLUME_SKY_MOMENTS_ROW + 1, 1 }, VK_FORMAT_R32G32B32A32_SFLOAT,
         1, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D);
     }
     auto& resources = ctx->getResourceManager();
@@ -811,6 +820,9 @@ namespace dxvk {
     ctx->bindResourceView(VOLUME_SKY_SAMPLES_BINDING, m_volumeSkySamples.view, nullptr);
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeSkySamplesShader::getShader());
     ctx->dispatch(VOLUME_SKY_SAMPLE_COUNT / VOLUME_SKY_GROUP_SIZE, 1, 1);
+
+    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeSkyMomentsShader::getShader());
+    ctx->dispatch(1, 1, 1);
   }
 
   void RtxGlobalVolumetrics::dispatch(RtxContext* ctx) {
