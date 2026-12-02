@@ -87,6 +87,9 @@ namespace dxvk {
         ctx.takeScreenshot("rrNormalGuide", rtOutput.m_primaryWorldShadingNormalDLSSRR.image(Resources::AccessType::Read));
         ctx.takeScreenshot("rrDepthGuide", rtOutput.m_primaryDepthDLSSRR.image(Resources::AccessType::Read));
         const bool optical = (rtOutput.m_raytraceArgs.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0;
+        if (optical) {
+          ctx.takeScreenshot("rrOpticalGuide", rtOutput.m_rayReconstructionReflectionGuide.image);
+        }
         const auto& motion = optical ? rtOutput.m_rayReconstructionPrimaryMotion : rtOutput.m_primaryScreenSpaceMotionVector;
         ctx.takeScreenshot("rrMotionGuide", motion.image);
         ctx.takeScreenshot("rrDisocclusionMask", DxvkRayReconstruction::disocclusionGuide(
