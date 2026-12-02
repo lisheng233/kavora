@@ -15,34 +15,59 @@ import "rtx/concept/surface_material/translucent_medium.slang";
 
 layout(binding = GBUFFER_BINDING_LINEAR_WRAP_SAMPLER)
 SamplerState LinearWrapSampler;
+layout(binding = GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT)
+Sampler3D<float4> VolumeFilteredRadiance;
 
 #include "rtx/pass/gbuffer/primary_haze_cache.slangh"
 #include "rtx/algorithm/fog_sky.slangh"
 #include "rtx/algorithm/material_medium.slangh"
 import "rtx/algorithm/volume_optical_sampling.slang";
 
-float2 hazeSceneDepths(uint2 begin, uint2 end, out bool sky)
+struct HazeReceivers
 {
-  float nearest = floatMax;
-  float farthest = 0.0f;
-  sky = false;
+  float nearest;
+  float farthest;
+  float2 proposal;
+
+  bool seesSky() { return proposal.y > 0.0f; }
+  float proposalAt(float begin)
+  {
+    return begin < nearest ? 1.0f : (begin < farthest ? proposal.x : proposal.y);
+  }
+};
+
+HazeReceivers hazeSceneDepths(uint2 begin, uint2 end)
+{
+  HazeReceivers receivers = {};
+  receivers.nearest = floatMax;
+  float firstDepth = 0.0f;
+  float sumOffsets = 0.0f;
+  uint finiteCount = 0;
   for (uint y = begin.y; y <= end.y; ++y)
   {
     for (uint x = begin.x; x <= end.x; ++x)
     {
       const float depth = loadAtmosphereEndpoint(uint2(x, y));
-      nearest = min(nearest, depth);
       if (depth < floatMax)
       {
-        farthest = max(farthest, depth);
-      }
-      else
-      {
-        sky = true;
+        if (finiteCount == 0) firstDepth = depth;
+        ++finiteCount;
+        sumOffsets += depth - firstDepth;
+        receivers.nearest = min(receivers.nearest, depth);
+        receivers.farthest = max(receivers.farthest, depth);
       }
     }
   }
-  return float2(nearest, farthest);
+  const uint count = (end.x - begin.x + 1) * (end.y - begin.y + 1);
+  const float skyCount = float(count - finiteCount);
+  const float span = receivers.farthest - receivers.nearest;
+  // Between the finite endpoints, the integral of the number of receivers still
+  // visible is the sum of their remaining distances. Beyond them, only sky contributes.
+  const float finiteReach = span > 0.0f
+    ? clamp((sumOffsets + float(finiteCount) * (firstDepth - receivers.nearest)) / span, 1.0f, float(finiteCount))
+    : 0.0f;
+  receivers.proposal = sqrt((float2(finiteReach, 0.0f) + skyCount) / float(count));
+  return receivers;
 }
 
 void sortHazeDepths(inout float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS], float end)
@@ -67,15 +92,15 @@ void sortHazeDepths(inout float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS], float end
   }
 }
 
-void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky, VolumeArgs volume)
+void integrateHazeColumn(uint2 column, AtmosphereRay ray, HazeReceivers receivers, VolumeArgs volume)
 {
   const float2 air = ray.airInterval;
   const float2 fog = ray.fogInterval;
   const float mediaEnd = max(air.y, fog.y);
-  const float end = sky ? mediaEnd : min(mediaEnd, scene.y);
+  const float end = receivers.seesSky() ? mediaEnd : min(mediaEnd, receivers.farthest);
   const AirTables airTables = sceneAirTables(volume.air, LinearWrapSampler);
-  const float finiteNear = scene.x == floatMax ? 0.0f : min(scene.x, end);
-  const float finiteFar = scene.x == floatMax ? end : min(scene.y, end);
+  const float finiteNear = receivers.nearest == floatMax ? 0.0f : min(receivers.nearest, end);
+  const float finiteFar = receivers.nearest == floatMax ? end : min(receivers.farthest, end);
   // Keep scene depths, the fog boundaries and depth samples through the air.
   // The uppermost anchor covers the end of all radiance-producing media.
   float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS] = { finiteNear, finiteFar, fog.x, fog.y,
@@ -83,18 +108,20 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
   sortHazeDepths(depths, end);
   const float4 phase = projectFogPhase(volume.volumetricFogAnisotropy, ray.direction);
   const float3 exteriorFog = fog.y > fog.x ? evaluateFogSky(phase) : float3(0);
-  var haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, ClearFogRadiance, SceneAirVisibility, true>(
-    {}, volume, ray, end, airTables, exteriorFog);
+  var haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true, true>(
+    NeuralFogRadiance(VolumeFilteredRadiance), volume, ray, end, airTables, exteriorFog);
   const uint base = hazeColumnOffset(column);
   FogScatterEstimate estimate = FogScatterEstimate(ray.lightingSampleOffset);
   AtmosphereSegment prefix = emptyAtmosphereSegment();
+  float2 fogGuide = 0;
   float previous = 0;
   for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS; ++i)
   {
     const float next = depths[i];
     if (next > previous)
     {
-      const AtmosphereSegment interval = haze.collect(volume, ray, previous, next, airTables, prefix.transmittance, estimate);
+      const AtmosphereSegment interval = haze.collect<true>(volume, ray, previous, next, airTables,
+        prefix.transmittance, estimate, fogGuide, receivers.proposalAt(previous));
       prefix = composeAtmosphereSegments(prefix, interval);
     }
     const uint offset = base + GBUFFER_HAZE_QUERY_WORDS + i * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS;
@@ -102,6 +129,10 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
     if (next > 0.0f || i == GBUFFER_HAZE_COLUMN_ENDPOINTS - 1)
     {
       storeHazePrefix(offset, prefix);
+    }
+    if (next > 0.0f)
+    {
+      storeHazeFogGuide(offset, fogGuide);
     }
     previous = next;
   }
@@ -126,14 +157,14 @@ void main(uint2 column : SV_DispatchThreadID)
   const uint padding = stride / 2;
   const uint2 supportBegin = uint2(max(int2(begin) - int(padding), 0));
   const uint2 supportEnd = min(end + padding, cb.camera.resolution - 1);
-  bool sky;
-  const float2 scene = hazeSceneDepths(supportBegin, supportEnd, sky);
+  const HazeReceivers receivers = hazeSceneDepths(supportBegin, supportEnd);
+  const float sceneEnd = receivers.seesSky() ? floatMax : receivers.farthest;
   const float u = volumeLightingSampleOffset(column, cb.frameIdx);
   const uint medium = cb.startInMediumMaterialIndex;
   if (medium != SURFACE_INDEX_INVALID)
   {
     const OpticalSample sample = sampleWaterScattering(materialMediumExtinction(medium),
-      cb.volumeArgs.waterScattering, sky ? floatMax : scene.y, u);
+      cb.volumeArgs.waterScattering, sceneEnd, u);
     storeHazeScatterQuery(hazeColumnOffset(column, true), { sample.weight, sample.distance });
     return;
   }
@@ -141,6 +172,6 @@ void main(uint2 column : SV_DispatchThreadID)
   VolumeArgs volume = cb.volumeArgs;
   volume.clouds.enable = 0;
   const AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, cameraRay.origin,
-    cameraRay.direction, sky ? floatMax : scene.y, 0, 0, u);
-  integrateHazeColumn(column, ray, scene, sky, volume);
+    cameraRay.direction, sceneEnd, 0, 0, u);
+  integrateHazeColumn(column, ray, receivers, volume);
 }

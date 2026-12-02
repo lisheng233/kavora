@@ -514,3 +514,14 @@ bool needsPrimaryVolumePrepass(ConstantBuffer<RaytraceArgs> args)
     return args.volumeArgs.waterScatters != 0 && args.startInMediumMaterialIndex == args.waterMediumMaterialIndex;
   return (args.volumeArgs.enable | args.volumeArgs.clouds.enable | args.volumeArgs.air.enable) != 0;
 }
+
+// The air-column pass supplies an RR response only for the first physical segment.
+#ifdef __cplusplus
+inline bool usesCameraFogGuide(const RaytraceArgs& args) {
+#else
+[ForceInline]
+bool usesCameraFogGuide(ConstantBuffer<RaytraceArgs> args)
+{
+#endif
+  return args.enableDLSSRR && args.volumeArgs.enable && args.startInMediumMaterialIndex == SURFACE_INDEX_INVALID;
+}

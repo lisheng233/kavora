@@ -82,16 +82,27 @@ AtmosphereSegment loadHazePrefix(uint offset)
   return prefix;
 }
 
-AtmosphereSegment sampleHazePrefix(uint offset, float distance)
+void storeHazeFogGuide(uint offset, float2 guide)
 {
-  if (distance <= 0.0f) return emptyAtmosphereSegment();
-  if (distance == floatMax)
-  {
-    return loadHazePrefix(offset + (GBUFFER_HAZE_COLUMN_ENDPOINTS - 1) * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS);
-  }
+  guide = saturate(guide);
+  PathStorage[offset + GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS - 1] = packHalf2x16(float2(guide.x, min(guide.x, guide.y)));
+}
 
+float2 loadHazeFogGuide(uint offset)
+{
+  const uint packed = PathStorage[offset + GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS - 1];
+  return float2(f16tof32(packed & 0xffffu), f16tof32(packed >> 16));
+}
+
+uint findHazePrefixEnd(uint offset, float distance)
+{
   uint lo = 0;
   uint hi = GBUFFER_HAZE_COLUMN_ENDPOINTS - 1;
+  if (distance == floatMax)
+  {
+    return offset + hi * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS;
+  }
+
   [unroll]
   for (uint step = 0; step < 3; ++step)
   {
@@ -101,7 +112,24 @@ AtmosphereSegment sampleHazePrefix(uint offset, float distance)
     else
       hi = mid;
   }
-  const uint endOffset = offset + lo * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS;
+  return offset + lo * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS;
+}
+
+float hazePrefixBeginDepth(uint offset, uint endOffset)
+{
+  return endOffset > offset ? asfloat(PathStorage[endOffset - GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS]) : 0.0f;
+}
+
+float hazePrefixFraction(float distance, float begin, float end)
+{
+  return saturate((distance - begin) / max(end - begin, 1e-6f));
+}
+
+AtmosphereSegment sampleHazePrefix(uint offset, float distance)
+{
+  if (distance <= 0.0f) return emptyAtmosphereSegment();
+  const uint endOffset = findHazePrefixEnd(offset, distance);
+  if (distance == floatMax) return loadHazePrefix(endOffset);
   const float end = asfloat(PathStorage[endOffset]);
   AtmosphereSegment to = loadHazePrefix(endOffset);
   if (distance >= end)
@@ -109,9 +137,21 @@ AtmosphereSegment sampleHazePrefix(uint offset, float distance)
     return to;
   }
   const uint beginOffset = endOffset - GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS;
-  const float begin = lo > 0 ? asfloat(PathStorage[beginOffset]) : 0.0f;
+  const float begin = hazePrefixBeginDepth(offset, endOffset);
   const AtmosphereSegment from = begin > 0.0f ? loadHazePrefix(beginOffset) : emptyAtmosphereSegment();
-  return interpolateAtmospherePrefix(from, to, saturate((distance - begin) / max(end - begin, 1e-6f)));
+  return interpolateAtmospherePrefix(from, to, hazePrefixFraction(distance, begin, end));
+}
+
+float2 sampleHazeFogGuide(uint offset, float distance)
+{
+  const uint endOffset = findHazePrefixEnd(offset, distance);
+  const float end = asfloat(PathStorage[endOffset]);
+  if (end <= 0.0f) return 0;
+  const float2 to = loadHazeFogGuide(endOffset);
+  if (distance >= end) return to;
+  const float begin = hazePrefixBeginDepth(offset, endOffset);
+  const float2 from = begin > 0.0f ? loadHazeFogGuide(endOffset - GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS) : float2(0);
+  return fma(hazePrefixFraction(distance, begin, end), to - from, from);
 }
 
 struct CachedAtmosphereHaze : IAtmosphereHaze
@@ -130,18 +170,25 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
     previousPrefix = emptyAtmosphereSegment();
   }
 
+  uint2 tapColumn(uint tap, out float weight)
+  {
+    const uint2 delta = uint2(tap & 1, tap >> 1);
+    const float2 weights = select(delta == 0, 1.0f - fraction, fraction);
+    weight = weights.x * weights.y;
+    return min(baseColumn + delta, lastColumn);
+  }
+
   AtmosphereSegment prefix<let Water : bool>(float distance)
   {
     AtmosphereSegment result = {};
     [unroll]
     for (uint tap = 0; tap < 4; ++tap)
     {
-      const uint2 delta = uint2(tap & 1, tap >> 1);
-      const float2 weights = select(delta == 0, 1.0f - fraction, fraction);
-      const float weight = weights.x * weights.y;
+      float weight;
+      const uint2 column = tapColumn(tap, weight);
       if (weight > 0)
       {
-        const uint offset = hazeColumnOffset(min(baseColumn + delta, lastColumn), Water);
+        const uint offset = hazeColumnOffset(column, Water);
         AtmosphereSegment sample = emptyAtmosphereSegment();
         if (!Water)
         {
@@ -162,6 +209,24 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
       }
     }
     return result;
+  }
+
+  float2 fogGuide(float distance)
+  {
+    if (distance <= 0.0f) return 0;
+    float2 result = 0;
+    [unroll]
+    for (uint tap = 0; tap < 4; ++tap)
+    {
+      float weight;
+      const uint2 column = tapColumn(tap, weight);
+      if (weight > 0)
+      {
+        result += weight * sampleHazeFogGuide(hazeColumnOffset(column) + GBUFFER_HAZE_QUERY_WORDS, distance);
+      }
+    }
+    result = saturate(result);
+    return float2(result.x, min(result.x, result.y));
   }
 
   [mutating] AtmosphereSegment range(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,

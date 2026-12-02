@@ -78,7 +78,8 @@ namespace dxvk {
 
         RW_TEXTURE2D(RAY_RECONSTRUCTION_DEBUG_VIEW_OUTPUT)
         RW_TEXTURE2D(RAY_RECONSTRUCTION_PRIMARY_DISOCCLUSION_MASK_OUTPUT)
-        RW_TEXTURE2D(RAY_RECONSTRUCTION_RESOLVED_MOTION_OUTPUT)
+        { RAY_RECONSTRUCTION_RESOLVED_MOTION_OUTPUT, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_IMAGE_VIEW_TYPE_2D,
+          VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT },
 
         END_REFLECTED_PARAMETER(checkRayReconstructionSlots)
     };
@@ -188,6 +189,7 @@ namespace dxvk {
 
     const bool preparePassHasWork =
       resolveOpticalGuides ||
+      frameConstants.useCameraFogGuide ||
       !compactedGBuffer ||
       enableDisocclusionMaskBlur() ||
       frameConstants.debugView != DEBUG_VIEW_DISABLED;
@@ -209,6 +211,7 @@ namespace dxvk {
       constants.rcpSquaredDisocclusionMaskBlurGaussianWeightSigma = 1.0f / (disocclusionMaskBlurNormalizedGaussianWeightSigma() * disocclusionMaskBlurNormalizedGaussianWeightSigma());
       constants.enableReSTIRGI = RtxOptions::useReSTIRGI();
       constants.enableOpticalGuide = resolveOpticalGuides;
+      constants.useCameraFogGuide = frameConstants.useCameraFogGuide;
       constants.sparseRenderingArgs = frameConstants.sparseRenderingArgs;
 
       ctx->updateBuffer(m_constants, 0, sizeof(constants), &constants);

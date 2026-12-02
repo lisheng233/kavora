@@ -49,10 +49,10 @@ public VolumeRadiance sampleVolumeMoments(Sampler3D<float4> atlas, float3 uvw)
   return sample;
 }
 
-public VolumeRadiance fogIncidentRadiance(VolumeArgs args, Sampler3D<float4> atlas, float3 position)
+public VolumeRadiance fogIncidentRadiance(VolumeArgs args, Sampler3D<float4> atlas, float3 position, out float remaining)
 {
   VolumeRadiance sample = {};
-  float remaining = 1.0f;
+  remaining = 1.0f;
   [loop]
   for (uint level = 0; level < VOLUME_NRC_LEVELS; level++)
   {
@@ -77,6 +77,12 @@ public VolumeRadiance fogIncidentRadiance(VolumeArgs args, Sampler3D<float4> atl
     }
   }
   return sample;
+}
+
+public VolumeRadiance fogIncidentRadiance(VolumeArgs args, Sampler3D<float4> atlas, float3 position)
+{
+  float remaining;
+  return fogIncidentRadiance(args, atlas, position, remaining);
 }
 
 public float fogRadianceCoverage(VolumeArgs args, float3 position)

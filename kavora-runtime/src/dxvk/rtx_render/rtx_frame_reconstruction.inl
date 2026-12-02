@@ -116,6 +116,7 @@ namespace dxvk {
       .debugKnob = args.debugKnob,
       .frameIdx = args.frameIdx,
       .useOpticalGuides = (args.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0,
+      .useCameraFogGuide = usesCameraFogGuide(args),
       .sparseRenderingArgs = args.sparseRenderingArgs,
     }, {
       .resetHistory = ctx.m_resetHistory,

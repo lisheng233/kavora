@@ -110,6 +110,7 @@ namespace dxvk {
       &RaytracingFrame::m_primaryDepthDLSSRR,
       &RaytracingFrame::m_rayReconstructionSpecularMotion,
       &RaytracingFrame::m_rayReconstructionReflectionGuide,
+      &RaytracingFrame::m_rayReconstructionPrimaryMotion,
       &RaytracingFrame::m_primaryWorldShadingNormalDLSSRR,
       &RaytracingFrame::m_sharedFlagsDense,
       &RaytracingFrame::m_primaryAlbedoDLSSRR,

@@ -58,6 +58,7 @@ namespace dxvk {
       vec4 debugKnob;
       uint32_t frameIdx;
       bool useOpticalGuides;
+      bool useCameraFogGuide;
       const SparseRenderingArgs& sparseRenderingArgs;
     };
 

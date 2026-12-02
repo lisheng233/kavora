@@ -79,5 +79,5 @@ struct RayReconstructionArgs {
   uint disocclusionMaskBlurRadius;
   uint enableReSTIRGI;
   uint enableOpticalGuide;
-  uint pad2;
+  uint useCameraFogGuide;
 };

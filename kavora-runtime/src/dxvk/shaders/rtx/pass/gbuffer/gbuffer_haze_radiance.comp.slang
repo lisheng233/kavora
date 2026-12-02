@@ -21,7 +21,7 @@ void main(uint2 column : SV_DispatchThreadID)
   }
   const Ray ray = hazeColumnCameraRay(column, stride);
   const float3 position = ray.origin + ray.direction * sample.distance;
-  const float3 radiance = sample.weight * resolveFogLighting(position, ray.direction, water);
+  const float3 radiance = sample.weight * resolveFogLighting<true>(position, ray.direction, water);
   // This slot changes from a query weight to a resolved radiance at the same depth.
   storeHazeScatterQuery(base, { radiance, sample.distance });
 }

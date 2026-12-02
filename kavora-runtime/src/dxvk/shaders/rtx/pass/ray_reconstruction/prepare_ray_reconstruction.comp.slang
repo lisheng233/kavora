@@ -304,6 +304,8 @@ void main(uint2 threadId : SV_DispatchThreadID)
   }
 
   uvec2 pixelCoordinate = threadId;
+  // Read before the optical winner replaces this pixel with its motion vector.
+  const float2 foreground = cb.useCameraFogGuide ? ResolvedMotion[pixelCoordinate] : float2(0);
 
   // With sparse rendering on, the GBuffer writes the same path-classified guides directly.
   if (cb.sparseRenderingArgs.mode == SparseRenderingMode::Off)
@@ -323,5 +325,11 @@ void main(uint2 threadId : SV_DispatchThreadID)
     }
   }
 
+  if (foreground.x > 0.0f)
+  {
+    // Unit-white response of the common weather medium, followed by the chosen layer.
+    const float4 background = PrimaryAlbedo[pixelCoordinate];
+    PrimaryAlbedo[pixelCoordinate] = float4((1.0f - foreground.x) * background.rgb + foreground.y, background.a);
+  }
   writeDebugViewOutputs(pixelCoordinate);
 }

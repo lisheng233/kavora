@@ -88,6 +88,7 @@ namespace dxvk {
         RW_TEXTURE2D(GBUFFER_BINDING_WATER_SURFACE_ID)
         SAMPLER(GBUFFER_BINDING_SKY_BACKGROUND_SAMPLER)
         RW_TEXTURE2D(GBUFFER_BINDING_RR_REFLECTION_GUIDE)
+        RW_TEXTURE2D(GBUFFER_BINDING_CAMERA_FOG_GUIDE)
 #undef GBUFFER_WATER_LAYOUT
         SAMPLER(GBUFFER_BINDING_WATER_TILE_SAMPLER)
         SAMPLER(GBUFFER_BINDING_WATER_CLIP_SAMPLER)
@@ -1050,6 +1051,9 @@ namespace dxvk {
       }
       if (cameraInAir) {
         ScopedGpuCommandStreamZone(ctx, "Integrate Atmosphere Pixels");
+        // RR reads the foreground response before reusing the same RG16F pixels for resolved motion.
+        ctx->bindResourceView(GBUFFER_BINDING_CAMERA_FOG_GUIDE,
+          usesCameraFogGuide(args) ? frame.get<&RaytracingFrame::m_rayReconstructionPrimaryMotion>().view : nullptr, nullptr);
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getGbufferPrimaryAtmosphereComputeShader());
         dispatchBands(rayDims, [&](VkExtent3D extent) {
           ctx->pushConstants(0, sizeof(pushArgs), &pushArgs);

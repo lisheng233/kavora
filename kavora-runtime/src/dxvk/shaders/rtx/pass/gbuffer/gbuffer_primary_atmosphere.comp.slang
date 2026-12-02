@@ -12,6 +12,8 @@ import "rtx/algorithm/clouds.slang";
 
 layout(binding = GBUFFER_BINDING_LINEAR_WRAP_SAMPLER)
 SamplerState LinearWrapSampler;
+layout(rg16f, binding = GBUFFER_BINDING_CAMERA_FOG_GUIDE)
+RWTexture2D<float2> CameraFogGuide;
 layout(push_constant)
 ConstantBuffer<GbufferPushConstants> push;
 
@@ -38,6 +40,11 @@ void main(uint2 invocation : SV_DispatchThreadID)
   AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(cb.volumeArgs,
     cameraRay.origin, cameraRay.direction, endpoint);
   const bool hasCloud = ray.firstCloud < endpoint;
+  if (usesCameraFogGuide(cb))
+  {
+    // All optical branches see this same foreground, up to geometry or the first cloud shell.
+    CameraFogGuide[pixel] = haze.fogGuide(min(endpoint, ray.firstCloud));
+  }
   if (cb.enableDLSSRR && hasCloud && endpoint == floatMax && cb.domeLightArgs.active)
   {
     const float phaseWeight = min(cloudBackgroundPhaseWeight(cb.domeLightArgs.projectedBackgrounds[0],
