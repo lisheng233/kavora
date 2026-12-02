@@ -96,7 +96,7 @@ void geometryResolverOutputMiss<
       const float distance = cloudMoments.x / cloudMoments.y * cloudMaxViewDistance(clouds);
       const float3 wind = lerp(clouds.previousWindDelta, clouds.previousHighWindDelta, saturate(cloudMoments.z / cloudMoments.y));
       const VirtualHitProjection cloud = projectVirtualHit(cb.camera, cb.forceStaticSceneMotionVectors, pixelCoordinate, distance, wind);
-      depth = lerp(depth, saturate(cloud.depth), opacity);
+      depth = lerp(depth, cloud.hardwareDepth(), opacity);
       motion = cloud.screenSpaceMotion;
       if (opacity < 1.0f)
       {
@@ -266,12 +266,12 @@ void geometryResolverOutputSurface<
 
   if (PRIMARY_SURFACE)
   {
-    imageStore(PrimaryDepth, pixelCoordinate, projection.depth);
+    imageStore(PrimaryDepth, pixelCoordinate, projection.hardwareDepth());
     imageStore(PrimaryLinearViewZ, pixelCoordinate, projection.linearViewZ);
 
     if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR)
     {
-      PrimaryDepthDLSSRR[pixelCoordinate] = projection.depth;
+      PrimaryDepthDLSSRR[pixelCoordinate] = projection.hardwareDepth();
     }
 
     if (storesGBuffer)
@@ -546,7 +546,7 @@ void geometryResolverOutputSurfaceDynamic(
     const float3 normal = rrVirtualNormal(float3(rrMaterial.worldShadingNormal), accumulatedRotation,
       directionAltered && cb.enableCalculateVirtualShadingNormals);
     const bool dominant = resolveWaterReflectionGuide(pixelCoordinate, waterTransmission,
-      calcBt709Luminance(attenuation), projection.depth, waterMotion, waterHistoryValid, waterHistoryValid && dominantHistory,
+      calcBt709Luminance(attenuation), projection.hardwareDepth(), waterMotion, waterHistoryValid, waterHistoryValid && dominantHistory,
       normal, rrMaterial.perceptualRoughness, rrMaterial.albedo, false);
 
     if (waterHistoryValid)

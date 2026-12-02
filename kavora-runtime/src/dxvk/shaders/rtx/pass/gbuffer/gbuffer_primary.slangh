@@ -418,13 +418,13 @@ void geometryResolverVertex(
   // PSR can replace the scene's primary guides after this point.
   if (push.writeFgForegroundGuide && geometryResolverState.performedAnyPSR() &&
       interaction.materialType == surfaceMaterialTypeTranslucent &&
-      projection.depth >= 0.0f && projection.depth <= 1.0f &&
+      projection.ndcDepth >= 0.0f && projection.ndcDepth <= 1.0f &&
       all(abs(projection.screenSpaceMotion) <= 65504.0f))
   {
     const uvec2 pixel = geometryResolverState.pixelCoordinate;
     if (FgForegroundGuide[pixel].y == FG_FOREGROUND_INVALID_DEPTH)
     {
-      FgForegroundGuide[pixel] = uint2(packFloat2x16(projection.screenSpaceMotion), asuint(projection.depth));
+      FgForegroundGuide[pixel] = uint2(packFloat2x16(projection.screenSpaceMotion), asuint(projection.ndcDepth));
     }
   }
 #endif

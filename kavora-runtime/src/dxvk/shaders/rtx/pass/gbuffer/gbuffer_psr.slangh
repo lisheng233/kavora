@@ -312,7 +312,7 @@ void geometryPSRResolverVertex(
         const float3 position = ray.origin + ray.direction * distance;
         endpoint = { position, position + wind, kWaterCloudEndpoint };
         depth = projectVirtualHit(cb.camera, false, pixel,
-          geometryPSRResolverState.apparentHitDistance + distance * geometryPSRResolverState.refractionScale, wind).depth;
+          geometryPSRResolverState.apparentHitDistance + distance * geometryPSRResolverState.refractionScale, wind).hardwareDepth();
       }
       const bool matched = geometryPSRResolverState.isFirstBounce() &&
         solveWaterOpticalMotion(pixel, ray.direction, endpoint, geometryPSRResolverState.isTransmissionPSR,
@@ -372,11 +372,11 @@ void geometryPSRResolverVertex(
       const vec3 motion = previousScreenPoint - rayEvaluate(cameraRay, distance);
       const VirtualHitProjection projection = projectVirtualHit(cb.camera, cb.forceStaticSceneMotionVectors, pixel, distance, valid ? motion : vec3(0.0f));
       const vec2 screenMotion = valid ? projection.screenSpaceMotion : vec2(-2.0f * float(cb.camera.resolution.x), 0.0f);
-      PrimaryDepth[pixel] = projection.depth;
+      PrimaryDepth[pixel] = projection.hardwareDepth();
       PrimaryLinearViewZ[pixel] = projection.linearViewZ;
       PrimaryScreenSpaceMotionVector[pixel] = screenMotion;
       if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR) {
-        PrimaryDepthDLSSRR[pixel] = projection.depth;
+        PrimaryDepthDLSSRR[pixel] = projection.hardwareDepth();
         if (!valid) {
           PrimaryDisocclusionThresholdMix[pixel] = cb.setLogValueForDisocclusionMaskForDLSSRR ? 9.21034037f : 10000.0f;
         }
@@ -560,7 +560,7 @@ bool loadInitialPSRData(ivec2 pixelCoordinate, bool isTransmissionPSR, out Initi
         projectVirtualHit(cb.camera, cb.forceStaticSceneMotionVectors, uvec2(pixelCoordinate), PrimaryLinearViewZ[pixelCoordinate], vec3(0.0f));
 
       PrimaryLinearViewZ[pixelCoordinate] = projection.linearViewZ;
-      PrimaryDepth[pixelCoordinate] = projection.depth;
+      PrimaryDepth[pixelCoordinate] = projection.hardwareDepth();
     }
 
     return false;

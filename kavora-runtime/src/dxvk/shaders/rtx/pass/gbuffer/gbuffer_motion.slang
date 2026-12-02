@@ -43,10 +43,13 @@ public vec2 calcMotionVectorForRayMiss(Camera camera, uvec2 pixelCoordinate)
 
 public struct VirtualHitProjection
 {
-  public float depth;
+  public float ndcDepth;
   public float linearViewZ;
   public vec2 screenSpaceMotion;
   public int cameraHistory;
+
+  // A virtual surface or cloud can lie beyond the camera's clip planes.
+  public float hardwareDepth() { return saturate(ndcDepth); }
 };
 
 // Projects the hit along the unjittered camera ray. A hit at the eye has infinite depth.
@@ -59,13 +62,13 @@ public VirtualHitProjection projectVirtualHit(Camera camera, bool forceStaticSce
 
   VirtualHitProjection projection;
   projection.cameraHistory = kTemporalHistoryOrdinary;
-  projection.depth = cameraViewPosToDepth(camera, viewHitPosition);
+  projection.ndcDepth = cameraViewPosToDepth(camera, viewHitPosition);
   projection.linearViewZ = viewHitPosition.z;
 
   // Forced static-scene motion reprojects the precise NDC and depth rather than the imprecise world position.
   if (forceStaticSceneMotionVectors)
   {
-    projection.screenSpaceMotion = cameraCalcStaticSceneMotionVectorPixel(camera, ndc, projection.depth);
+    projection.screenSpaceMotion = cameraCalcStaticSceneMotionVectorPixel(camera, ndc, projection.ndcDepth);
   }
   else
   {

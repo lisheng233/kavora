@@ -228,6 +228,30 @@ def check_water_footprints(device):
         np.testing.assert_allclose(footprints[index, 1, :2], uv, atol=2e-7)
 
 
+def check_virtual_hit_projection(device):
+    results = device.create_buffer(element_count=16, struct_size=16, usage=spy.BufferUsage.unordered_access)
+    kernel(device, "water_optics_contracts.comp.slang", "virtualHitProjection").dispatch(
+        thread_count=[8, 1, 1], vars={"results": results})
+    projected = results.to_numpy().view(np.float32).reshape(2, 4, 2, 4)
+
+    # Project the original view-space points into a translated camera for the motion reference.
+    ndc = (np.array([79.5, 28.5]) / [128, 64] * 2 - 1) * [1, -1]
+    direction = np.r_[ndc, 1.0]
+    positions = np.array([0.5, 4.0, 32.0, 96000.0])[:, None] * direction / np.linalg.norm(direction)
+    z = positions[:, 2]
+    forward = 16.0 / 15.0 * (1.0 - 1.0 / z)
+    raw = np.stack([forward, 1.0 - forward])
+    np.testing.assert_allclose(projected[:, :, 0, 0], raw, atol=2e-7)
+    np.testing.assert_allclose(projected[:, :, 0, 1], np.clip(raw, 0, 1), atol=2e-7)
+    np.testing.assert_allclose(projected[:, :, 0, 2], [z, z], rtol=2e-7)
+
+    previous = positions - [0.25, -0.125, 0.125]
+    wind = np.array([[0.1, -0.1, 0]] * 3 + [[96, -48, 0]])
+    for columns, points in [(slice(0, 2), previous), (slice(2, 4), previous + wind)]:
+        motion = (points[:, :2] / points[:, 2:] - ndc) * [64, -32]
+        np.testing.assert_allclose(projected[:, :, 1, columns], [motion, motion], rtol=2e-6, atol=4e-6)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiled-shaders", type=Path)
@@ -245,5 +269,7 @@ if __name__ == "__main__":
     print("PASS: projected footprint, deterministic optical directions, Fresnel split and total internal reflection")
     check_water_footprints(gpu)
     print("PASS: flat, divergent, convergent and backward optical footprints, oblique UV maps and grazing rejection")
+    check_virtual_hit_projection(gpu)
+    print("PASS: virtual hit depth clipping and static or moving reprojection before near, beyond far and at cloud distance")
     check_particles(gpu)
     print("PASS: GPU prefix scan and 6,000 area samples, screen sizing, and temporal history policy")

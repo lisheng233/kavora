@@ -3,6 +3,7 @@
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/utility/shared_constants.h"
+import "rtx/concept/camera/camera.slang";
 import "rtx/concept/ray/ray_differentials.slang";
 import "rtx/concept/surface_material/material_scattering.slang";
 import "rtx/concept/surface_material/surface_material_types.slang";
@@ -10,6 +11,7 @@ import "rtx/concept/surface_material/translucent_bsdf.slang";
 import "rtx/concept/surface_material/translucent_interface_optics.slang";
 import "rtx/concept/surface_material/translucent_psr.slang";
 import "rtx/concept/surface_material/water_surface.slang";
+import "rtx/pass/gbuffer/gbuffer_motion.slang";
 
 RWStructuredBuffer<float4> results;
 
@@ -95,4 +97,36 @@ void motionJacobian(uint index : SV_DispatchThreadID)
   const float3 outgoing = transmission ? refract(ray, normal, eta) : reflect(ray, normal);
   results[index] = float4(opticalDirectionDerivative(ray, normal, outgoing,
     unitVectorDerivative(ray, 1, raySlope), slope, transmission, eta), 0);
+}
+
+[shader("compute")]
+[numthreads(8, 1, 1)]
+void virtualHitProjection(uint index : SV_DispatchThreadID)
+{
+  // Perspective projection with near = 1 and far = 16, in both depth conventions.
+  const bool reverseZ = index >= 4;
+  const float a = reverseZ ? -1.0f / 15.0f : 16.0f / 15.0f;
+  const float b = reverseZ ? 16.0f / 15.0f : -16.0f / 15.0f;
+  const float3 eyeDelta = float3(0.25f, -0.125f, 0.125f);
+  Camera camera = {};
+  camera.resolution = uint2(128, 64);
+  camera.viewToProjection = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, a, b, 0, 0, 1, 0);
+  camera.projectionToView = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1 / b, -a / b);
+  camera.viewToWorld = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+  camera.prevViewToWorld = camera.viewToWorld;
+  camera.prevViewToWorld[0][3] = eyeDelta.x;
+  camera.prevViewToWorld[1][3] = eyeDelta.y;
+  camera.prevViewToWorld[2][3] = eyeDelta.z;
+  camera.prevWorldToProjection = float4x4(1, 0, 0, -eyeDelta.x, 0, 1, 0, -eyeDelta.y,
+    0, 0, a, b - a * eyeDelta.z, 0, 0, 1, -eyeDelta.z);
+  camera.projectionToPrevProjection = mul(camera.prevWorldToProjection, camera.projectionToView);
+
+  const uint2 pixel = uint2(79, 28);
+  const uint sample = index % 4;
+  const float distance = float4(0.5f, 4.0f, 32.0f, 96000.0f)[sample];
+  const float3 motion = sample == 3 ? float3(96, -48, 0) : float3(0.1f, -0.1f, 0.0f);
+  const VirtualHitProjection stationary = projectVirtualHit(camera, true, pixel, distance, motion);
+  const VirtualHitProjection moving = projectVirtualHit(camera, false, pixel, distance, motion);
+  results[index * 2] = float4(stationary.ndcDepth, moving.hardwareDepth(), moving.linearViewZ, 0);
+  results[index * 2 + 1] = float4(stationary.screenSpaceMotion, moving.screenSpaceMotion);
 }

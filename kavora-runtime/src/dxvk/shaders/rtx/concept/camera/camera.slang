@@ -46,7 +46,7 @@ public float cameraWorldPosToLinearViewZ(Camera camera, vec3 worldPos)
   return viewPosition.z;
 }
 
-// Converts a view position to a depth value. Assumes the position is between the near and far planes.
+// Unclipped NDC depth, also used to reproject virtual hits outside the camera frustum.
 [ForceInline]
 public float cameraViewPosToDepth(Camera camera, vec3 viewPos)
 {
