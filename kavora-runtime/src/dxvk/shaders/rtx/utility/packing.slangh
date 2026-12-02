@@ -177,6 +177,30 @@ vec3 r11g11b10ToColor(uint32_t packedColor)
   );
 }
 
+// RGB9E5 stores positive HDR colors with a shared five-bit exponent.
+uint colorToRGB9E5(float3 value)
+{
+  value = clamp(all(isfinite(value)) ? value : float3(0.0f), 0.0f, 65408.0f);
+  const float largest = max(value.x, max(value.y, value.z));
+  if (largest == 0.0f) {
+    return 0;
+  }
+  uint exponent = uint(clamp(floor(log2(largest)) + 16.0f, 0.0f, 31.0f));
+  float scale = exp2(24.0f - float(exponent));
+  if (round(largest * scale) > 511.0f && exponent < 31u) {
+    ++exponent;
+    scale *= 0.5f;
+  }
+  const uint3 mantissa = uint3(min(round(value * scale), 511.0f));
+  return mantissa.x | (mantissa.y << 9) | (mantissa.z << 18) | (exponent << 27);
+}
+
+float3 rgb9e5ToColor(uint value)
+{
+  const float scale = exp2(float(value >> 27) - 24.0f);
+  return float3(uint3(value, value >> 9, value >> 18) & 511u) * scale;
+}
+
 // Special Integer/Float Conversion Helpers
 
 // Converts the lower 23 bits of an integer to a floating point value in the range [0, 1).

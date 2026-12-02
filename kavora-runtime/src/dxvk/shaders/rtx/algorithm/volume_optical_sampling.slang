@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 module volume_optical_sampling;
 
+#include "rtx/utility/volume_integral.h"
+
 public struct OpticalSample
 {
   public float distance;
@@ -51,4 +53,51 @@ public OpticalSample sampleWaterScattering(float3 extinction, float3 scattering,
   OpticalSample sample = sampleOpticalInterval(select(scattering > 0, extinction, 0x1.fffffep127f), length, u);
   sample.weight *= scattering;
   return sample;
+}
+
+public struct OpticalIntegral
+{
+  public float3 weight;
+  public float3 distance;
+};
+
+// One constant incident radiance per channel integrates against the whole Beer segment.
+public OpticalIntegral integrateWaterScattering(float3 extinction, float3 scattering, float length, float3 transmission)
+{
+  OpticalIntegral integral;
+  [unroll]
+  for (uint c = 0; c < 3; ++c)
+  {
+    if (transmission[c] == 0.0f)
+    {
+      // A ray miss has infinite optical depth even when its length times extinction overflows.
+      integral.weight[c] = scattering[c] / extinction[c];
+      integral.distance[c] = 1.0f / extinction[c];
+    }
+    else
+    {
+      integral.weight[c] = scattering[c] * volumeSourceIntegral(extinction[c], length, transmission[c]);
+      integral.distance[c] = length * volumeSourceCentroid(extinction[c] * length, transmission[c]);
+    }
+  }
+  return integral;
+}
+
+// The maximum channel is exactly one after normalization. Its index fits in the
+// unused sign bits of the other two channels, preserving both float mantissas.
+public uint2 packOpticalWeight(float3 weight, float maximum)
+{
+  const bool red = weight.x == maximum;
+  const bool green = !red && weight.y == maximum;
+  const float2 others = red ? weight.yz : green ? weight.xz : weight.xy;
+  const uint2 axis = uint2(green, !red && !green) << 31;
+  return (asuint(others / maximum) & 0x7fffffffu) | axis;
+}
+
+public float3 unpackOpticalWeight(uint2 packed)
+{
+  const float2 others = asfloat(packed & 0x7fffffffu);
+  if ((packed.x & 0x80000000u) != 0) return float3(others.x, 1.0f, others.y);
+  if ((packed.y & 0x80000000u) != 0) return float3(others, 1.0f);
+  return float3(1.0f, others);
 }
