@@ -31,6 +31,8 @@ struct IndirectRayResolve : IRayResolveStep<PathState, IndirectPathTextures>
   [ForceInline]
   static RayHitInfo trace(RayDesc ray, uint flags, uint sbtRecordOffset, float spreadAngle, __ref PathState state)
   {
+    // Every continuation uses the current medium so it can see a backface exit.
+    flags |= state.insideMedium ? 0 : RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
 #ifdef RT_TRACE_RAY
     TraceRayCustom(topLevelAS, flags, uint(state.rayMask), sbtRecordOffset, 0u, 0u, ray, state);
     return {};
@@ -77,7 +79,6 @@ void integrateIndirectPath(
   pathState.direction = rayDirection;
   pathState.mediumState = mediumState;
   pathState.throughput = throughput;
-  pathState.insideMedium = geometryFlags.insideMedium;
   pathState.accumulatedHitDistance = gbufferSurfaceHitDistance;
   pathState.solidAnglePdf = asfloat(NeeCacheThreadTask[compactedCoordinate].x);
   pathState.coneSpreadAngle = calculateSpreadAngleFromSolidAnglePdf(pathState.coneSpreadAngle, firstSampledSolidAnglePdf);
@@ -202,19 +203,15 @@ void integrateIndirectPath(
     Ray secondaryRay;
     secondaryRay.origin = pathState.origin;
     secondaryRay.coneRadius = pathState.coneRadius;
+    secondaryRay.spreadAngle = pathState.coneSpreadAngle;
     secondaryRay.direction = pathState.direction;
     secondaryRay.tMax = floatMax;
 
     // Trace the secondary ray and integrate the secondary vertex
 
-    // If we're inside a solid translucent object, we can't use backface culling
-    // (otherwise we don't hit the other side of the object)
-    uint flags = pathState.insideMedium ? 0 : RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
-    flags |= RAY_FLAG_FORCE_OPAQUE;
-
     const uint8_t interactions = resolveRay<PathState, IndirectPathTextures, IndirectRayResolve, false, false>(
       rayToRayDesc(secondaryRay), secondaryRay.coneRadius, secondaryRay.spreadAngle, {},
-      flags, indirectSbtOffset, cb.secondaryRayMaxInteractions, indirectPathTextures, pathState);
+      RAY_FLAG_FORCE_OPAQUE, indirectSbtOffset, cb.secondaryRayMaxInteractions, indirectPathTextures, pathState);
     if (TRUE_OR_CHECK_WHEN_NRC_ENABLED(pathState.isNrcQuery))
     {
       recordResolveInteractions(pathState.pixelCoordinate, interactions,

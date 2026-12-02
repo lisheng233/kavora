@@ -56,7 +56,5 @@ public float3 thinTransparentVisibilityAttenuation(
   float3 rayDirection,
   float3 transmittanceColor)
 {
-  const float attenuationDistance = abs(evalThinAttenuationDistance(thickness, geometryNormal, rayDirection));
-  const float3 attenuationCoefficient = transmittanceToAttenuationCoefficient(transmittanceColor, 1.0);
-  return evalBeerLambertAttenuation(attenuationCoefficient, attenuationDistance);
+  return thinWallTransmittance(transmittanceColor, thickness, geometryNormal, rayDirection);
 }

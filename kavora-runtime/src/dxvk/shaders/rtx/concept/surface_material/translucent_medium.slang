@@ -50,6 +50,27 @@ public uint translucentMediumEnter(TranslucentSurfaceMaterialInteraction interac
   return interaction.sourceSurfaceMaterialIndex;
 }
 
+[ForceInline]
+public uint translucentExteriorMedium(uint materialFlags, uint waterMediumMaterialIndex)
+{
+  return (materialFlags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_WATER_CONTACT) != 0
+    ? waterMediumMaterialIndex : SURFACE_INDEX_INVALID;
+}
+
+[ForceInline]
+public bool translucentUsesWaterMedium(uint materialFlags, uint waterMediumMaterialIndex)
+{
+  return (materialFlags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER) != 0 &&
+    waterMediumMaterialIndex != SURFACE_INDEX_INVALID;
+}
+
+[ForceInline]
+public uint translucentInteriorMedium(TranslucentSurfaceMaterialInteraction material, uint waterMediumMaterialIndex)
+{
+  return translucentUsesWaterMedium(material.flags, waterMediumMaterialIndex)
+    ? waterMediumMaterialIndex : translucentMediumEnter(material);
+}
+
 // Returns linear RGB extinction per world unit. Ray stages apply distance separately.
 [ForceInline]
 public float3 translucentMediumExtinction(uint mediumState, StructuredBuffer<MemoryPolymorphicSurfaceMaterial> surfaceMaterials)

@@ -264,7 +264,6 @@ void integratePathVertex(
     pathState.direction = continuation.direction;
     pathState.coneRadius = continuation.coneRadius;
     if (throughCamera) {
-      pathState.insideMedium = false;
       pathState.mediumState = SURFACE_INDEX_INVALID;
       if (emissive) {
         accumulateThroughput(pathState, vec3(float(material.emissiveIntensity)));
@@ -418,8 +417,6 @@ void integratePathVertex(
       pathState.direction = sampledRay.direction;
       pathState.solidAnglePdf = solidAnglePdf;
     }
-
-    pathState.insideMedium = pathState.mediumState != SURFACE_INDEX_INVALID;
 
     // Get Opaque material information for future reference
 

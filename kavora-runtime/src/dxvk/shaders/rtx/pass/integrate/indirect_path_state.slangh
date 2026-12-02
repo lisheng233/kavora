@@ -30,7 +30,7 @@ PathState pathStateCreateEmpty(GeometryFlags geometryFlags)
 {
   PathState pathState;
 
-  // Note: Primary linear roughness, origin, cone radius, medium material index, inside medium flag and
+  // Note: Primary linear roughness, origin, cone radius, medium material index and
   // direction assumed to be set by primary vertex intergation.
 
   pathState.bounceIteration = uint8_t(1);
@@ -43,7 +43,6 @@ PathState pathStateCreateEmpty(GeometryFlags geometryFlags)
 
   pathState.continueResolving = true;
   pathState.continuePath = true;
-  pathState.insideMedium = false;
   pathState.decalEncountered = false;
 
   pathState.portalSpace = geometryFlags.portalSpace;

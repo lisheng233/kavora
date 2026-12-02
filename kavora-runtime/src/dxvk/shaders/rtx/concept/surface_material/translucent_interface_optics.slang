@@ -29,7 +29,7 @@ import "rtx/utility/material_optics.slang";
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/utility/shared_constants.h"
 
-// Interface optics shared by BSDF sampling and primary surface replacement.
+// Interface optics shared by BSDF sampling, primary surface replacement and straight transport.
 bool translucentSurfaceMaterialInteractionIsThinWalled(
   TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteraction)
 {
@@ -52,6 +52,31 @@ public struct TranslucentInterface
   public float baseReflectivity;
 };
 
+struct RelativeTranslucentOptics
+{
+  float eta;
+  float baseReflectivity;
+};
+
+[ForceInline]
+RelativeTranslucentOptics relativeTranslucentOptics(TranslucentSurfaceMaterialInteraction material, uint exteriorMedium,
+  uint waterMediumMaterialIndex, StructuredBuffer<MemoryPolymorphicSurfaceMaterial> surfaceMaterials)
+{
+  const float exteriorIor = isWaterMedium(exteriorMedium, waterMediumMaterialIndex)
+    ? float(translucentSurfaceMaterialCreate(surfaceMaterials[exteriorMedium]).refractiveIndex) : materialIoRVacuum;
+  RelativeTranslucentOptics optics;
+  optics.eta = exteriorIor / material.refractiveIndex;
+  optics.baseReflectivity = material.baseReflectivity;
+  if (exteriorIor != materialIoRVacuum)
+  {
+    const float vacuumRatio = (material.refractiveIndex - 1.0f) / (material.refractiveIndex + 1.0f);
+    const float vacuumReflectivity = vacuumRatio * vacuumRatio;
+    optics.baseReflectivity = clamp(translucentInterfaceReflectivity(
+      optics.baseReflectivity, optics.eta, vacuumReflectivity), 0.0f, 1.0f);
+  }
+  return optics;
+}
+
 // Thick faces delimit their material and their declared exterior. Thin sheets keep the incident medium.
 [ForceInline]
 public TranslucentInterface translucentInterface(TranslucentSurfaceMaterialInteraction material, uint medium,
@@ -59,22 +84,13 @@ public TranslucentInterface translucentInterface(TranslucentSurfaceMaterialInter
 {
   TranslucentInterface boundary;
   boundary.thin = translucentSurfaceMaterialInteractionIsThinWalled(material);
-  boundary.exteriorMedium = (material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_WATER_CONTACT)
-    ? waterMediumMaterialIndex : SURFACE_INDEX_INVALID;
+  boundary.exteriorMedium = translucentExteriorMedium(material.flags, waterMediumMaterialIndex);
   boundary.exiting = !boundary.thin && medium != SURFACE_INDEX_INVALID && medium != boundary.exteriorMedium;
 
   const uint exteriorMedium = boundary.thin ? medium : boundary.exteriorMedium;
-  const float exteriorIor = exteriorMedium == waterMediumMaterialIndex && exteriorMedium != SURFACE_INDEX_INVALID
-    ? float(translucentSurfaceMaterialCreate(surfaceMaterials[exteriorMedium]).refractiveIndex) : materialIoRVacuum;
-  const float ratio = exteriorIor / material.refractiveIndex;
-  boundary.eta = translucentInterfaceEta(ratio, boundary.exiting);
-  boundary.baseReflectivity = material.baseReflectivity;
-  if (exteriorIor != materialIoRVacuum) {
-    const float vacuumRatio = (material.refractiveIndex - 1.0f) / (material.refractiveIndex + 1.0f);
-    const float vacuumReflectivity = vacuumRatio * vacuumRatio;
-    boundary.baseReflectivity = clamp(translucentInterfaceReflectivity(
-      boundary.baseReflectivity, ratio, vacuumReflectivity), 0.0f, 1.0f);
-  }
+  const RelativeTranslucentOptics optics = relativeTranslucentOptics(material, exteriorMedium, waterMediumMaterialIndex, surfaceMaterials);
+  boundary.eta = translucentInterfaceEta(optics.eta, boundary.exiting);
+  boundary.baseReflectivity = optics.baseReflectivity;
   return boundary;
 }
 
@@ -82,8 +98,37 @@ public TranslucentInterface translucentInterface(TranslucentSurfaceMaterialInter
 public uint translucentTransmittedMedium(TranslucentSurfaceMaterialInteraction material, TranslucentInterface boundary,
   uint waterMediumMaterialIndex)
 {
-  if (boundary.exiting) return boundary.exteriorMedium;
-  if ((material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER) &&
-      waterMediumMaterialIndex != SURFACE_INDEX_INVALID) return waterMediumMaterialIndex;
-  return translucentMediumEnter(material);
+  return boundary.exiting ? boundary.exteriorMedium : translucentInteriorMedium(material, waterMediumMaterialIndex);
+}
+
+public struct StraightTranslucentMedia
+{
+  public uint incident;
+  public uint transmitted;
+};
+
+[ForceInline]
+public StraightTranslucentMedia straightTranslucentMedia(TranslucentSurfaceMaterialInteraction material,
+  bool frontHit, uint waterMediumMaterialIndex)
+{
+  const uint interior = translucentInteriorMedium(material, waterMediumMaterialIndex);
+  const uint exterior = translucentExteriorMedium(material.flags, waterMediumMaterialIndex);
+  return { frontHit ? exterior : interior, frontHit ? interior : exterior };
+}
+
+[ForceInline]
+public float3 straightTranslucentTransmittance(TranslucentSurfaceMaterialInteraction material,
+  float3 geometryNormal, float3 rayDirection, uint waterMediumMaterialIndex,
+  StructuredBuffer<MemoryPolymorphicSurfaceMaterial> surfaceMaterials)
+{
+  if (translucentSurfaceMaterialInteractionIsThinWalled(material))
+  {
+    return thinWallTransmittance(material.transmittanceColor,
+      translucentSurfaceMaterialInteractionGetThinWallThickness(material), geometryNormal, rayDirection);
+  }
+  const uint exteriorMedium = translucentExteriorMedium(material.flags, waterMediumMaterialIndex);
+  const RelativeTranslucentOptics optics = relativeTranslucentOptics(material, exteriorMedium, waterMediumMaterialIndex, surfaceMaterials);
+  const float cosine = abs(dot(geometryNormal, rayDirection));
+  // A straight connection uses reciprocal geometric Fresnel in both directions.
+  return 1.0f - evalTranslucentSchlickFresnel(optics.baseReflectivity, cosine);
 }

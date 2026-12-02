@@ -82,7 +82,7 @@ struct PathState : IBasePayloadState
   uint _packedBytes; // [0-7]: flags
                      //   continueResolving(bool:1b)
                      //   continuePath(bool:1b)
-                     //   insideMedium(bool:1b)
+                     //   unused(1b)
                      //   decalEncountered(bool:1b)
                      //   restirGiHasHitGeometry(bool:1b)
                      //   restirGiHasHitOpaque(bool:1b)
@@ -412,12 +412,9 @@ struct PathState : IBasePayloadState
       set { _packedBytes = packedFlagAssign(_packedBytes, 1u << 1, newValue); }
   }
 
-  // Note: Used to keep track of if a ray is inside a translucent medium or not, used as both an
-  // input and an output to keep a persistent state across calls.
   property bool insideMedium
   {
-      get { return packedFlagGet(_packedBytes, 1u << 2); }
-      set { _packedBytes = packedFlagAssign(_packedBytes, 1u << 2, newValue); }
+    get { return mediumState != SURFACE_INDEX_INVALID; }
   }
 
   property bool decalEncountered

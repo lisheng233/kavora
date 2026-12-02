@@ -7,8 +7,7 @@
 #include "rtx/utility/volume_integral.h"
 #include "rtx/algorithm/material_medium.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
-import "rtx/algorithm/visibility_material.slang";
-import "rtx/utility/material_optics.slang";
+import "rtx/concept/surface_material/translucent_interface_optics.slang";
 
 // Connect a volume sample to a selected light along a straight visibility
 // segment. Thick boundaries contribute extinction over distance, while
@@ -127,12 +126,10 @@ float3 volumeTranslucentVisibility<let ApplyAirFog : bool, let FindOrigin : bool
       // that attribute. Ordinary uniform and simulated-water interiors do not.
       if (hit.frontHit && !surface.hasWaterContact)
       {
-        media.origin = (material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_WATER_CONTACT) != 0
-          ? cb.waterMediumMaterialIndex : SURFACE_INDEX_INVALID;
+        media.origin = translucentExteriorMedium(material.flags, cb.waterMediumMaterialIndex);
         break;
       }
-      if (!hit.frontHit && (material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER) != 0 &&
-          cb.waterMediumMaterialIndex != SURFACE_INDEX_INVALID)
+      if (!hit.frontHit && translucentUsesWaterMedium(material.flags, cb.waterMediumMaterialIndex))
       {
         media.origin = cb.waterMediumMaterialIndex;
         break;
@@ -154,7 +151,7 @@ float3 volumeTranslucentVisibility<let ApplyAirFog : bool, let FindOrigin : bool
     // the full texture path for sheets and texture-defined extinction.
     TranslucentSurfaceMaterialInteraction sample;
     if (material.thicknessOrMeasurementDistance >= 0 &&
-        (((material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER) != 0 && cb.waterMediumMaterialIndex != SURFACE_INDEX_INVALID) ||
+        (translucentUsesWaterMedium(material.flags, cb.waterMediumMaterialIndex) ||
          material.transmittanceOrDiffuseTextureIndex == BINDING_INDEX_INVALID ||
          (material.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_USE_DIFFUSE_LAYER) != 0))
     {
@@ -163,6 +160,8 @@ float3 volumeTranslucentVisibility<let ApplyAirFog : bool, let FindOrigin : bool
       if (surface.hasWaterContact && si.vertexColor.a < 0.5f) sample.flags |= TRANSLUCENT_SURFACE_MATERIAL_FLAG_WATER_CONTACT;
       sample.sourceSurfaceMaterialIndex = material.sourceSurfaceMaterialIndex;
       sample.baseReflectivity = material.baseReflectivity;
+      sample.refractiveIndex = material.refractiveIndex;
+      sample.thicknessOrMeasurementDistance = material.thicknessOrMeasurementDistance;
     }
     else sample = translucentSurfaceMaterialInteractionCreate(material, surface, si, interaction);
     if (material.thicknessOrMeasurementDistance < 0)
@@ -173,30 +172,24 @@ float3 volumeTranslucentVisibility<let ApplyAirFog : bool, let FindOrigin : bool
         if (FindOrigin && media.end == volumeMediumUnknown) continue;
         break;
       }
-      transmission *= thinTransparentVisibilityAttenuation(
-        translucentSurfaceMaterialInteractionGetThinWallThickness(sample), si.geometryNormal,
-        ray.direction, sample.transmittanceColor);
     }
     else
     {
-      const uint materialMedium = (sample.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER) != 0 &&
-        cb.waterMediumMaterialIndex != SURFACE_INDEX_INVALID ? cb.waterMediumMaterialIndex : translucentMediumEnter(sample);
-      const uint exterior = (sample.flags & TRANSLUCENT_SURFACE_MATERIAL_FLAG_WATER_CONTACT) != 0
-        ? cb.waterMediumMaterialIndex : SURFACE_INDEX_INVALID;
+      const StraightTranslucentMedia boundary = straightTranslucentMedia(sample, hit.frontHit, cb.waterMediumMaterialIndex);
       if (FindOrigin && continuous && media.end == volumeMediumUnknown)
       {
-        media.origin = media.end = hit.frontHit ? exterior : materialMedium;
+        media.origin = media.end = boundary.incident;
       }
       if (ClassifyOnly || hit.hitDistance >= distance)
       {
         break;
       }
       transmission *= volumeVisibilityInterval<ApplyAirFog, FindOrigin>(ray, previous, hit.hitDistance, media);
-      media.end = hit.frontHit ? materialMedium : exterior;
+      media.end = boundary.transmitted;
       previous = hit.hitDistance;
-      const float cosine = abs(dot(si.geometryNormal, ray.direction));
-      transmission *= 1.0f - evalTranslucentSchlickFresnel(sample.baseReflectivity, cosine);
     }
+    transmission *= straightTranslucentTransmittance(sample, si.geometryNormal, ray.direction,
+      cb.waterMediumMaterialIndex, surfaceMaterials);
     if (all(transmission < 1e-4f))
     {
       return 0;

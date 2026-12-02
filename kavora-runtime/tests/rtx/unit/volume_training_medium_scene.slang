@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // CPU scene adapter. Each fixture face is a plane with declared front/back
 // media. The production code chooses the observed side and integrates the path.
+import "rtx/algorithm/visibility_material.slang";
+import "rtx/utility/material_optics.slang";
+
 #define SURFACE_INDEX_INVALID 0x001fffffu
 #define OBJECT_MASK_TRANSLUCENT 1
 #define OBJECT_MASK_PORTAL 2
@@ -20,7 +23,7 @@ struct Surface
 {
   float4 plane;
   uint4 material; // surface index, kind (opaque/thick/thin/matched/portal/clipped), interior, exterior
-  property uint surfaceMaterialIndex { get { return material.x; } }
+  property uint surfaceMaterialIndex { get { return material.x + 8; } }
   property bool isMatchedIorBoundary { get { return material.y == 3; } }
   property bool isClipPlaneEnabled { get { return material.y == 5; } }
   property bool hasWaterContact { get { return material.y == 8; } }
@@ -29,7 +32,8 @@ struct Surface
     material.y == 6 || material.y == 7 ? OBJECT_MASK_ALPHA_BLEND : OBJECT_MASK_TRANSLUCENT; } }
 };
 StructuredBuffer<Surface> surfaces;
-#define surfaceMaterials surfaces
+typedef Surface MemoryPolymorphicSurfaceMaterial;
+StructuredBuffer<MemoryPolymorphicSurfaceMaterial> surfaceMaterials;
 uniform uint Count, CameraMedium, PortalCount;
 uniform bool KnownOnly;
 uniform float3 Camera, SkyDirection, LocalDirection, ContinuationDirection;
@@ -147,13 +151,16 @@ struct TranslucentSurfaceMaterial
   uint flags, inside;
   float3 transmittanceColor;
   float baseReflectivity;
+  float refractiveIndex;
   property uint transmittanceOrDiffuseTextureIndex { get { return inside == 13 ? 101 : BINDING_INDEX_INVALID; } }
   property uint sourceSurfaceMaterialIndex { get { return inside; } set { inside = newValue; } }
 };
 typedef TranslucentSurfaceMaterial TranslucentSurfaceMaterialInteraction;
-TranslucentSurfaceMaterial translucentSurfaceMaterialCreate(Surface s, bool current)
+TranslucentSurfaceMaterial translucentSurfaceMaterialCreate(MemoryPolymorphicSurfaceMaterial s, bool current = false)
 {
-  return {s.material.y == 2 ? -1.0 : 1.0, (s.material.z == 7 ? 1u : 0u) | (s.material.w == 7 ? 2u : 0u), s.material.z, 0.8, 0};
+  const uint flags = (s.material.z == 7 || s.material.z == 14 ? 1u : 0u) | (s.material.w == 7 ? 2u : 0u);
+  return {s.material.y == 2 ? -1.0 : 1.0, flags, s.material.z, 0.8,
+    s.material.y == 10 ? 0.2 : 0.0, s.material.z == 7 || s.material.z == 14 ? 1.33 : 1.5};
 }
 TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteractionCreate(TranslucentSurfaceMaterial m, Surface s, SurfaceInteraction si, RayInteraction i)
 {
@@ -162,9 +169,6 @@ TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteractionCreat
   return m;
 }
 uint translucentMediumEnter(TranslucentSurfaceMaterial m) { return m.inside; }
-float translucentSurfaceMaterialInteractionGetThinWallThickness(TranslucentSurfaceMaterial m) { return 1; }
-float3 thinTransparentVisibilityAttenuation(float t, float3 n, float3 d, float3 color) { return color; }
-float evalTranslucentSchlickFresnel(float f, float c) { return f; }
 float3 materialMediumExtinction(uint medium)
 { return medium == 7 ? 0.2 : medium == 11 ? 0.08 : medium == SURFACE_INDEX_INVALID ? 0 : 0.5; }
 float3 volumeTransmittance(float3 extinction, float distance) { return exp(-extinction * distance); }
@@ -173,6 +177,17 @@ float3 visibilityCloudTransmittance(Ray ray, float distance, uint slot) { return
 float calcBt709Luminance(float3 rgb) { return dot(rgb, float3(.2126, .7152, .0722)); }
 
 #include "training_visibility_fixture.slangh"
+
+[shader("compute")]
+[numthreads(1,1,1)]
+void testThinTangency()
+{
+  const float3 color = float3(1.0f, 0.8f, 0.0f);
+  const float3 normal = float3(0, 1, 0);
+  const float3 direction = float3(1, 0, 0);
+  Result[0] = float4(thinTransparentVisibilityAttenuation(1.0f, normal, direction, color), 0);
+  Result[1] = float4(thinWallTransmittance(color, 1.0f, normal, direction), 0);
+}
 
 float mediumCode(uint medium) { return medium == volumeMediumUnknown ? -1.0 : medium == SURFACE_INDEX_INVALID ? 0.0 : float(medium); }
 [shader("compute")]

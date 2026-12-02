@@ -35,7 +35,6 @@ public TranslucentSurfaceMaterial translucentSurfaceMaterialCreate(MemoryPolymor
     translucentSurfaceMaterial.normalTextureIndex = BINDING_INDEX_INVALID;
     translucentSurfaceMaterial.emissiveColorTextureIndex = BINDING_INDEX_INVALID;
     translucentSurfaceMaterial.emissiveIntensity = 0.f;
-    translucentSurfaceMaterial.refractiveIndex = 1.f;
     translucentSurfaceMaterial.emissiveColorConstant = 0.f;
     return translucentSurfaceMaterial;
   }

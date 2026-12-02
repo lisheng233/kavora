@@ -45,7 +45,16 @@ public float translucentInterfaceReflectivity(float baseReflectivity, float rati
 [ForceInline]
 public float3 thinWallTransmittance(float3 transmittanceColor, float thickness, float3 normal, float3 direction)
 {
-  const float distance = evalThinAttenuationDistance(thickness, normal, direction);
+  if (thickness == 0.0f)
+  {
+    return 1.0f;
+  }
+  const float distance = abs(evalThinAttenuationDistance(thickness, normal, direction));
+  if (isinf(distance))
+  {
+    // Only channels with zero extinction transmit an infinitely long path.
+    return float3(transmittanceColor == 1.0f);
+  }
   const float3 extinction = transmittanceToAttenuationCoefficient(transmittanceColor, 1.0f);
   return evalBeerLambertAttenuation(extinction, distance);
 }

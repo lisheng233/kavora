@@ -25,6 +25,7 @@
 import "rtx/utility/quaternion.slang";
 import "rtx/algorithm/clouds.slang";
 import "rtx/algorithm/cloud_view_transport.slang";
+import "rtx/concept/surface_material/translucent_interface_optics.slang";
 #include "rtx/algorithm/resolve_medium.slangh"
 #include "rtx/algorithm/resolve_portal.slangh"
 #include "rtx/algorithm/resolve_surface_approximations.slangh"
@@ -276,6 +277,8 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
     return 1.0f;
   }
 
+  const bool resolveStraightTransmission = packedFlagGet(resolveMode, resolveModeTranslucencyTransmissionApprox) &&
+    resolveVertexState.continueResolving && !forceFirstHit;
   if (matchedIorBoundary)
   {
     // The incoming segment has already been attenuated. At equal IOR, only the
@@ -285,8 +288,7 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
       resolveVertexSetMiss<true>(resolveVertexState, rayInteraction);
       return 1.0f;
     }
-    // Approximation rays can deliberately skip the external dielectric event.
-    if (mediumState != SURFACE_INDEX_INVALID)
+    if (mediumState != SURFACE_INDEX_INVALID || resolveStraightTransmission)
     {
       mediumState = translucentBoundaryMedium(surface.surfaceMaterialIndex, surfaceInteraction, uniformExtinction);
     }
@@ -375,8 +377,7 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
   else if (SURFACE_MATERIAL_RESOLVE_TYPE_ACTIVE_MASK & SURFACE_MATERIAL_RESOLVE_TYPE_TRANSLUCENT &&
            polymorphicType == surfaceMaterialTypeTranslucent)
   {
-    prepareMaterial = !packedFlagGet(resolveMode, resolveModeTranslucencyTransmissionApprox) ||
-      !resolveVertexState.continueResolving || forceFirstHit;
+    prepareMaterial = !resolveStraightTransmission;
   }
 
   if (prepareMaterial)
@@ -465,9 +466,21 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
   {
     const TranslucentSurfaceMaterial translucentSurfaceMaterial = translucentSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial);
 
-    const bool translucencyTransmissionApprox = packedFlagGet(resolveMode, resolveModeTranslucencyTransmissionApprox);
     TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteraction =
       translucentSurfaceMaterialInteractionCreate(translucentSurfaceMaterial, surface, surfaceInteraction, rayInteraction);
+
+    if (resolveStraightTransmission)
+    {
+      // The incoming segment has already used the incident medium. The
+      // straight boundary multiplier uses geometric optics before decal shading.
+      radianceAttenuation *= straightTranslucentTransmittance(translucentSurfaceMaterialInteraction,
+        surfaceInteraction.geometryNormal, ray.direction, cb.waterMediumMaterialIndex, surfaceMaterials);
+      if (translucentSurfaceMaterialInteraction.thicknessOrMeasurementDistance >= 0.0f)
+      {
+        mediumState = straightTranslucentMedia(translucentSurfaceMaterialInteraction,
+          rayInteraction.frontHit, cb.waterMediumMaterialIndex).transmitted;
+      }
+    }
 
     // Blend any decal(s) that happened before this interaction
     if (decalMaterialBlending && resolveVertexState.decalEncountered)
@@ -485,21 +498,10 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
     polymorphicSurfaceMaterialInteraction =
       polymorphicSurfaceMaterialInteractionCreateInternal(translucentSurfaceMaterialInteraction);
 
-    // Handle translucent approximations
-
-    // Note: Disable translucent approximations when the separate unordered approximations flag is enabled as
-    // this approximation logic will be done in the unordered resolve step.
-    if (!separateUnorderedApproximations || translucencyTransmissionApprox)
+    if (resolveStraightTransmission)
     {
-      radianceAttenuation *= translucentSurfaceMaterialInteraction.transmittanceColor;
-
-      if (translucencyTransmissionApprox)
-      {
-        // Note: Must call resolve final on any return which expects resolving to continue.
-        resolveVertexFinalContinue(ray, surfaceInteraction, teleport, teleportMatrix, resolveVertexState);
-
-        return 1.0f;
-      }
+      resolveVertexFinalContinue(ray, surfaceInteraction, teleport, teleportMatrix, resolveVertexState);
+      return 1.0f;
     }
   }
   else if ((SURFACE_MATERIAL_RESOLVE_TYPE_ACTIVE_MASK & SURFACE_MATERIAL_RESOLVE_TYPE_RAY_PORTAL || forceEnableResolveRayPortal) &&
