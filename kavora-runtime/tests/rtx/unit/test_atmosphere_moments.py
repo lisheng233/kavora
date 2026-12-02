@@ -213,6 +213,29 @@ def check_sky_tail(device):
     print("PASS optical sky: signed secants, analytic subpixel gradients, parallax and an occluded HDR quadrant")
 
 
+def check_camera_fog_guide(device):
+    # Each row is the absolute unit-white fog extinction/scattering response
+    # of a column at one depth, at the same precision as the camera cache.
+    prefixes = np.array([[.15, .065], [.39, .16], [.92, .69], [1, .75]], np.float16).astype(np.float32)
+    clouds = np.array([[1, 1, 1, 1], [.96, 1, 1, 1], [.6, .25, .8, 1],
+                       [1, 0, 1, 1], [1e-5, .5, .2, 1], [0, 0, 0, 0]], np.float32)
+    samples = np.zeros((len(clouds), 4, 4), np.float32)
+    samples[:, :, :2] = prefixes
+    samples[:, :, 2] = clouds
+    measured = run(device, "cameraFogGuide", samples.reshape(-1, 4))[:, :2].reshape(-1, 4, 2)
+    # A cloud intercepts a fraction of rays at its centroid. The rest reach
+    # the stopping depth. These positive weights are independent of fog color.
+    for i, transmission in enumerate(clouds.astype(np.float64)):
+        for end in range(4):
+            foreground = np.r_[1., np.cumprod(transmission[:end])]
+            weights = np.r_[foreground[:-1] * (1. - transmission[:end]), foreground[-1]]
+            expected = weights @ prefixes[:end + 1]
+            np.testing.assert_allclose(measured[i, end], expected, atol=1.2e-7, rtol=0)
+    assert np.all((0 <= measured[:, :, 1]) & (measured[:, :, 1] <= measured[:, :, 0]))
+    assert np.all(measured[:, :, 0] <= 1)
+    print("PASS camera fog through empty, thin and opaque cloud layers at all four stopping depths")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sky-tail-cpu", action="store_true", help="Run the shared sky geometry and transfer on the CPU.")
@@ -220,6 +243,7 @@ def main():
     device = spy.Device(type=spy.DeviceType.cpu if args.sky_tail_cpu else spy.DeviceType.vulkan, compiler_options={
         "include_paths": [str(HERE), str(SHADERS)], "defines": {"__SLANG__": "1"},
     })
+    check_camera_fog_guide(device)
     if args.sky_tail_cpu:
         check_sky_tail(device)
         return

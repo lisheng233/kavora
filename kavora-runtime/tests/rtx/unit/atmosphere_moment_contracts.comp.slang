@@ -18,6 +18,22 @@ float CameraHeight;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
+void cameraFogGuide(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count) return;
+  FogGuideIntegral guide = FogGuideIntegral();
+  float2 visible = 0;
+  // Report every stopping depth of a four-interval camera ray.
+  for (uint step = index & ~3u; step <= index; ++step)
+  {
+    const float4 point = Inputs[step];
+    visible += guide.advance(point.xy, point.z);
+  }
+  Results[index] = float4(visible, 0, 0);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
 void cameraCloudPhase(uint index : SV_DispatchThreadID)
 {
   if (index >= Count) return;

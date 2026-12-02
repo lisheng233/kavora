@@ -115,43 +115,29 @@ uint findHazePrefixEnd(uint offset, float distance)
   return offset + lo * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS;
 }
 
-float hazePrefixBeginDepth(uint offset, uint endOffset)
+AtmosphereSegment sampleHazePrefix(uint offset, float distance, bool readGuide, out float2 guide)
 {
-  return endOffset > offset ? asfloat(PathStorage[endOffset - GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS]) : 0.0f;
-}
-
-float hazePrefixFraction(float distance, float begin, float end)
-{
-  return saturate((distance - begin) / max(end - begin, 1e-6f));
-}
-
-AtmosphereSegment sampleHazePrefix(uint offset, float distance)
-{
+  guide = 0;
   if (distance <= 0.0f) return emptyAtmosphereSegment();
   const uint endOffset = findHazePrefixEnd(offset, distance);
-  if (distance == floatMax) return loadHazePrefix(endOffset);
-  const float end = asfloat(PathStorage[endOffset]);
   AtmosphereSegment to = loadHazePrefix(endOffset);
+  if (distance == floatMax && !readGuide) return to;
+  const float end = asfloat(PathStorage[endOffset]);
+  if (readGuide && end > 0.0f) guide = loadHazeFogGuide(endOffset);
   if (distance >= end)
   {
     return to;
   }
   const uint beginOffset = endOffset - GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS;
-  const float begin = hazePrefixBeginDepth(offset, endOffset);
+  const float begin = endOffset > offset ? asfloat(PathStorage[beginOffset]) : 0.0f;
+  const float fraction = saturate((distance - begin) / max(end - begin, 1e-6f));
+  if (readGuide)
+  {
+    const float2 from = begin > 0.0f ? loadHazeFogGuide(beginOffset) : float2(0);
+    guide = fma(fraction, guide - from, from);
+  }
   const AtmosphereSegment from = begin > 0.0f ? loadHazePrefix(beginOffset) : emptyAtmosphereSegment();
-  return interpolateAtmospherePrefix(from, to, hazePrefixFraction(distance, begin, end));
-}
-
-float2 sampleHazeFogGuide(uint offset, float distance)
-{
-  const uint endOffset = findHazePrefixEnd(offset, distance);
-  const float end = asfloat(PathStorage[endOffset]);
-  if (end <= 0.0f) return 0;
-  const float2 to = loadHazeFogGuide(endOffset);
-  if (distance >= end) return to;
-  const float begin = hazePrefixBeginDepth(offset, endOffset);
-  const float2 from = begin > 0.0f ? loadHazeFogGuide(endOffset - GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS) : float2(0);
-  return fma(hazePrefixFraction(distance, begin, end), to - from, from);
+  return interpolateAtmospherePrefix(from, to, fraction);
 }
 
 struct CachedAtmosphereHaze : IAtmosphereHaze
@@ -160,14 +146,18 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
   uint2 lastColumn;
   float2 fraction;
   AtmosphereSegment previousPrefix;
+  bool readFogGuide;
+  FogGuideIntegral fogGuide;
 
-  __init(float2 pixel)
+  __init(float2 pixel, bool readFogGuide = false)
   {
     lastColumn = columnExtent(hazeColumnStride()) - 1;
     const float2 index = clamp(pixel / float(hazeColumnStride()) - 0.5f, 0.0f, float2(lastColumn));
     baseColumn = uint2(index);
     fraction = frac(index);
     previousPrefix = emptyAtmosphereSegment();
+    this.readFogGuide = readFogGuide;
+    fogGuide = FogGuideIntegral();
   }
 
   uint2 tapColumn(uint tap, out float weight)
@@ -178,9 +168,10 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
     return min(baseColumn + delta, lastColumn);
   }
 
-  AtmosphereSegment prefix<let Water : bool>(float distance)
+  AtmosphereSegment prefix<let Water : bool>(float distance, out float2 guide)
   {
     AtmosphereSegment result = {};
+    guide = 0;
     [unroll]
     for (uint tap = 0; tap < 4; ++tap)
     {
@@ -192,7 +183,9 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
         AtmosphereSegment sample = emptyAtmosphereSegment();
         if (!Water)
         {
-          sample = sampleHazePrefix(offset + GBUFFER_HAZE_QUERY_WORDS, distance);
+          float2 columnGuide;
+          sample = sampleHazePrefix(offset + GBUFFER_HAZE_QUERY_WORDS, distance, readFogGuide, columnGuide);
+          guide += weight * columnGuide;
         }
         if (Water || cb.volumeArgs.enable)
         {
@@ -211,31 +204,18 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
     return result;
   }
 
-  float2 fogGuide(float distance)
-  {
-    if (distance <= 0.0f) return 0;
-    float2 result = 0;
-    [unroll]
-    for (uint tap = 0; tap < 4; ++tap)
-    {
-      float weight;
-      const uint2 column = tapColumn(tap, weight);
-      if (weight > 0)
-      {
-        result += weight * sampleHazeFogGuide(hazeColumnOffset(column) + GBUFFER_HAZE_QUERY_WORDS, distance);
-      }
-    }
-    result = saturate(result);
-    return float2(result.x, min(result.x, result.y));
-  }
-
   [mutating] AtmosphereSegment range(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,
-    out FogScatterSample sample)
+    float followingCloudTransmission, out FogScatterSample sample, inout float2 visibleFogGuide)
   {
     sample = {};
     // The camera compositor advances from zero through contiguous ranges.
     // The four column lookups at this interval's start were its predecessor's end.
-    const AtmosphereSegment current = prefix<false>(end);
+    float2 guide;
+    const AtmosphereSegment current = prefix<false>(end, guide);
+    if (readFogGuide)
+    {
+      visibleFogGuide += fogGuide.advance(guide, followingCloudTransmission);
+    }
     AtmosphereSegment result = current;
     if (begin > 0)
     {

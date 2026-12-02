@@ -35,16 +35,12 @@ void main(uint2 invocation : SV_DispatchThreadID)
 
   const float2 center = float2(pixel) + 0.5f;
   const float endpoint = loadAtmosphereEndpoint(pixel);
-  const CachedAtmosphereHaze haze = CachedAtmosphereHaze(center);
+  const bool useFogGuide = usesCameraFogGuide(cb);
+  const CachedAtmosphereHaze haze = CachedAtmosphereHaze(center, useFogGuide);
   const Ray cameraRay = rayCreatePrimaryFromPixel(cb.camera, pixel);
   AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(cb.volumeArgs,
     cameraRay.origin, cameraRay.direction, endpoint);
   const bool hasCloud = ray.firstCloud < endpoint;
-  if (usesCameraFogGuide(cb))
-  {
-    // All optical branches see this same foreground, up to geometry or the first cloud shell.
-    CameraFogGuide[pixel] = haze.fogGuide(min(endpoint, ray.firstCloud));
-  }
   if (cb.enableDLSSRR && hasCloud && endpoint == floatMax && cb.domeLightArgs.active)
   {
     const float phaseWeight = min(cloudBackgroundPhaseWeight(cb.domeLightArgs.projectedBackgrounds[0],
@@ -60,8 +56,15 @@ void main(uint2 invocation : SV_DispatchThreadID)
   const CloudLightingCache light = sceneCloudLightingCache();
   const bool sampled = cb.enableDLSSRR && !cb.volumeArgs.clouds.referenceViewScattering;
   const float scatteringQuantile = sampled && hasCloud ? cloudScatteringQuantile(pixel, cb.frameIdx) : 0.0f;
+  FogScatterSample unused;
+  float2 fogGuide;
   const AtmosphereSegment transfer = integrateAtmosphereWithHaze<CachedAtmosphereHaze, true>(cb.volumeArgs, haze,
     CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, light, ray, 0, endpoint, cloudLight, air,
-    sampled, scatteringQuantile);
+    unused, fogGuide, sampled, scatteringQuantile);
+  if (useFogGuide)
+  {
+    const float2 guide = saturate(fogGuide);
+    CameraFogGuide[pixel] = float2(guide.x, min(guide.x, guide.y));
+  }
   storePrimaryAtmosphere(pixel, transfer);
 }

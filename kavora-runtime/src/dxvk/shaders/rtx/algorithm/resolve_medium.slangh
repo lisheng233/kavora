@@ -48,7 +48,8 @@ AtmosphereSegment primaryCameraTransfer(uint2 pixel, Ray ray, uint medium, float
 {
   if (medium == SURFACE_INDEX_INVALID) return loadPrimaryAtmosphere(pixel);
   const CachedAtmosphereHaze haze = CachedAtmosphereHaze(float2(pixel) + 0.5f);
-  AtmosphereSegment segment = haze.prefix<true>(distance);
+  float2 unusedGuide;
+  AtmosphereSegment segment = haze.prefix<true>(distance, unusedGuide);
   const float3 extinction = materialMediumExtinction(medium);
   segment.transmittance = volumeTransmittance(extinction, distance);
 
