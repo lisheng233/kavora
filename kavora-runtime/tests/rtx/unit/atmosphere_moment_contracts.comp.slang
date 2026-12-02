@@ -18,6 +18,21 @@ float CameraHeight;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
+void finiteHazeReceiver(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count) return;
+  AtmosphereSegment from = emptyAtmosphereSegment();
+  from.transmittance = Inputs[index].xyz;
+  AtmosphereSegment to = from;
+  to.transmittance *= exp(-Directions[index].xyz);
+  to.radiance = from.transmittance - to.transmittance;
+  float guideFraction;
+  const AtmosphereSegment receiver = interpolateHazePrefix(from, to, Inputs[index].w, true, guideFraction);
+  Results[index] = float4(receiver.radiance, guideFraction);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
 void cameraFogGuide(uint index : SV_DispatchThreadID)
 {
   if (index >= Count) return;

@@ -173,6 +173,30 @@ public AtmosphereSegment composeAtmosphereSegments(AtmosphereSegment first, Atmo
   return result;
 }
 
+// A column represents each interval by a homogeneous optical transfer. A finite
+// receiver and its foreground guide must use the same fraction of that transfer.
+public AtmosphereSegment interpolateHazePrefix(AtmosphereSegment from, AtmosphereSegment to,
+  float fraction, bool readGuide, out float guideFraction)
+{
+  const float3 endT = saturate(to.transmittance / max(from.transmittance, 1e-30f));
+  const float3 partialT = pow(max(endT, 1e-30f), fraction);
+  const float3 weight = select(endT < 0.9999f, (1.0f - partialT) / max(1.0f - endT, 1e-30f), fraction.xxx);
+  guideFraction = fraction;
+  if (readGuide)
+  {
+    // The stored fog response is a visible luminance moment. Weight the RGB
+    // fractions by the energy removed after the preceding column prefix.
+    const float3 removed = max(from.transmittance - to.transmittance, 0.0f);
+    const float mass = calcBt709Luminance(removed);
+    if (mass > 0.0f) guideFraction = saturate(calcBt709Luminance(removed * weight) / mass);
+  }
+  AtmosphereSegment transfer;
+  transfer.radiance = lerp(from.radiance, to.radiance, weight);
+  transfer.transmittance = from.transmittance * partialT;
+  transfer.cloudMoments = 0;
+  return transfer;
+}
+
 public AtmosphereRay createAtmosphereRay<Fog : IAtmosphereFog>(VolumeArgs args,
   float3 origin, float3 direction, float endpoint = floatMax,
   uint volumeHint = 0, float cloudAngularFootprint = 0, float lightingSampleOffset = 0.5f)

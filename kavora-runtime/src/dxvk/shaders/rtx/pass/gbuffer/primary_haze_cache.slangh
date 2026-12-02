@@ -19,18 +19,6 @@ uint2 columnExtent(uint stride)
   return (cb.camera.resolution + stride - 1) / stride;
 }
 
-AtmosphereSegment interpolateAtmospherePrefix(AtmosphereSegment from, AtmosphereSegment to, float fraction)
-{
-  const float3 endT = saturate(to.transmittance / max(from.transmittance, 1e-30f));
-  const float3 partialT = pow(max(endT, 1e-30f), fraction);
-  const float3 weight = select(endT < 0.9999f, (1.0f - partialT) / max(1.0f - endT, 1e-30f), fraction.xxx);
-  AtmosphereSegment transfer;
-  transfer.radiance = lerp(from.radiance, to.radiance, weight);
-  transfer.transmittance = from.transmittance * partialT;
-  transfer.cloudMoments = 0;
-  return transfer;
-}
-
 uint hazeColumnOffset(uint2 column, bool water = false)
 {
   const uint2 haze = columnExtent(hazeColumnStride());
@@ -135,13 +123,15 @@ AtmosphereSegment sampleHazePrefix(uint offset, float distance, bool readGuide, 
   const uint beginOffset = endOffset - GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS;
   const float begin = endOffset > offset ? asfloat(PathStorage[beginOffset]) : 0.0f;
   const float fraction = saturate((distance - begin) / max(end - begin, 1e-6f));
+  const AtmosphereSegment from = begin > 0.0f ? loadHazePrefix(beginOffset) : emptyAtmosphereSegment();
+  float guideFraction;
+  const AtmosphereSegment partial = interpolateHazePrefix(from, to, fraction, readGuide, guideFraction);
   if (readGuide)
   {
-    const float2 from = begin > 0.0f ? loadHazeFogGuide(beginOffset) : float2(0);
-    guide = fma(fraction, guide - from, from);
+    const float2 fromGuide = begin > 0.0f ? loadHazeFogGuide(beginOffset) : float2(0);
+    guide = fma(guideFraction, guide - fromGuide, fromGuide);
   }
-  const AtmosphereSegment from = begin > 0.0f ? loadHazePrefix(beginOffset) : emptyAtmosphereSegment();
-  return interpolateAtmospherePrefix(from, to, fraction);
+  return partial;
 }
 
 struct CachedAtmosphereHaze : IAtmosphereHaze

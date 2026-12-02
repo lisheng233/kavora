@@ -23,14 +23,12 @@ def run(device, entry, inputs, directions=None, camera_height=0.0):
     kernel = device.create_compute_kernel(program)
     output = device.create_buffer(element_count=len(inputs), struct_size=16,
                                   usage=spy.BufferUsage.unordered_access)
-    bindings = {
-        "Inputs": device.create_buffer(data=inputs, usage=spy.BufferUsage.shader_resource),
-        "Results": output, "Count": len(inputs), "MaxDistance": MAX_DISTANCE,
-    }
+    input_buffer = device.create_buffer(data=inputs, usage=spy.BufferUsage.shader_resource)
+    bindings = {"Inputs": input_buffer, "Directions": input_buffer, "Results": output,
+                "Count": len(inputs), "MaxDistance": MAX_DISTANCE, "CameraHeight": camera_height}
     if directions is not None:
         bindings["Directions"] = device.create_buffer(data=np.asarray(directions, dtype=np.float32),
                                                      usage=spy.BufferUsage.shader_resource)
-        bindings["CameraHeight"] = camera_height
     kernel.dispatch(thread_count=[len(inputs), 1, 1], vars=bindings)
     return output.to_numpy().view(np.float32).reshape(-1, 4)
 
@@ -236,6 +234,25 @@ def check_camera_fog_guide(device):
     print("PASS camera fog through empty, thin and opaque cloud layers at all four stopping depths")
 
 
+def check_finite_haze_receiver(device):
+    # Independently integrate a unit source in a homogeneous slab. Its scattered
+    # energy and its RR response have the same cumulative measure at the receiver.
+    cases = [(prefix, tau, f) for prefix in [(1, 1, 1), (.2, .9, .05), (0, 0, 0)]
+             for tau in [(0, 0, 0), (1e-5, 0, 4e-5), (.2, .2, .2), (8, 8, 8), (.05, 2, 12)]
+             for f in [0., .125, .5, .9, 1.]]
+    result = run(device, "finiteHazeReceiver", [(*p, f) for p, _, f in cases],
+                 [(*tau, 0) for _, tau, _ in cases])
+    luminance = np.array([.2126, .7152, .0722])
+    for measured, (prefix, tau, fraction) in zip(result, cases):
+        mass = np.asarray(prefix) * -np.expm1(-np.asarray(tau))
+        partial = np.asarray(prefix) * -np.expm1(-np.asarray(tau) * fraction)
+        np.testing.assert_allclose(measured[:3], partial, atol=4e-7, rtol=3e-6)
+        total = mass @ luminance
+        expected = (partial @ luminance) / total if total > 0 else fraction
+        np.testing.assert_allclose(measured[3], expected, atol=6e-6, rtol=2e-6)
+    print("PASS finite receiver radiance and RR optical fraction for clear, opaque and spectral slabs")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sky-tail-cpu", action="store_true", help="Run the shared sky geometry and transfer on the CPU.")
@@ -244,6 +261,7 @@ def main():
         "include_paths": [str(HERE), str(SHADERS)], "defines": {"__SLANG__": "1"},
     })
     check_camera_fog_guide(device)
+    check_finite_haze_receiver(device)
     if args.sky_tail_cpu:
         check_sky_tail(device)
         return
