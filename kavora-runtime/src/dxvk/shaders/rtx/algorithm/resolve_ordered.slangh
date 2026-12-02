@@ -226,9 +226,10 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
   const bool hasSurface = rayInteractionHasHit(rayInteraction);
 #ifdef RESOLVER_USE_VOLUMETRIC_ATTENUATION
 #ifdef RESOLVER_PRECOMPUTED_PRIMARY_ATMOSPHERE
-  if (firstPrimarySegment && hasPrimaryAtmosphere(cb))
+  if (firstPrimarySegment && needsPrimaryVolumePrepass(cb))
   {
-    const AtmosphereSegment segment = loadPrimaryAtmosphere(getDispatchRaysIndex().xy);
+    const AtmosphereSegment segment = primaryCameraTransfer(getDispatchRaysIndex().xy, mediumState,
+      hasSurface ? rayHitInfo.hitDistance : floatMax);
     emissiveRadiance += radianceAttenuation * segment.radiance;
     radianceAttenuation *= segment.transmittance;
     cloudMoments = segment.cloudMoments;

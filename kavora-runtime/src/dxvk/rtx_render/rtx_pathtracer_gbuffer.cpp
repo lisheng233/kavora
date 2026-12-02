@@ -666,6 +666,10 @@ namespace dxvk {
     static_assert(GBUFFER_PRIMARY_ATMOSPHERE_WORDS == 7);
     static_assert(GBUFFER_PRIMARY_TAIL_WORDS == 7);
     static_assert(GBUFFER_PSR_STATE_WORDS == 18);
+    // At most one water column per pixel. The already allocated PSR fog queue
+    // covers all primary continuations and their simultaneously live water columns.
+    static_assert(GBUFFER_PRIMARY_INTERSECTION_WORDS + GBUFFER_PRIMARY_ATMOSPHERE_WORDS
+      + GBUFFER_PRIMARY_TAIL_WORDS + GBUFFER_HAZE_QUERY_WORDS <= GBUFFER_PSR_STATE_WORDS + GBUFFER_PSR_FOG_QUERY_WORDS);
     const VkDeviceSize pixels = VkDeviceSize(rayDims.width) * rayDims.height;
     const uint32_t hazeStride = hazeColumnStride(volume);
     const VkDeviceSize hazeColumns = VkDeviceSize(util::ceilDivide(rayDims.width, hazeStride)) * util::ceilDivide(rayDims.height, hazeStride);
@@ -1028,8 +1032,7 @@ namespace dxvk {
     ensurePathStorage(rayDims, volume);
     ensurePathBuffer(m_pathQueues, queues.words * sizeof(uint32_t), "GBuffer path queues", true);
     ctx->bindResourceBuffer(GBUFFER_BINDING_PATH_STORAGE, DxvkBufferSlice(m_pathStorage, 0, m_pathStorage->info().size));
-    if (hasPrimaryAtmosphere(args)) {
-      // Primary consumes the atmospheric transfers and motion guides before PSR reuses the storage.
+    if (needsPrimaryVolumePrepass(args)) {
       ScopedGpuCommandStreamZone(ctx, "Primary Atmosphere");
       const VkExtent3D columns = { util::ceilDivide(rayDims.width, hazeStride), util::ceilDivide(rayDims.height, hazeStride), 1 };
       const auto hazeGroups = util::computeBlockCount(columns, VkExtent3D { 8, 8, 1 });
@@ -1038,15 +1041,14 @@ namespace dxvk {
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getGbufferHazeColumnsComputeShader());
         ctx->dispatch(hazeGroups.width, hazeGroups.height, hazeGroups.depth);
       }
-      const bool resolveScattering = args.startInMediumMaterialIndex == SURFACE_INDEX_INVALID ? volume.enable
-        : volume.waterScatters && args.startInMediumMaterialIndex == args.waterMediumMaterialIndex;
-      if (resolveScattering) {
+      const bool cameraInAir = args.startInMediumMaterialIndex == SURFACE_INDEX_INVALID;
+      if (!cameraInAir || volume.enable) {
         ScopedGpuProfileZone(ctx, "Resolve Haze Radiance");
         globalVolumetrics.bindVolumeNrcQuery(ctx, GBUFFER_BINDING_VOLUME_NRC_WEIGHTS, GBUFFER_BINDING_VOLUME_NRC_ENCODING);
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, GbufferHazeRadianceShader::getShader());
         ctx->dispatch(hazeGroups.width, hazeGroups.height, hazeGroups.depth);
       }
-      {
+      if (cameraInAir) {
         ScopedGpuCommandStreamZone(ctx, "Integrate Atmosphere Pixels");
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getGbufferPrimaryAtmosphereComputeShader());
         dispatchBands(rayDims, [&](VkExtent3D extent) {

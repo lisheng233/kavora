@@ -34,8 +34,11 @@ AtmosphereSegment interpolateAtmospherePrefix(AtmosphereSegment from, Atmosphere
 uint hazeColumnOffset(uint2 column, bool water = false)
 {
   const uint2 haze = columnExtent(hazeColumnStride());
-  const uint words = water ? GBUFFER_HAZE_QUERY_WORDS : GBUFFER_HAZE_COLUMN_WORDS;
-  return primaryTailBase(0) + (column.y * haze.x + column.x) * words;
+  const uint index = column.y * haze.x + column.x;
+  // Air columns expire before primary continuations are written. Water columns
+  // are read by those pixels' neighbors and must live beyond the continuation slab.
+  if (water) return primaryTailBase(cb.camera.resolution.x * cb.camera.resolution.y) + index * GBUFFER_HAZE_QUERY_WORDS;
+  return primaryTailBase(0) + index * GBUFFER_HAZE_COLUMN_WORDS;
 }
 
 Ray hazeColumnCameraRay(uint2 column, uint stride)

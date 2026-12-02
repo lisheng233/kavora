@@ -502,14 +502,15 @@ struct RaytraceArgs {
 static_assert(sizeof(RaytraceArgs) % 16 == 0, "RaytraceArgs must preserve constant-buffer alignment");
 #endif
 
-// The primary transfer requires a fresh endpoint for camera media and exterior volumes.
+// Participating camera media need scene endpoints for the column pass.
 #ifdef __cplusplus
-inline bool hasPrimaryAtmosphere(const RaytraceArgs& args) {
+inline bool needsPrimaryVolumePrepass(const RaytraceArgs& args) {
 #else
 [ForceInline]
-bool hasPrimaryAtmosphere(ConstantBuffer<RaytraceArgs> args)
+bool needsPrimaryVolumePrepass(ConstantBuffer<RaytraceArgs> args)
 {
 #endif
-  return args.startInMediumMaterialIndex != SURFACE_INDEX_INVALID
-    || (args.volumeArgs.enable | args.volumeArgs.clouds.enable | args.volumeArgs.air.enable) != 0;
+  if (args.startInMediumMaterialIndex != SURFACE_INDEX_INVALID)
+    return args.volumeArgs.waterScatters != 0 && args.startInMediumMaterialIndex == args.waterMediumMaterialIndex;
+  return (args.volumeArgs.enable | args.volumeArgs.clouds.enable | args.volumeArgs.air.enable) != 0;
 }

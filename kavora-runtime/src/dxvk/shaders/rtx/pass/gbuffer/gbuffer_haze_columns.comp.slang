@@ -132,12 +132,9 @@ void main(uint2 column : SV_DispatchThreadID)
   const uint medium = cb.startInMediumMaterialIndex;
   if (medium != SURFACE_INDEX_INVALID)
   {
-    if (isWaterMedium(medium, cb.waterMediumMaterialIndex) && any(cb.volumeArgs.waterScattering > 0))
-    {
-      const OpticalSample sample = sampleWaterScattering(materialMediumExtinction(medium),
-        cb.volumeArgs.waterScattering, sky ? floatMax : scene.y, u);
-      storeHazeScatterQuery(hazeColumnOffset(column, true), { sample.weight, sample.distance });
-    }
+    const OpticalSample sample = sampleWaterScattering(materialMediumExtinction(medium),
+      cb.volumeArgs.waterScattering, sky ? floatMax : scene.y, u);
+    storeHazeScatterQuery(hazeColumnOffset(column, true), { sample.weight, sample.distance });
     return;
   }
 

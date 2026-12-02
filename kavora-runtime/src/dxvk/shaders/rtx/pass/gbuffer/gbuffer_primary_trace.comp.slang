@@ -32,18 +32,15 @@
 
 float primaryAtmosphereDistance(Ray ray, RayHitInfo hit)
 {
-  if (hit.hasHit)
-  {
-    const RayInteraction interaction = rayInteractionCreate(ray, hit);
-    const Surface surface = surfaces[uint(interaction.surfaceIndex)];
-    const SurfaceInteraction point = surfaceInteractionCreate<SurfaceGenerateTangents>(surface, interaction, ray);
-    const bool clipped = isSurfaceClipped(surface, point) && 1 < cb.primaryRayMaxInteractions;
-    if (clipped || evalViewDistance(cb.viewDistanceArgs, cb.isZUp, cb.camera, point.position))
-    {
-      return hit.hitDistance;
-    }
-  }
-  return floatMax;
+  if (!hit.hasHit) return floatMax;
+  // Clipped surfaces still delimit the current transport segment.
+  if (cb.viewDistanceArgs.distanceMode == viewDistanceModeNone) return hit.hitDistance;
+  const RayInteraction interaction = rayInteractionCreate(ray, hit);
+  const Surface surface = surfaces[uint(interaction.surfaceIndex)];
+  const SurfaceInteraction point = surfaceInteractionCreate<SurfaceIgnoreTangents>(surface, interaction, ray);
+  const bool clipped = cb.primaryRayMaxInteractions > 1 && isSurfaceClipped(surface, point);
+  return clipped || evalViewDistance(cb.viewDistanceArgs, cb.isZUp, cb.camera, point.position)
+    ? hit.hitDistance : floatMax;
 }
 
 [shader("compute")]
@@ -64,7 +61,7 @@ void main(uint2 pixel : SV_DispatchThreadID)
   const RayHitInfo hit = traceOrderedIntersection(ray, primaryRayFlags(), primaryRayMask(),
     cameraRay.coneRadius, cameraRay.spreadAngle);
   storePrimaryIntersection(pixel, hit);
-  if (hasPrimaryAtmosphere(cb))
+  if (needsPrimaryVolumePrepass(cb))
   {
     storeAtmosphereEndpoint(pixel, primaryAtmosphereDistance(cameraRay, hit));
   }

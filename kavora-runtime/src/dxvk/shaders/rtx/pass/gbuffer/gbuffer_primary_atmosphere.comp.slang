@@ -2,7 +2,6 @@
 #define RAY_TRACING_PRIMARY_RAY 1
 #define GBUFFER_FEATURE_DEBUG_VIEW 0
 import "rtx/algorithm/clouds.slang";
-import "rtx/concept/surface_material/translucent_medium.slang";
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/common_bindings.slangh"
@@ -17,7 +16,6 @@ layout(push_constant)
 ConstantBuffer<GbufferPushConstants> push;
 
 #include "rtx/pass/gbuffer/primary_haze_cache.slangh"
-#include "rtx/algorithm/material_medium.slangh"
 #include "rtx/algorithm/environment_radiance.slangh"
 #include "rtx/algorithm/scene_cloud_lighting.slangh"
 #include "rtx/algorithm/cloud_camera_samples.slangh"
@@ -36,20 +34,6 @@ void main(uint2 invocation : SV_DispatchThreadID)
   const float2 center = float2(pixel) + 0.5f;
   const float endpoint = loadAtmosphereEndpoint(pixel);
   const CachedAtmosphereHaze haze = CachedAtmosphereHaze(center);
-  const uint medium = cb.startInMediumMaterialIndex;
-  if (medium != SURFACE_INDEX_INVALID)
-  {
-    const float3 extinction = materialMediumExtinction(medium);
-    AtmosphereSegment transfer = emptyAtmosphereSegment();
-    if (isWaterMedium(medium, cb.waterMediumMaterialIndex) && any(cb.volumeArgs.waterScattering > 0))
-    {
-      transfer.radiance = haze.prefix<true>(endpoint).radiance;
-    }
-    transfer.transmittance = volumeTransmittance(extinction, endpoint);
-    storePrimaryAtmosphere(pixel, transfer);
-    return;
-  }
-
   const Ray cameraRay = rayCreatePrimaryFromPixel(cb.camera, pixel);
   AtmosphereRay ray = createAtmosphereRay<ClearAtmosphereFog>(cb.volumeArgs,
     cameraRay.origin, cameraRay.direction, endpoint);

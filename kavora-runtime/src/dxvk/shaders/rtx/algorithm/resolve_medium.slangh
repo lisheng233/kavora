@@ -41,7 +41,16 @@ uint portalSpaceToVolumeHint(PortalSpace2BitsType portalSpace)
 }
 
 #ifdef RESOLVER_PRECOMPUTED_PRIMARY_ATMOSPHERE
-#include "rtx/pass/gbuffer/primary_atmosphere.slangh"
+#include "rtx/pass/gbuffer/primary_haze_cache.slangh"
+
+AtmosphereSegment primaryCameraTransfer(uint2 pixel, uint medium, float distance)
+{
+  if (medium == SURFACE_INDEX_INVALID) return loadPrimaryAtmosphere(pixel);
+  const CachedAtmosphereHaze haze = CachedAtmosphereHaze(float2(pixel) + 0.5f);
+  AtmosphereSegment segment = haze.prefix<true>(distance);
+  segment.transmittance = volumeTransmittance(materialMediumExtinction(medium), distance);
+  return segment;
+}
 #endif
 import "rtx/algorithm/volume_optical_sampling.slang";
 #ifdef RESOLVER_ATMOSPHERE_CALLABLE
