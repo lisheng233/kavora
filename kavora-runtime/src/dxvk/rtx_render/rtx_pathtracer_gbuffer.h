@@ -44,6 +44,12 @@ namespace dxvk {
     // Primary intersections are available until the G-buffer runs.
     const Rc<DxvkBuffer>& getPrimaryIntersectionStorage() const { return m_pathStorage; }
     bool waterOpticsHistoryValid(uint32_t frame) const { return m_waterOpticsFrame + 1 == frame; }
+    struct WaterOpticsFrame {
+      Resources::Resource surface;
+      Resources::Resource endpoints;
+    };
+    // Called only by the explicitly enabled on-demand debug capture.
+    const WaterOpticsFrame* waterOpticsCaptureFrame(uint32_t frame, bool previous) const;
 
     // Supplies the surface and reconstruction guides for lighting and temporal consumers.
     using DispatchResources = FrameResourceView<
@@ -127,10 +133,6 @@ namespace dxvk {
     void ensurePathBuffer(Rc<DxvkBuffer>& buffer, VkDeviceSize bytes, const char* name, bool indirect);
 
     Rc<DxvkBuffer> m_pathStorage;
-    struct WaterOpticsFrame {
-      Resources::Resource surface;
-      Resources::Resource endpoints;
-    };
     std::array<WaterOpticsFrame, 2> m_waterOptics;
     Resources::Resource m_waterSurfaceId;
     uint32_t m_waterOpticsFrame = ~0u;

@@ -24,6 +24,11 @@
 * DEALINGS IN THE SOFTWARE.
 */
 
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <locale>
+
 #include "rtx_frame_pipeline.h"
 #include "rtx_frame_schedule.h"
 #include "rtx_context.h"
@@ -37,6 +42,56 @@
 #include "../util/util_global_time.h"
 
 namespace dxvk {
+  namespace {
+    void captureOpticalCamera(uint32_t frame, const RaytraceArgs& args) {
+      std::string path = env::getEnvVar("DXVK_SCREENSHOT_PATH");
+      if (path.empty()) {
+        path = "./Screenshots/";
+      } else if (path.back() != '/') {
+        path += '/';
+      }
+      std::ofstream file(path + str::format("opticalCamera_frame", frame, ".json"));
+      file.imbue(std::locale::classic());
+      file << std::setprecision(std::numeric_limits<float>::max_digits10);
+      const auto& camera = args.camera;
+      file << "{\"nativeFrame\":" << frame << ",\"shaderFrameIdx\":" << args.frameIdx
+           << ",\"waterOpticsMode\":" << args.waterOpticsMode << ",\"isZUp\":" << args.isZUp
+           << ",\"screenSpacePixelSpreadHalfAngle\":" << args.screenSpacePixelSpreadHalfAngle
+           << ",\"resolution\":[" << camera.resolution.x << ',' << camera.resolution.y << ']'
+           << ",\"eye\":[" << camera.viewToWorld.m[3].x << ',' << camera.viewToWorld.m[3].y << ',' << camera.viewToWorld.m[3].z << ']'
+           << ",\"previousEye\":[" << camera.prevViewToWorld.m[3].x << ',' << camera.prevViewToWorld.m[3].y << ',' << camera.prevViewToWorld.m[3].z << ']'
+           << ",\"matrixLayout\":\"columns; matrix[row][column] = columns[column][row]\"";
+      const auto matrix = [&](const char* name, const mat4& m) {
+        file << ",\"" << name << "\":[";
+        for (unsigned i = 0; i < 4; ++i) {
+          if (i) {
+            file << ',';
+          }
+          const auto& v = m.m[i];
+          file << '[' << v.x << ',' << v.y << ',' << v.z << ',' << v.w << ']';
+        }
+        file << ']';
+      };
+      matrix("viewToWorld", camera.viewToWorld);
+      matrix("worldToView", camera.worldToView);
+      matrix("viewToProjection", camera.viewToProjection);
+      matrix("viewToProjectionJittered", camera.viewToProjectionJittered);
+      matrix("projectionToView", camera.projectionToView);
+      matrix("projectionToViewJittered", camera.projectionToViewJittered);
+      matrix("prevViewToWorld", camera.prevViewToWorld);
+      matrix("prevWorldToView", camera.prevWorldToView);
+      matrix("prevWorldToProjection", camera.prevWorldToProjection);
+      matrix("prevWorldToProjectionJittered", camera.prevWorldToProjectionJittered);
+      matrix("prevProjectionToView", camera.prevProjectionToView);
+      matrix("prevProjectionToViewJittered", camera.prevProjectionToViewJittered);
+      file << '}';
+      file.close();
+      if (!file) {
+        Logger::err(str::format("Failed to write optical camera capture for frame ", frame));
+      }
+    }
+  }
+
   __forceinline void RtxFramePipeline::reconstructSceneImage(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput, RtxFrameCapture capture) {
     using Reconstruction = frame::Schedule<recordUpscaling, rememberUpscaler, captureReconstruction>;
     static_assert(Reconstruction::orders<recordUpscaling, rememberUpscaler>);
@@ -89,6 +144,19 @@ namespace dxvk {
         const bool optical = (rtOutput.m_raytraceArgs.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0;
         if (optical) {
           ctx.takeScreenshot("rrOpticalGuide", rtOutput.m_rayReconstructionReflectionGuide.image);
+          if (env::getEnvVar("KAVORA_OPTICAL_HISTORY_CAPTURE") == "1") {
+            const auto frame = ctx.m_device->getCurrentFrameId();
+            const auto& gbuffer = ctx.m_common->metaPathtracerGbuffer();
+            const auto* current = gbuffer.waterOpticsCaptureFrame(frame, false);
+            const auto* previous = gbuffer.waterOpticsCaptureFrame(frame, true);
+            if (current && previous) {
+              ctx.takeScreenshot("waterOpticsCurrent", current->surface.image);
+              ctx.takeScreenshot("waterOpticsPrevious", previous->surface.image);
+              ctx.takeScreenshot("waterEndpointCurrent", current->endpoints.image);
+              ctx.takeScreenshot("waterEndpointPrevious", previous->endpoints.image);
+            }
+            captureOpticalCamera(frame, rtOutput.m_raytraceArgs);
+          }
         }
         const auto& motion = optical ? rtOutput.m_rayReconstructionPrimaryMotion : rtOutput.m_primaryScreenSpaceMotionVector;
         ctx.takeScreenshot("rrMotionGuide", motion.image);

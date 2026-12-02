@@ -58,6 +58,13 @@
 
 namespace dxvk {
 
+  const DxvkPathtracerGbuffer::WaterOpticsFrame* DxvkPathtracerGbuffer::waterOpticsCaptureFrame(uint32_t frame, bool previous) const {
+    if (m_waterOpticsFrame != frame) {
+      return nullptr;
+    }
+    return &m_waterOptics[(frame & 1u) ^ uint32_t(previous)];
+  }
+
   // Defined within an unnamed namespace to ensure unique definition across binary
   namespace {
     uint32_t hazeColumnStride(const VolumeArgs& volume) {
