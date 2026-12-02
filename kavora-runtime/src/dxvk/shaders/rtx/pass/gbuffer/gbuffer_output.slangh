@@ -47,7 +47,7 @@ void resolveRRSpecularMotion(uvec2 pixel, bool primarySurface, vec2 motion)
   }
 }
 
-void writeRRSurfaceGuide<let Primary : bool>(uvec2 pixel, vec4 guide, vec3 throughput)
+void writeRRSurfaceGuide<let Primary : bool>(uvec2 pixel, vec4 guide, vec3 throughput, bool waterOpticalPath = false)
 {
 #ifdef GBUFFER_PSR
   const float weight = saturate(calcBt709Luminance(throughput));
@@ -55,7 +55,7 @@ void writeRRSurfaceGuide<let Primary : bool>(uvec2 pixel, vec4 guide, vec3 throu
   {
     guide.xyz *= weight;
   }
-  else if (push.psrTransmission)
+  else if (push.psrTransmission && !waterOpticalPath)
   {
     guide = rrCombineSurfaceGuides(PrimaryWorldShadingNormalDLSSRR[pixel], guide, weight);
   }
@@ -240,7 +240,7 @@ void geometryResolverOutputSurface<
   vec3 radiance, vec3 attenuation, vec4 accumulatedRotation,
   uint mediumState, float virtualHitDistance, bool directionAltered,
   vec3 virtualMotion, VirtualHitProjection projection,
-  bool useAlternateDisocclusionThreshold, bool isViewModel, bool decalCandidateSeen = true,
+  bool useAlternateDisocclusionThreshold, bool isViewModel, bool waterOpticalPath = false, bool decalCandidateSeen = true,
   bool alphaBlendSurfaceStored = true)
 {
   // Every pixel writes its per-pixel outputs. Only a pixel with a slot also stores a GBuffer.
@@ -314,7 +314,9 @@ void geometryResolverOutputSurface<
       gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
     const vec3 rrNormal = rrVirtualNormal(vec3(rrMaterial.worldShadingNormal), accumulatedRotation,
       directionAltered && cb.enableCalculateVirtualShadingNormals);
-    writeRRSurfaceGuide<PRIMARY_SURFACE>(pixelCoordinate, vec4(rrNormal, rrMaterial.perceptualRoughness), attenuation);
+    // A water reflection winner supplies its own geometry in prepare RR. A
+    // transmitted winner consumes this primary endpoint's normal and roughness directly.
+    writeRRSurfaceGuide<PRIMARY_SURFACE>(pixelCoordinate, vec4(rrNormal, rrMaterial.perceptualRoughness), attenuation, waterOpticalPath);
   }
 
   // Output Motion Vector (Primary/secondary surface coherent)
@@ -507,7 +509,7 @@ void geometryResolverOutputSurfaceDynamic(
   uint mediumState, float virtualHitDistance, float apparentHitDistance, bool directionAltered,
   bool useAlternateDisocclusionThreshold, bool isViewModel, bool viewModelOpticalPath,
   bool renderTargetPath, bool cameraHistoryValid, vec3 previousScreenPoint, bool waterOpticalPath,
-  bool waterTransmission, bool waterHistoryValid, bool dominantHistory, float2 waterMotion)
+  bool waterTransmission, WaterOpticalMotion optical)
 {
   // Note: Virtual hit distance and motion account for the ray traversing ray portals and PSR interactions.
   vec3 virtualMotion = quaternionTransformVector(accumulatedRotation, surfaceInteraction.motion, true);
@@ -546,19 +548,19 @@ void geometryResolverOutputSurfaceDynamic(
     const float3 normal = rrVirtualNormal(float3(rrMaterial.worldShadingNormal), accumulatedRotation,
       directionAltered && cb.enableCalculateVirtualShadingNormals);
     const bool dominant = resolveWaterReflectionGuide(pixelCoordinate, waterTransmission,
-      calcBt709Luminance(attenuation), projection.hardwareDepth(), waterMotion, waterHistoryValid, waterHistoryValid && dominantHistory,
+      calcBt709Luminance(attenuation), projection.hardwareDepth(), optical,
       normal, rrMaterial.perceptualRoughness, rrMaterial.albedo, false);
 
-    if (waterHistoryValid)
+    if (optical.matched())
     {
-      projection.screenSpaceMotion = waterMotion;
+      projection.screenSpaceMotion = optical.motion;
     }
-    if (dominant && (!waterHistoryValid || !dominantHistory))
+    if (dominant && optical.history != WaterOpticalHistory::Accepted)
     {
       useAlternateDisocclusionThreshold = true;
     }
   }
-  resolveRRSpecularMotion(pixelCoordinate, primarySurface, waterOpticalPath && !waterHistoryValid
+  resolveRRSpecularMotion(pixelCoordinate, primarySurface, waterOpticalPath && !optical.matched()
     ? float2(-2.0f * cb.camera.resolution.x, 0.0f) : projection.screenSpaceMotion);
 
   if (primarySurface)
@@ -570,7 +572,7 @@ void geometryResolverOutputSurfaceDynamic(
         polymorphicSurfaceMaterialInteraction, radiance, attenuation, accumulatedRotation,
         mediumState, virtualHitDistance, directionAltered,
         virtualMotion, projection,
-        useAlternateDisocclusionThreshold, isViewModel);
+        useAlternateDisocclusionThreshold, isViewModel, waterOpticalPath);
     }
     else
     {
@@ -579,7 +581,7 @@ void geometryResolverOutputSurfaceDynamic(
         polymorphicSurfaceMaterialInteraction, radiance, attenuation, accumulatedRotation,
         mediumState, virtualHitDistance, directionAltered,
         virtualMotion, projection,
-        useAlternateDisocclusionThreshold, isViewModel);
+        useAlternateDisocclusionThreshold, isViewModel, waterOpticalPath);
     }
   }
   else

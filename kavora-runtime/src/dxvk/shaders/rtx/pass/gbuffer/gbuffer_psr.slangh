@@ -299,8 +299,7 @@ void geometryPSRResolverVertex(
       !geometryPSRResolverState.viewModelOpticalPath;
     if (waterPath)
     {
-      float2 motion = 0;
-      bool dominantHistory = false;
+      WaterOpticalMotion optical;
       WaterOpticalEndpoint endpoint = { ray.direction, ray.direction, kWaterSkyEndpoint };
       float depth = cb.clearColorDepth;
       if (segment.cloudMoments.y >= 0.5f)
@@ -314,9 +313,8 @@ void geometryPSRResolverVertex(
         depth = projectVirtualHit(cb.camera, false, pixel,
           geometryPSRResolverState.apparentHitDistance + distance * geometryPSRResolverState.refractionScale, wind).hardwareDepth();
       }
-      const bool matched = geometryPSRResolverState.isFirstBounce() &&
-        solveWaterOpticalMotion(pixel, ray.direction, endpoint, geometryPSRResolverState.isTransmissionPSR,
-          geometryPSRResolverState.refractionScale, motion, dominantHistory);
+      optical.history = solveWaterOpticalMotion(pixel, ray.direction, endpoint, geometryPSRResolverState.isTransmissionPSR,
+        geometryPSRResolverState.refractionScale, geometryPSRResolverState.isFirstBounce(), false, optical.motion, optical.endpoint);
       const CloudArgs clouds = cb.volumeArgs.clouds;
       float3 sky = 0;
       if (clouds.enable || cb.volumeArgs.air.enable)
@@ -327,22 +325,21 @@ void geometryPSRResolverVertex(
       const float guideThroughput = calcBt709Luminance(lerp(float3(geometryPSRResolverState.attenuation),
         incomingThroughput, saturate(segment.cloudMoments.y)));
       const bool dominant = resolveWaterReflectionGuide(pixel, geometryPSRResolverState.isTransmissionPSR,
-        guideThroughput, depth, motion, matched, matched && dominantHistory,
-        float3(0), 0.0f, sky, true);
+        guideThroughput, depth, optical, float3(0), 0.0f, sky, true);
       if (geometryPSRResolverState.primarySurface)
       {
-        if (matched)
+        if (optical.matched())
         {
-          PrimaryScreenSpaceMotionVector[pixel] = motion;
+          PrimaryScreenSpaceMotionVector[pixel] = optical.motion;
         }
-        if (dominant && (!matched || !dominantHistory))
+        if (dominant && optical.history != WaterOpticalHistory::Accepted)
         {
           PrimaryDisocclusionThresholdMix[pixel] = cb.setLogValueForDisocclusionMaskForDLSSRR ? 9.21034037f : 10000.0f;
         }
       }
       else
       {
-        resolveRRSpecularMotion(pixel, false, matched ? motion : float2(-2.0f * cb.camera.resolution.x, 0));
+        resolveRRSpecularMotion(pixel, false, optical.matched() ? optical.motion : float2(-2.0f * cb.camera.resolution.x, 0));
       }
     }
     else if (geometryPSRResolverState.viewModelOpticalPath)
@@ -475,13 +472,15 @@ void geometryPSRResolverVertex(
     const bool waterOpticalPath = (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0 &&
       !renderTargetPath && !geometryPSRResolverState.viewModelOpticalPath &&
       WaterOpticsCurrent[geometryPSRResolverState.pixelCoordinate].y != 0;
-    float2 waterMotion = 0;
-    bool dominantHistory = false;
-    const bool waterHistoryValid = waterOpticalPath && !surface.hasMaterialChanged && geometryPSRResolverState.isFirstBounce() &&
-      solveWaterOpticalMotion(geometryPSRResolverState.pixelCoordinate, ray.direction,
+    WaterOpticalMotion optical = {};
+    if (waterOpticalPath)
+    {
+      optical.history = solveWaterOpticalMotion(geometryPSRResolverState.pixelCoordinate, ray.direction,
         WaterOpticalEndpoint(surfaceInteraction.position, surfaceInteraction.position + surfaceInteraction.motion,
           waterSurfaceEndpointKey(surface)), geometryPSRResolverState.isTransmissionPSR,
-        geometryPSRResolverState.refractionScale, waterMotion, dominantHistory);
+        geometryPSRResolverState.refractionScale, geometryPSRResolverState.isFirstBounce(), surface.hasMaterialChanged,
+        optical.motion, optical.endpoint);
+    }
     // Output the resolved Surface
 
     // Note: directionAltered set to true as PSR will almost always alter the ray direction.
@@ -499,7 +498,7 @@ void geometryPSRResolverVertex(
       geometryPSRResolverState.useAlternateDisocclusionThreshold,
       geometryPSRResolverState.isViewModelSurface || interaction.isViewModel,
       geometryPSRResolverState.viewModelOpticalPath, renderTargetPath, cameraHistoryValid, previousScreenPoint,
-      waterOpticalPath, geometryPSRResolverState.isTransmissionPSR, waterHistoryValid, dominantHistory, waterMotion);
+      waterOpticalPath, geometryPSRResolverState.isTransmissionPSR, optical);
 
     storeGBufferRadiance(geometryPSRResolverState.pixelCoordinate, geometryPSRResolverState.radiance);
   }

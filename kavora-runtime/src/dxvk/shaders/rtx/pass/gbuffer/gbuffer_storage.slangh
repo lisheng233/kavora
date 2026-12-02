@@ -109,13 +109,19 @@ void geometryResolverStorePSRContinuation(
 // The primary PSR lobe replaces this seed with the resolved screen-space guide.
 void geometryResolverStorePSRProjectionSeed(uvec2 pixel, float refractionScale, bool viewModel)
 {
-  PrimaryScreenSpaceMotionVector[pixel] = vec2(refractionScale, viewModel ? -1.0f : 0.0f);
+  // A ratio of two material IORs fits the normal half range. Its low 13 mantissa
+  // bits use normal half codes in the second channel so the Snell ratio is exact.
+  const uint bits = asuint(refractionScale);
+  const float high = asfloat(bits & ~0x1fffu);
+  const float low = f16tof32(0x0400u + (bits & 0x1fffu));
+  PrimaryScreenSpaceMotionVector[pixel] = vec2(high, viewModel ? -low : low);
 }
 
 void geometryResolverLoadPSRProjectionSeed(uvec2 pixel, out float refractionScale, out bool viewModel)
 {
   const float2 seed = PrimaryScreenSpaceMotionVector[pixel];
-  refractionScale = seed.x;
+  const uint low = f32tof16(abs(seed.y)) - 0x0400u;
+  refractionScale = asfloat(asuint(seed.x) | low);
   viewModel = seed.y < 0.0f;
 }
 

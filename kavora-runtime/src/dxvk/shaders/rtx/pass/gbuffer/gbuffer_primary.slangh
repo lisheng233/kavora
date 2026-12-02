@@ -454,7 +454,7 @@ void geometryResolverVertex(
       geometryResolverState.accumulatedHitDistance, geometryResolverState.directionAltered,
       virtualMotion, projection,
       geometryResolverState.useAlternateDisocclusionThreshold,
-      geometryResolverState.isViewModelSurface, writeFirstHitForPSRPrepare || geometryResolverState.decalCandidateSeen,
+      geometryResolverState.isViewModelSurface, false, writeFirstHitForPSRPrepare || geometryResolverState.decalCandidateSeen,
       geometryResolverState.alphaBlendSurfaceStored);
     geometryResolverState.firstHitGuidesWritten = !writeFirstHitForPSRPrepare;
     geometryResolverState.alphaBlendSurfaceStored = true;

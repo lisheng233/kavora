@@ -274,22 +274,22 @@ bool resolveOpticalGuide(uint2 pixel)
   }
 
   const uint4 guide = ReflectionGuide[pixel];
-  if (asfloat(guide.x) == 0.0f)
+  if ((guide.x & kOpticalWeightMagnitudeMask) == 0)
   {
+    // Ordinary primary hits and finite transmitted winners already own the primary guides.
     ResolvedMotion[pixel] = InMotionVector[pixel];
     return false;
   }
-
-  const bool sky = asfloat(guide.x) < 0.0f;
+  const bool sky = asint(guide.x) < 0;
   const float4 material = unorm4x8ToFloat4x32(guide.w);
   const float2 motion = sky && guide.z == kOpticalSkyTransmission ? InMotionVector[pixel] : ReflectionMotion[pixel];
   const bool rejected = motion.x < -float(cb.camera.resolution.x);
-  InDepth[pixel] = asfloat(guide.y);
+  InDepth[pixel] = asfloat(guide.y & kOpticalDepthMask);
   InNormalsDLSSRR[pixel] = float4(sky ? float3(0.0f) : snorm2x16ToSphereDirection(guide.z), material.w);
   PrimaryAlbedo[pixel] = float4(material.xyz, sky ? 0.0f : 1.0f);
   ResolvedMotion[pixel] = motion;
-  const bool sameLayer = (guide.x & kOpticalGuideSameLayerBit) != 0;
-  DisocclusionMaskOutput[pixel] = rejected || !sameLayer ? 10000.0f : 0.0f;
+  const uint history = ((guide.y >> 30) << 2) | (guide.x & 3u);
+  DisocclusionMaskOutput[pixel] = rejected || history != uint(WaterOpticalHistory::Accepted) ? 10000.0f : 0.0f;
   return true;
 }
 

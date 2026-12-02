@@ -9,12 +9,23 @@ vec3 rrStableSkyAlbedo(vec3 radiance)
   return sqrt(sky / (1.0f + peak));
 }
 
-// Low bit of the optical guide's signed reflection weight.
-static const uint kOpticalGuideSameLayerBit = 1u;
+enum class WaterOpticalHistory : uint
+{
+  NotTraced = 0, Accepted = 1, PreviousLobeMismatch = 2, MaterialChanged = 3,
+  MultipleBounces = 4, CurrentInterface = 5, NoPreviousFrame = 6, OutgoingDirection = 7,
+  PreviousProjection = 8, PreviousInterface = 9, PreviousDirection = 10, NoConvergence = 11,
+  SingularJacobian = 12, EndpointCoverage = 13, EndpointDepth = 14, InvalidMotion = 15
+};
 
-// A sky endpoint has no normal. Its normal word identifies the motion of
-// the optical lobe that supplied the sky depth and stable radiance.
+// A positive weight represents a surface and a negative weight represents the sky.
+// The low two bits of x and the unused top two bits of hardware depth y carry the winner's history code.
+static const uint kOpticalWeightMagnitudeMask = 0x7ffffffcu;
+static const uint kOpticalDepthMask = 0x3fffffffu;
 static const uint kOpticalSkyTransmission = 1u;
+// A finite transmission uses the primary GBuffer. Its capture has x = 0, the history code
+// tagged in y, and the competing reflection and transmission weights in zw.
+// The tag's lower 30 bits exceed the largest possible packed hardware depth.
+static const uint kOpticalFiniteTransmission = 0xfffffff0u;
 
 // Path throughput supplies the guide's tint. The input color already carries its magnitude.
 vec3 rrPathTint(vec3 throughput)
