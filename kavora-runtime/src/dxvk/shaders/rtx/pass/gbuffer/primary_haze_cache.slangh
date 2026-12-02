@@ -60,9 +60,8 @@ FogScatterSample loadHazeScatterQuery(uint offset)
     asfloat(PathStorage[offset + 3]) };
 }
 
-void storeHazePrefix(uint offset, float distance, AtmosphereSegment prefix)
+void storeHazePrefix(uint offset, AtmosphereSegment prefix)
 {
-  PathStorage[offset] = asuint(distance);
   PathStorage[offset + 1] = asuint(prefix.radiance.x);
   PathStorage[offset + 2] = asuint(prefix.radiance.y);
   PathStorage[offset + 3] = asuint(prefix.radiance.z);
@@ -82,6 +81,12 @@ AtmosphereSegment loadHazePrefix(uint offset)
 
 AtmosphereSegment sampleHazePrefix(uint offset, float distance)
 {
+  if (distance <= 0.0f) return emptyAtmosphereSegment();
+  if (distance == floatMax)
+  {
+    return loadHazePrefix(offset + (GBUFFER_HAZE_COLUMN_ENDPOINTS - 1) * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS);
+  }
+
   uint lo = 0;
   uint hi = GBUFFER_HAZE_COLUMN_ENDPOINTS - 1;
   [unroll]
@@ -102,7 +107,7 @@ AtmosphereSegment sampleHazePrefix(uint offset, float distance)
   }
   const uint beginOffset = endOffset - GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS;
   const float begin = lo > 0 ? asfloat(PathStorage[beginOffset]) : 0.0f;
-  const AtmosphereSegment from = lo > 0 ? loadHazePrefix(beginOffset) : emptyAtmosphereSegment();
+  const AtmosphereSegment from = begin > 0.0f ? loadHazePrefix(beginOffset) : emptyAtmosphereSegment();
   return interpolateAtmospherePrefix(from, to, saturate((distance - begin) / max(end - begin, 1e-6f)));
 }
 

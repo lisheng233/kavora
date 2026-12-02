@@ -47,16 +47,18 @@ float2 hazeSceneDepths(uint2 begin, uint2 end, out bool sky)
 
 void sortHazeDepths(inout float depths[GBUFFER_HAZE_COLUMN_ENDPOINTS], float end)
 {
+  // The last slot owns the terminal transfer. Clipped interior anchors are
+  // identical to it and can instead use the implicit identity at distance zero.
   [unroll]
-  for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS; ++i)
+  for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS - 1; ++i)
   {
-    depths[i] = min(depths[i], end);
+    if (depths[i] >= end) depths[i] = 0.0f;
   }
   [unroll]
-  for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS; ++i)
+  for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS - 1; ++i)
   {
     [unroll]
-    for (uint j = i + 1; j < GBUFFER_HAZE_COLUMN_ENDPOINTS; ++j)
+    for (uint j = i + 1; j < GBUFFER_HAZE_COLUMN_ENDPOINTS - 1; ++j)
     {
       const float near = min(depths[i], depths[j]);
       depths[j] = max(depths[i], depths[j]);
@@ -95,7 +97,12 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, float2 scene, bool sky
       const AtmosphereSegment interval = haze.collect(volume, ray, previous, next, airTables, prefix.transmittance, estimate);
       prefix = composeAtmosphereSegments(prefix, interval);
     }
-    storeHazePrefix(base + GBUFFER_HAZE_QUERY_WORDS + i * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS, next, prefix);
+    const uint offset = base + GBUFFER_HAZE_QUERY_WORDS + i * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS;
+    PathStorage[offset] = asuint(next);
+    if (next > 0.0f || i == GBUFFER_HAZE_COLUMN_ENDPOINTS - 1)
+    {
+      storeHazePrefix(offset, prefix);
+    }
     previous = next;
   }
   storeHazeScatterQuery(base, estimate.sample());
