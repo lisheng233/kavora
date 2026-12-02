@@ -113,6 +113,7 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, HazeReceivers receiver
   const uint base = hazeColumnOffset(column);
   FogScatterEstimate estimate = FogScatterEstimate(ray.lightingSampleOffset);
   AtmosphereSegment prefix = emptyAtmosphereSegment();
+  float3 radiances[GBUFFER_HAZE_COLUMN_ENDPOINTS];
   float2 fogGuide = 0;
   float previous = 0;
   for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS; ++i)
@@ -124,11 +125,12 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, HazeReceivers receiver
         prefix.transmittance, estimate, fogGuide, receivers.proposalAt(previous));
       prefix = composeAtmosphereSegments(prefix, interval);
     }
+    radiances[i] = prefix.radiance;
     const uint offset = base + GBUFFER_HAZE_QUERY_WORDS + i * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS;
     PathStorage[offset] = asuint(next);
     if (next > 0.0f || i == GBUFFER_HAZE_COLUMN_ENDPOINTS - 1)
     {
-      storeHazePrefix(offset, prefix);
+      storeHazeTransmission(offset, prefix.transmittance);
     }
     if (next > 0.0f)
     {
@@ -136,7 +138,19 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, HazeReceivers receiver
     }
     previous = next;
   }
-  storeHazeScatterQuery(base, estimate.sample());
+  const FogScatterSample sample = estimate.sample();
+  // All receivers share the projected light at the anchors. The single
+  // visibility sample retains its exact depth at the receiver.
+  [unroll]
+  for (uint i = 0; i < GBUFFER_HAZE_COLUMN_ENDPOINTS; ++i)
+  {
+    if (depths[i] > 0.0f || i == GBUFFER_HAZE_COLUMN_ENDPOINTS - 1)
+    {
+      const uint offset = base + GBUFFER_HAZE_QUERY_WORDS + i * GBUFFER_HAZE_COLUMN_ENDPOINT_WORDS;
+      storeHazeRadiance(offset, estimate.compensatedPrefix(radiances[i], depths[i], sample));
+    }
+  }
+  storeHazeScatterQuery(base, sample);
 }
 
 [shader("compute")]

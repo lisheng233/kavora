@@ -23,6 +23,7 @@ public struct AirMedium
   public float3 extinction;
   public float3 diffuseSource;
   public float3 directSource[2];
+  public float3 irradiance[2];
 };
 
 float airRadiusDifference(AirArgs args, float height)
@@ -282,10 +283,11 @@ public AirMedium sampleAirMedium<Visibility : IAirLightVisibility>(AirArgs args,
     if (any(light.irradiance > 0))
     {
       const float mu = dot(up, light.directionToLight);
+      const float3 transmission = airTransmittanceToLight(args, tables, height, mu, light.angularRadius);
+      medium.irradiance[index] = light.irradiance * transmission;
       medium.directSource[index] = light.irradiance * (rayleigh * phase.rayleigh[index]
         + mie * args.mieAlbedo * phase.mie[index])
-        * airTransmittanceToLight(args, tables, height, mu, light.angularRadius)
-        * args.worldToKilometers;
+        * transmission * args.worldToKilometers;
       medium.diffuseSource += light.irradiance * (rayleigh + mie * args.mieAlbedo)
         * airMultipleScattering(args, tables, height, mu);
     }

@@ -73,6 +73,21 @@ public bool fogInterval(VolumeArgs args, float3 origin, float3 direction, float 
   return interval.y > interval.x;
 }
 
+// Smooth part of the sun/moon beam for the camera's direct-light control
+// variate. The exact connection also sees mist, density noise and dielectrics.
+public float3 heightFogLightTransmission(VolumeArgs args, float3 origin, float3 direction)
+{
+  float2 range;
+  if (!fogInterval(args, origin, direction, 3.402823466e+38f, range))
+  {
+    return 1;
+  }
+  const float span = range.y - range.x;
+  const float3 start = origin + range.x * direction;
+  const float density = heightFogBetween(args, start, start + span * direction);
+  return exp(-args.attenuationCoefficient * (density * span));
+}
+
 float groundMistSegmentDensity(VolumeArgs args, Sampler3D<float4> noise, float3 fromWorld, float3 toWorld, float distance)
 {
   if (args.groundMistExtinction <= 0)

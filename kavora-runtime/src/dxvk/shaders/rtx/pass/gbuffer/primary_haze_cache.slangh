@@ -63,14 +63,18 @@ FogScatterSample loadHazeScatterQuery(uint offset)
     asfloat(PathStorage[offset + 3]) };
 }
 
-void storeHazePrefix(uint offset, AtmosphereSegment prefix)
+void storeHazeRadiance(uint offset, float3 radiance)
 {
-  PathStorage[offset + 1] = asuint(prefix.radiance.x);
-  PathStorage[offset + 2] = asuint(prefix.radiance.y);
-  PathStorage[offset + 3] = asuint(prefix.radiance.z);
-  PathStorage[offset + 4] = asuint(prefix.transmittance.x);
-  PathStorage[offset + 5] = asuint(prefix.transmittance.y);
-  PathStorage[offset + 6] = asuint(prefix.transmittance.z);
+  PathStorage[offset + 1] = asuint(radiance.x);
+  PathStorage[offset + 2] = asuint(radiance.y);
+  PathStorage[offset + 3] = asuint(radiance.z);
+}
+
+void storeHazeTransmission(uint offset, float3 transmittance)
+{
+  PathStorage[offset + 4] = asuint(transmittance.x);
+  PathStorage[offset + 5] = asuint(transmittance.y);
+  PathStorage[offset + 6] = asuint(transmittance.z);
 }
 
 AtmosphereSegment loadHazePrefix(uint offset)
@@ -220,7 +224,9 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
     if (begin > 0)
     {
       const float3 invT = rcp(max(previousPrefix.transmittance, 1e-30f));
-      result.radiance = max(result.radiance - previousPrefix.radiance, 0.0f) * invT;
+      // A projected-light control has a signed residual. Clamping individual
+      // intervals would brighten the result behind clouds and coloured glass.
+      result.radiance = (result.radiance - previousPrefix.radiance) * invT;
       result.transmittance = saturate(result.transmittance * invT);
     }
     previousPrefix = current;

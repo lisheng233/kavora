@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 GBwater
 # SPDX-License-Identifier: MIT
-"""Read back production air geometry and radiative transfer on a Vulkan device.
+"""Read back production air geometry and radiative transfer.
 
-Requires NumPy and SlangPy. Software Vulkan is sufficient. These contracts
-check numerical transport and prefix stability, not sky appearance or timing.
+Requires NumPy and SlangPy. Software Vulkan is sufficient. The fog control
+contract also supports --device cpu --fog-control-only. These contracts check
+numerical transport and prefix stability, not sky appearance or timing.
 """
 from pathlib import Path
 
@@ -61,10 +62,16 @@ def shell_reference(args, origin, direction):
 
 
 class Probe:
-    def __init__(self):
-        self.device = spy.Device(type=spy.DeviceType.vulkan, compiler_options={
-            "include_paths": [str(HERE), str(SHADERS)], "defines": {"__SLANG__": "1"}})
+    def __init__(self, device_type=spy.DeviceType.vulkan, control_only=False):
+        defines = {"__SLANG__": "1"}
+        if control_only:
+            # CPU entry points must not retain unrelated bindless texture handles.
+            defines["FOG_CONTROL_CONTRACT"] = "1"
+        self.device = spy.Device(type=device_type, compiler_options={
+            "include_paths": [str(HERE), str(SHADERS)], "defines": defines})
         self.kernels = {}
+        if control_only:
+            return
         sampler = self.device.create_sampler(address_u=spy.TextureAddressingMode.clamp_to_edge,
                                             address_v=spy.TextureAddressingMode.clamp_to_edge)
         self.keep = [sampler]
@@ -143,6 +150,29 @@ class Probe:
             bindings.update({key: self.bindings[key] for key in ("Volume", "Transmission", "Scattering", "TableSampler")})
         self.kernels[entry].dispatch(thread_count=[len(origins), 1, 1], vars=bindings)
         return output.to_numpy().view(np.float32).reshape(len(origins), stride, 4)
+
+    def control_prefix(self, cells, anchors, queries, count):
+        entry = "fogControlPrefix"
+        if entry not in self.kernels:
+            program = self.device.load_program("air_transport_contracts.comp.slang", [entry])
+            self.kernels[entry] = self.device.create_compute_kernel(program)
+        quantiles = np.zeros((count, 4), np.float32)
+        quantiles[:, 0] = (np.arange(count) + .5) / count
+        depths = np.zeros((8, 4), np.float32)
+        depths[:, 0] = anchors
+
+        def source(values):
+            return self.device.create_buffer(data=np.asarray(values, np.float32), struct_size=16,
+                                             usage=spy.BufferUsage.shader_resource)
+
+        output = self.device.create_buffer(element_count=count * len(queries) * 3, struct_size=16,
+                                          usage=spy.BufferUsage.unordered_access)
+        self.kernels[entry].dispatch(thread_count=[count, 1, 1], vars={
+            "Origins": source(quantiles), "ControlCells": source(cells),
+            "ControlAnchors": source(depths), "ControlQueries": source(queries),
+            "ControlCellCount": len(cells), "ControlQueryCount": len(queries),
+            "Count": count, "Results": output})
+        return output.to_numpy().view(np.float32).reshape(count, len(queries), 3, 4).astype(np.float64)
 
 
 def check_weather_intervals(probe):
@@ -287,8 +317,97 @@ def check_optical_path_reservoir(probe):
     print("PASS optical fog reservoir over two lobes and two bounces, with temporal and spatial sampling")
 
 
+def check_fog_control_prefix(probe):
+    # The joint cells cross checkpoint boundaries. Their gaps still attenuate the ray.
+    bounds = np.array([0, .3, .8, 1.4, 2.2, 3.5, 5.2, 7.8, 10, 14, 18, 24], np.float32)
+    anchors = np.array([.5, 1.4, 3.5, 5.2, 7.8, 10, 18, 24], np.float32)
+    endpoints = np.array([0, .12, .5, .77, 1.4, 2.8, 3.5, 5.2, 6.4, 7.8, 10, 12.2, 18, 24], np.float32)
+    queries = np.column_stack((endpoints, np.minimum(endpoints, 6.1),
+                               np.full(len(endpoints), .17), np.zeros(len(endpoints))))
+    count = 131072
+    largest_error = 0.
+    for case in ("scalar", "rgb", "colored-shadow", "holes", "empty"):
+        cells = np.zeros((len(bounds) - 1, 5, 4), np.float32)
+        for j, (start, end) in enumerate(zip(bounds[:-1], bounds[1:])):
+            cells[j, 0] = [start, end, (.25, 1, .5)[j % 3], 0]
+            if case == "scalar":
+                cells[j, 1, :3] = .08
+                cells[j, 2, :3] = .045
+            else:
+                cells[j, 1, :3] = np.array([.13, .025, .07]) * (1 + .15 * (j % 3))
+                cells[j, 2, :3] = [.025, .012, .041]
+            cells[j, 3, :3] = [3, 1.25, .375]
+            cells[j, 4, :3] = cells[j, 3, :3]
+            if case in ("colored-shadow", "holes"):
+                # A scalar projected shadow cannot represent this colored exact visibility.
+                cells[j, 3, :3] *= (.3, 1, .7)[j % 3]
+                cells[j, 4, :3] *= ([0, 0, 0], [.15, .8, .35], [1, .2, .9])[j % 3]
+            if case == "holes" and j in (1, 4, 7, 9):
+                cells[j, 2, :3] = 0
+                cells[j, 0, 2] = 0
+            if case == "empty":
+                cells[j, 2, :3] = 0
+
+        def integral_at(depth):
+            prefix = np.ones(3)
+            result = np.zeros(3)
+            for cell in cells.astype(np.float64):
+                start, end = cell[0, :2]
+                span = np.clip(depth - start, 0, end - start)
+                extinction, scattering, incident = cell[1, :3], cell[2, :3], cell[4, :3]
+                result += prefix * scattering * -np.expm1(-extinction * span) / extinction * incident
+                prefix *= np.exp(-extinction * (end - start))
+            return result
+
+        actual = probe.control_prefix(cells, anchors, queries, count)
+        reference = np.array([integral_at(d) for d in endpoints])
+        front = np.array([integral_at(d) for d in queries[:, 1]])
+        composed = front + queries[:, 2, None] * (reference - front)
+        for channel, expected in ((0, reference), (1, reference), (2, composed)):
+            mean = actual[:, :, channel, :3].mean(axis=0)
+            error = float(np.max(abs(mean - expected)))
+            largest_error = max(largest_error, error)
+            np.testing.assert_allclose(mean, expected, atol=2.5e-4, rtol=0,
+                                       err_msg=f"{case}: output {channel}")
+        if case in ("scalar", "rgb"):
+            at_anchor = np.isin(endpoints, anchors) | (endpoints == 0)
+            spread = np.ptp(actual[:, at_anchor, 0, :3], axis=0)
+            np.testing.assert_allclose(spread, 0, atol=1.5e-6, rtol=0)
+            # At non-anchors only draws inside the enclosing checkpoint interval can differ.
+            sample_depth = actual[:, 0, 0, 3]
+            for q, depth in enumerate(endpoints):
+                if at_anchor[q]:
+                    continue
+                right = np.searchsorted(anchors, depth)
+                left_depth = anchors[right - 1] if right else 0.
+                outside = (sample_depth <= left_depth) | (sample_depth > anchors[right])
+                np.testing.assert_allclose(np.ptp(actual[outside, q, 0, :3], axis=0), 0,
+                                           atol=1.5e-6, rtol=0)
+            assert actual[:, -1, 1, :3].std(axis=0).max() > .01
+        if case == "holes":
+            sample_depth = actual[:, 0, 0, 3]
+            for j in (1, 4, 7, 9):
+                assert not np.any((sample_depth > bounds[j]) & (sample_depth < bounds[j + 1]))
+        if case != "empty":
+            assert actual[:, :, 1, 3].min() < -.01, "The regression must exercise signed prefix subtraction"
+        else:
+            np.testing.assert_array_equal(actual[:, :, :, :3], 0)
+        print(f"PASS fog control {case}: finite/interior endpoints, eight checkpoints and cloud-prefix composition")
+    print(f"PASS production FogScatterEstimate/control compensation: largest mean error {largest_error:.6g}")
+
+
 def main():
-    probe = Probe()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--device", choices=("vulkan", "cpu"), default="vulkan")
+    parser.add_argument("--fog-control-only", action="store_true")
+    options = parser.parse_args()
+    if options.device == "cpu" and not options.fog_control_only:
+        parser.error("The CPU backend supports --fog-control-only; other probes require Vulkan textures.")
+    probe = Probe(getattr(spy.DeviceType, options.device), options.fog_control_only)
+    check_fog_control_prefix(probe)
+    if options.fog_control_only:
+        return
     optical = [[8, 8, .5, 0], [8, 8, .5, 0], [8, 0, .5, 0], [8, 8, .5, 0]]
     rays = [[0, 0, 0, 0], [64, 0, 0, 0], [0, 0, 200, 0], [0, 0, 2048, 0]]
     fog = probe.run("fogSky", parameters(), optical, rays)[:, 0]
