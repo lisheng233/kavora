@@ -71,7 +71,13 @@ public float revelationLowDensity(RevelationField field, float3 rayPos, float he
   const float2 profileUV = clamp(float2(cloudMap.y, heightFraction), 0.5 / 32.0, 1.0 - 0.5 / 32.0);
   const float gradient = field.map.SampleLevel(float3(profileUV, 2), 5).x;
   const float dimensionalProfile = gradient * coverage;
-  if (dimensionalProfile < 0.05)
+  const float noiseTexels = footprint * (128.0 / 2000.0);
+  const float maximumErosion = select(noiseTexels <= 1.0f, 0.75f, 1.125f);
+  // Filtered moments obey n <= m, so m + sqrt(3 * m * (1 - m)) is at most 1.5.
+  // Above the profile cutoff the bound also covers the minimum radius.
+  // Keep the density epsilon as headroom for filtering and arithmetic.
+  const float zeroDensityBelow = fma(-maximumErosion, gradient, 0.75f);
+  if (dimensionalProfile < max(0.05f, zeroDensityBelow))
   {
     return 0;
   }
@@ -80,7 +86,7 @@ public float revelationLowDensity(RevelationField field, float3 rayPos, float he
   float3 noisePos = rayPos - windDir * heightFraction * thickness * 0.3;
   noisePos.y += dot(noisePos.xz, float2(0.2, 0.3));
   noisePos *= 1.0 / 2000.0;
-  const float detailLod = min(7.0, log2(max(1.0, footprint * (128.0 / 2000.0))));
+  const float detailLod = min(7.0, log2(max(1.0, noiseTexels)));
   if (useCurl)
   {
     const float3 curlNoise = field.curlNoise.SampleLevel(noisePos * 2.0, detailLod).xyz;
