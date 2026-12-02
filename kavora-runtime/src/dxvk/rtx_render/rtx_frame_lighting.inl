@@ -105,6 +105,9 @@ namespace dxvk {
         ctx.takeScreenshot("sharedFlagsDense", rtOutput.m_sharedFlagsDense.image(Resources::AccessType::Read));
       }
       ctx.takeScreenshot("sharedIntegrationSurfacePdf", rtOutput.m_sharedIntegrationSurfacePdf.image(Resources::AccessType::Read));
+      // On a primary-selected path the NEE split and NRC resolve write the lobe images,
+      // leaving the original indirect path sample here. Secondary-selected paths resolve in place.
+      ctx.takeScreenshot("selectedIndirectRadiance", rtOutput.m_indirectRadianceHitDistance.image(Resources::AccessType::Read));
       ctx.takeScreenshot("primaryDirectDiffuse", rtOutput.m_primaryDirectDiffuseRadiance.image(Resources::AccessType::Read));
       ctx.takeScreenshot("primaryDirectSpecular", rtOutput.m_primaryDirectSpecularRadiance.image(Resources::AccessType::Read));
       ctx.takeScreenshot("primaryIndirectDiffuse", rtOutput.m_primaryIndirectDiffuseRadiance.image(Resources::AccessType::Read));
