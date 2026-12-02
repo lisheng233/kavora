@@ -59,11 +59,11 @@
 
 namespace dxvk {
 
-  const DxvkPathtracerGbuffer::WaterOpticsFrame* DxvkPathtracerGbuffer::waterOpticsCaptureFrame(uint32_t frame, bool previous) const {
+  std::optional<DxvkPathtracerGbuffer::WaterOpticsCapture> DxvkPathtracerGbuffer::waterOpticsCapture(uint32_t frame) const {
     if (m_waterOpticsFrame != frame) {
-      return nullptr;
+      return std::nullopt;
     }
-    return &m_waterOptics[(frame & 1u) ^ uint32_t(previous)];
+    return WaterOpticsCapture { m_waterOptics[frame & 1u], m_waterOptics[(frame & 1u) ^ 1u], m_waterSurfaceId };
   }
 
   // Defined within an unnamed namespace to ensure unique definition across binary

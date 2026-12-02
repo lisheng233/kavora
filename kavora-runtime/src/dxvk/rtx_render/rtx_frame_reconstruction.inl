@@ -56,6 +56,12 @@ namespace dxvk {
       const auto& camera = args.camera;
       file << "{\"nativeFrame\":" << frame << ",\"shaderFrameIdx\":" << args.frameIdx
            << ",\"waterOpticsMode\":" << args.waterOpticsMode << ",\"isZUp\":" << args.isZUp
+           << ",\"pixelSamplingRate\":" << args.sparseRenderingArgs.pixelSamplingRate
+           << ",\"compactedStorageSquaresPerRow\":" << args.sparseRenderingArgs.compactedStorageSquaresPerRow
+           << ",\"compactedStorageCapacity\":" << args.sparseRenderingArgs.compactedStorageCapacity
+           << ",\"attenuationEncoding\":\"" << (args.enableRaytracedRenderTarget ? "RGB9E5" : "R11G11B10_UNORM") << '"'
+           << ",\"enableSeparatedDenoisers\":" << args.enableSeparatedDenoisers
+           << ",\"enableRtxdi\":" << args.enableRtxdi << ",\"enableReSTIRGI\":" << args.enableReSTIRGI
            << ",\"screenSpacePixelSpreadHalfAngle\":" << args.screenSpacePixelSpreadHalfAngle
            << ",\"resolution\":[" << camera.resolution.x << ',' << camera.resolution.y << ']'
            << ",\"eye\":[" << camera.viewToWorld.m[3].x << ',' << camera.viewToWorld.m[3].y << ',' << camera.viewToWorld.m[3].z << ']'
@@ -149,14 +155,12 @@ namespace dxvk {
           ctx.takeScreenshot("rrOpticalGuide", rtOutput.m_rayReconstructionReflectionGuide.image);
           if (env::getEnvVar("KAVORA_OPTICAL_HISTORY_CAPTURE") == "1") {
             const auto frame = ctx.m_device->getCurrentFrameId();
-            const auto& gbuffer = ctx.m_common->metaPathtracerGbuffer();
-            const auto* current = gbuffer.waterOpticsCaptureFrame(frame, false);
-            const auto* previous = gbuffer.waterOpticsCaptureFrame(frame, true);
-            if (current && previous) {
-              ctx.takeScreenshot("waterOpticsCurrent", current->surface.image);
-              ctx.takeScreenshot("waterOpticsPrevious", previous->surface.image);
-              ctx.takeScreenshot("waterEndpointCurrent", current->endpoints.image);
-              ctx.takeScreenshot("waterEndpointPrevious", previous->endpoints.image);
+            if (const auto water = ctx.m_common->metaPathtracerGbuffer().waterOpticsCapture(frame)) {
+              ctx.takeScreenshot("waterOpticsCurrent", water->current.surface.image);
+              ctx.takeScreenshot("waterOpticsPrevious", water->previous.surface.image);
+              ctx.takeScreenshot("waterEndpointCurrent", water->current.endpoints.image);
+              ctx.takeScreenshot("waterEndpointPrevious", water->previous.endpoints.image);
+              ctx.takeScreenshot("waterSurfaceId", water->surfaceId.image);
             }
             captureOpticalCamera(frame, rtOutput.m_raytraceArgs);
           }
@@ -171,6 +175,7 @@ namespace dxvk {
         ctx.takeScreenshot("primaryResolvedMotion", rtOutput.m_primaryScreenSpaceMotionVector.image);
         if (compacted) {
           ctx.takeScreenshot("compactedPixelIndices", rtOutput.m_sparseRenderingCompactedPixelIndices.image);
+          ctx.takeScreenshot("tileActiveCounts", rtOutput.m_sparseRenderingTileActiveCounts.image);
         }
       }
     }

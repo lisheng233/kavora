@@ -21,6 +21,8 @@
 */
 #pragma once
 
+#include <optional>
+
 #include "rtx_option.h"
 #include "rtx_frame_resources.h"
 #include "../util/rc/util_rc_ptr.h"
@@ -49,8 +51,12 @@ namespace dxvk {
       Resources::Resource surface;
       Resources::Resource endpoints;
     };
-    // Called only by the explicitly enabled on-demand debug capture.
-    const WaterOpticsFrame* waterOpticsCaptureFrame(uint32_t frame, bool previous) const;
+    struct WaterOpticsCapture {
+      const WaterOpticsFrame& current;
+      const WaterOpticsFrame& previous;
+      const Resources::Resource& surfaceId;
+    };
+    std::optional<WaterOpticsCapture> waterOpticsCapture(uint32_t frame) const;
 
     // Supplies the surface and reconstruction guides for lighting and temporal consumers.
     using DispatchResources = FrameResourceView<
