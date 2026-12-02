@@ -141,6 +141,23 @@ def check(kernel, device):
     main = run(faces, (0, 0, 3), WATER, endpoint=3, horizon=6, known=True)
     close(main[0, :2], [.8 * exp(-.4), 0])
     close(main[3, :3], [0, 3, 1])
+    # A completed unblocked traversal can supply its sole dielectric hit.
+    # Even a clipped sheet must not trigger a second search to prove a miss.
+    for boundary, initial, transmission, final in (
+        (face(X, 2, THICK), WATER, exp(-.4), 0),
+        (face((-1, 0, 0), -2, THICK, GLASS, WATER), WATER, exp(-.4 - .5), 9),
+        (face((-1, 0, 0), -2, MATCHED, GLASS, PALE_GLASS), PALE_GLASS, exp(-.16 - .5), 9),
+        (face(X, 2, THIN), WATER, .8 * exp(-.6), 7),
+        (face(X, 2, CLIPPED), WATER, exp(-.6), 7),
+        (face(X, 2, 9), WATER, exp(-.6), 7),
+    ):
+        observed = run([boundary], (0, 0, 3), initial, endpoint=3, horizon=6, known=True)
+        close(observed[0, :2], [transmission, final])
+        close(observed[3, :3], [0, 0, 1])
+    blended = run([face(X, 1, ALPHA_BLEND), face(X, 2, THICK)], (0, 0, 3), WATER,
+                  endpoint=3, horizon=3, known=True)
+    close(blended[0, :2], [.5 * exp(-.4), 0])
+    close(blended[3, :3], [0, 0, 1])
     # A non-opaque candidate can terminate visibility before a closer
     # dielectric is reported in traversal order. Finish the query to find it.
     late_water = run([face(Y, 3, ALPHA_BLOCK), water_surface, face(X, 1)], (4, 0, 0))

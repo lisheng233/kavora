@@ -57,7 +57,7 @@ uint volumeMatchedBoundaryMedium<let TestClip : bool>(Surface surface, RayIntera
 
 float3 volumeTranslucentVisibility<let ApplyAirFog : bool, let FindOrigin : bool, let ClassifyOnly : bool>(
   Ray ray, float distance, inout VolumePathMedia media, uint endpointMedium = volumeMediumUnknown,
-  RayHitInfo first = (RayHitInfo)0)
+  RayHitInfo first = (RayHitInfo)0, bool allBoundariesKnown = false)
 {
   RayDesc trace = rayToRayDesc(ray);
   float3 transmission = 1;
@@ -76,7 +76,7 @@ float3 volumeTranslucentVisibility<let ApplyAirFog : bool, let FindOrigin : bool
     const bool checkBlockers = ClassifyOnly || (FindOrigin && media.end == volumeMediumUnknown &&
       (distance < ray.tMax || cb.numActiveRayPortals != 0));
     RayHitInfo hit = first;
-    if (!hit.hasHit)
+    if (!hit.hasHit && !allBoundariesKnown)
       hit = traceOrderedIntersection(trace, 0, checkBlockers ? OBJECT_MASK_ALL_STANDARD : OBJECT_MASK_TRANSLUCENT,
         ray.coneRadius, ray.spreadAngle);
     first.hasHit = false;
@@ -212,9 +212,19 @@ float3 volumeTranslucentVisibility<let ApplyAirFog : bool, let FindOrigin : bool
 struct VolumeShadow
 {
   RayHitInfo boundary;
+  bool multipleBoundaries;
   float blockerDistance;
   float closestOther;
   float3 attenuation;
+
+  // An unblocked traversal exhausted the full segment. A unique candidate
+  // is already ordered; apply the same coverage test as an ordered query.
+  RayHitInfo singleOrderedBoundary(Ray ray)
+  {
+    RayHitInfo first = boundary;
+    if (isOrderedCandidateClipped(ray, first, shouldTestAlphaCoverage())) first.hasHit = false;
+    return first;
+  }
 };
 
 VolumeShadow volumeTraceShadow(Ray ray, bool rootSky)
@@ -235,8 +245,8 @@ VolumeShadow volumeTraceShadow(Ray ray, bool rootSky)
     candidate.hitDistance = query.CandidateTriangleRayT();
     if (calculateMaterialType(candidate) == surfaceMaterialTypeTranslucent)
     {
-      if (!rootSky) hit.boundary.hasHit = true;
-      else if (!hit.boundary.hasHit || candidate.hitDistance < hit.boundary.hitDistance)
+      hit.multipleBoundaries = hit.boundary.hasHit;
+      if (!hit.boundary.hasHit || (rootSky && candidate.hitDistance < hit.boundary.hitDistance))
       {
         RAY_HIT_INFO_CREATE_RAY_QUERY_CANDIDATE(candidate, query)
         hit.boundary = candidate;
@@ -280,7 +290,9 @@ float3 volumeRootPathVisibility(Ray ray, bool rootSky, inout VolumePathMedia med
     return hit.attenuation * volumeVisibilityInterval<true, true>(ray, 0, ray.tMax, media);
   }
   RayHitInfo first = {};
-  if (rootSky && hit.boundary.hasHit)
+  const bool allBoundariesKnown = !hit.multipleBoundaries && hit.blockerDistance < 0 && cb.numActiveRayPortals == 0;
+  if (allBoundariesKnown) first = hit.singleOrderedBoundary(ray);
+  else if (rootSky)
   {
     const Surface surface = surfaces[calculateSurfaceIndex(hit.boundary)];
     // The ordered traversal filters clipped/coincident LOD triangles before
@@ -296,7 +308,7 @@ float3 volumeRootPathVisibility(Ray ray, bool rootSky, inout VolumePathMedia med
     return 0;
   }
   return hit.attenuation * volumeTranslucentVisibility<true, true, false>(ray, ray.tMax, media,
-    reachesExterior ? SURFACE_INDEX_INVALID : volumeMediumUnknown, first);
+    reachesExterior ? SURFACE_INDEX_INVALID : volumeMediumUnknown, first, allBoundariesKnown);
 }
 
 float3 volumePathVisibility<let ApplyAirFog : bool, let FindOrigin : bool>(Ray ray, float distance, inout VolumePathMedia media)
@@ -315,7 +327,12 @@ float3 volumePathVisibility<let ApplyAirFog : bool, let FindOrigin : bool>(Ray r
   if ((shadow.boundary.hasHit || needsLookahead) && any(shadow.attenuation > 0))
   {
     if (needsLookahead) segment.tMax = ray.tMax;
-    return shadow.attenuation * volumeTranslucentVisibility<ApplyAirFog, FindOrigin, false>(segment, distance, media);
+    const bool allBoundariesKnown = !needsLookahead && !shadow.multipleBoundaries &&
+      (!FindOrigin || media.end != volumeMediumUnknown || cb.numActiveRayPortals == 0);
+    RayHitInfo first = {};
+    if (allBoundariesKnown) first = shadow.singleOrderedBoundary(segment);
+    return shadow.attenuation * volumeTranslucentVisibility<ApplyAirFog, FindOrigin, false>(
+      segment, distance, media, volumeMediumUnknown, first, allBoundariesKnown);
   }
   return shadow.attenuation * volumeVisibilityInterval<ApplyAirFog, FindOrigin>(segment, 0, distance, media);
 }
