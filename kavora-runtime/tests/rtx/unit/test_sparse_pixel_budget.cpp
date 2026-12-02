@@ -4,6 +4,7 @@
 #include "../../../src/dxvk/rtx_render/rtx_sparse_pixel_budget.h"
 #include "../../../src/util/util_blueNoise_128x128x64.h"
 
+#include <bitset>
 #include <cstdio>
 
 int main() {
@@ -27,15 +28,38 @@ int main() {
     return 1;
   }
 
-  for (uint32_t rank = 0; rank < 256; ++rank) {
-    uint32_t total = 0, visits = 0;
-    for (uint32_t frame = 0; frame < 1024; ++frame) {
-      // Include fixed and changing budgets and cross the rank wrap repeatedly.
-      const uint32_t k = frame < 256 ? 25 : (frame * 31) % 256 + 1;
-      visits += sparseRankIsActive(rank, total & 255u, k);
-      total += k;
-      if (visits < total / 256 || visits > (total + 255) / 256) {
-        std::fprintf(stderr, "Unbalanced coverage at frame %u, rank %u\n", frame, rank);
+  dxvk::SparseRankSequence variable;
+  std::bitset<256> visited;
+  uint32_t covered = 0;
+  for (uint32_t frame = 0; frame < 1024; ++frame) {
+    const uint32_t k = (frame * 31) % 256 + 1;
+    const uint32_t start = variable.next(k);
+    for (uint32_t i = 0; i < k; ++i)
+      visited.set((start + i) & 255u);
+    covered += k;
+    if (covered >= 256) {
+      if (!visited.all()) {
+        std::fprintf(stderr, "Incomplete rank sweep at frame %u\n", frame);
+        return 1;
+      }
+      covered = 0;
+      visited.reset();
+    }
+  }
+
+  // A fixed pixel must observe all camera phases and all 8-bit strata of the
+  // first Sobol dimension. Its Owen scramble permutes the same 256 strata.
+  for (uint32_t k : { 25u, 29u, 64u, 128u }) {
+    dxvk::SparseRankSequence sequence;
+    std::array<std::bitset<256>, 256> frameStrata = {};
+    for (uint32_t frame = 0; frame < 65536; ++frame) {
+      const uint32_t start = sequence.next(k);
+      for (uint32_t i = 0; i < k; ++i)
+        frameStrata[(start + i) & 255u].set(frame & 255u);
+    }
+    for (const auto& strata : frameStrata) {
+      if (!strata.all()) {
+        std::fprintf(stderr, "Sparse budget %u excludes Sobol or jitter phases\n", k);
         return 1;
       }
     }

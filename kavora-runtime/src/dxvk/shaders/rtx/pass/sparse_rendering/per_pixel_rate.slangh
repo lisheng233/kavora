@@ -30,8 +30,7 @@ bool isSparsePixelSelected(uvec2 pixelCoordinate, SparseRenderingArgs args, uint
   if (args.perPixelRateNoiseSource != PerPixelRateNoiseSource::BlueNoise)
     return whiteNoise(pixelCoordinate, frameIdx, 0u) < args.pixelSamplingRate;
 
-  // Adjacent frames consume adjacent rank intervals. Over N frames every pixel receives
-  // floor(sum(p)) or ceil(sum(p)) visits, including when the rate changes.
+  // The CPU schedules one interval per rendered frame; a complete sweep visits every rank.
   const uint rank = uint(round(255.0f * BlueNoise.Load(int4(pixelCoordinate & 127u, 0, 0)).r));
   return sparseRankIsActive(rank, args.blueNoiseStartRank, args.activeRankCount);
 }

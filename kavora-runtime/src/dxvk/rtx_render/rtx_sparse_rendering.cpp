@@ -20,7 +20,6 @@
 * DEALINGS IN THE SOFTWARE.
 */
 #include "rtx_sparse_rendering.h"
-#include "rtx_sparse_pixel_budget.h"
 
 #include "dxvk_device.h"
 #include "rtx_context.h"
@@ -599,9 +598,8 @@ namespace dxvk {
     const uint32_t level = quantizeSamplingRate(calculateSamplingRate(downscaledExtent.width * downscaledExtent.height));
     args.pixelSamplingRate = isActive() ? selectionProbability(level, args.perPixelRateNoiseSource) : 1.0f;
     args.activeRankCount = level + 1;
-    args.blueNoiseStartRank = RtxOptions::rngSeedWithFrameIndex() ? m_nextBlueNoiseRank : 0;
-    if (isActive() && args.perPixelRateNoiseSource == PerPixelRateNoiseSource::BlueNoise && RtxOptions::rngSeedWithFrameIndex())
-      m_nextBlueNoiseRank = (m_nextBlueNoiseRank + args.activeRankCount) & 255u;
+    args.blueNoiseStartRank = isActive() && args.perPixelRateNoiseSource == PerPixelRateNoiseSource::BlueNoise &&
+      RtxOptions::rngSeedWithFrameIndex() ? m_blueNoiseRanks.next(args.activeRankCount) : 0;
 
     // The compacted GBuffer builds the albedo guides itself with prepare RR's settings.
     // A multiplier of 1 and an offset of 0 leave the roughness unchanged.

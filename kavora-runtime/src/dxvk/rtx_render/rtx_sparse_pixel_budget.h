@@ -7,6 +7,32 @@
 #include <span>
 
 namespace dxvk {
+  class SparseRankSequence {
+  public:
+    uint32_t next(uint32_t rankCount) {
+      const uint32_t start = (m_firstRank + m_covered) & 255u;
+      m_covered += rankCount;
+      if (m_covered >= 256u) {
+        // Rotate complete sweeps independently of the frame-indexed Halton and Sobol streams.
+        m_covered = 0;
+        m_firstRank = firstRank(++m_sweep);
+      }
+      return start;
+    }
+
+  private:
+    static constexpr uint32_t firstRank(uint32_t sweep) {
+      // PCG RXS-M-XS permutes sweep indices. Each spatial rank is equally likely at a sweep boundary.
+      const uint32_t state = sweep * 747796405u + 2891336453u;
+      const uint32_t word = ((state >> ((state >> 28) + 4)) ^ state) * 277803737u;
+      return ((word >> 22) ^ word) >> 24;
+    }
+
+    uint32_t m_sweep = 0;
+    uint32_t m_firstRank = firstRank(0);
+    uint32_t m_covered = 0;
+  };
+
   // Only the edge tiles depend on the viewport dimensions. Count their multiplicity once,
   // then take the largest cyclic interval to size the compacted GBuffer exactly.
   inline uint32_t maxBlueNoiseActivePixels(std::span<const uint8_t, 128 * 128> ranks,

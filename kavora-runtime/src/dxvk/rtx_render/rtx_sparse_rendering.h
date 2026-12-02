@@ -22,6 +22,7 @@
 #pragma once
 
 #include "rtx_option.h"
+#include "rtx_sparse_pixel_budget.h"
 #include "rtx_frame_resources.h"
 #include "rtx_common_object.h"
 #include "rtx/pass/sparse_rendering/sparse_rendering.h"
@@ -186,7 +187,7 @@ namespace dxvk {
     // Returns samplingRate scaled for a raytracing resolution with this many pixels.
     static float calculateSamplingRate(uint32_t pixelCount);
     uint32_t calculateRequestedCapacity(const VkExtent3D& extent) const;
-    uint32_t m_nextBlueNoiseRank = 0;
+    SparseRankSequence m_blueNoiseRanks;
     struct BlueNoiseCapacity {
       uint32_t width, height, rankCount, pixels;
     };
