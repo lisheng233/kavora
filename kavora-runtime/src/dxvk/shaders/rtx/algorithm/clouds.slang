@@ -381,17 +381,17 @@ public void marchCloudView<Integral : ICloudViewIntegral>(CloudArgs args, float3
 
 struct CloudViewTransmission : ICloudViewIntegral
 {
-  float value;
+  float opticalDepth;
 
   [mutating] void add<let Column : bool>(CloudArgs args, float3 origin, float3 direction, float distance,
     float sigma, float2 interval)
   {
-    value *= exp(-sigma * (interval.y - interval.x));
+    opticalDepth += sigma * (interval.y - interval.x);
   }
 
   bool opaque()
   {
-    return value < kOpaqueCloudTransmittance;
+    return opticalDepth > -log(kOpaqueCloudTransmittance);
   }
 };
 
@@ -399,27 +399,25 @@ public float cloudTransmittance(CloudArgs args, float3 origin, float3 direction,
   Sampler2DArray<float4> weatherSampler, Sampler3D<float4> baseSampler, Sampler3D<float4> detailSampler,
   float atmosphereEnd = kFloatMax)
 {
-  CloudViewTransmission integral;
-  integral.value = 1.0f;
+  if (!segmentCanReachClouds(args, origin, direction, distance)) return 1.0f;
+  const float shellEnd = min(atmosphereEnd, cloudHemisphereEnd(args, origin, direction));
+  CloudViewTransmission integral = {};
   for (uint layer = 0; layer < 2; layer++)
   {
-    if (!cloudLayerEnabled(args, layer))
-    {
-      continue;
-    }
+    const float4 intervals = cloudLayerIntervals(args, origin, direction, shellEnd, layer);
     for (uint segment = 0; segment < 2; segment++)
     {
-      const float2 interval = cloudLayerInterval(args, origin, direction,
-        min(atmosphereEnd, cloudHemisphereEnd(args, origin, direction)), layer, segment);
+      const float2 interval = segment == 0 ? intervals.xy : intervals.zw;
+      if (interval.x >= distance || interval.y <= interval.x) break;
       marchCloudView(args, origin, direction, layer, interval, float2(interval.x, min(interval.y, distance)),
         args.viewAngularFootprint, weatherSampler, baseSampler, detailSampler, integral);
       if (integral.opaque())
       {
-        return integral.value;
+        return exp(-integral.opticalDepth);
       }
     }
   }
-  return integral.value;
+  return exp(-integral.opticalDepth);
 }
 
 // Each component is the optical depth of one deck. Both pieces of a
