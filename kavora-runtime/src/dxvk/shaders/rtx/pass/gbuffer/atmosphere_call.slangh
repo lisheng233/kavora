@@ -18,6 +18,13 @@ struct AtmosphereCallData
   float3 fogScatterWeight;
   float fogScatterDistance;
 
+  // The caller consumes the proxy after the callable has consumed the volume hint.
+  property uint packedFogIncident
+  {
+    get { return volumeHint; }
+    set { volumeHint = newValue; }
+  }
+
   // Input differentials and returned transport have disjoint lifetimes.
   property SkyPixelFootprint sky
   {

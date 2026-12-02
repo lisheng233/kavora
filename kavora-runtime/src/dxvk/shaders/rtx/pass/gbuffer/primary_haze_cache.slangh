@@ -209,9 +209,8 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
   }
 
   [mutating] AtmosphereSegment range(VolumeArgs args, AtmosphereRay ray, float begin, float end, AirTables airTables,
-    float followingCloudTransmission, out FogScatterSample sample, inout float2 visibleFogGuide)
+    float3 prefixTransmission, float followingCloudTransmission, inout FogScatterEstimate estimate, inout float2 visibleFogGuide)
   {
-    sample = {};
     // The camera compositor advances from zero through contiguous ranges.
     // The four column lookups at this interval's start were its predecessor's end.
     float2 guide;

@@ -11,6 +11,7 @@
 #include "rtx/algorithm/cloud_camera_samples.slangh"
 #include "rtx/algorithm/fog_sky.slangh"
 #include "rtx/utility/noise.slangh"
+#include "rtx/utility/packing.slangh"
 import "rtx/concept/camera/camera.slang";
 import "rtx/algorithm/clouds.slang";
 import "rtx/algorithm/cloud_sky.slang";
@@ -91,7 +92,7 @@ bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float coneRa
 }
 
 AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog : bool>(float3 origin, float3 direction,
-  out FogScatterSample fogScattering,
+  out FogScatterSample fogScattering, out uint packedFogIncident,
   float distance, uint volumeHint, float cloudAngularFootprint = 0,
   uint2 cameraPixel = uint2(0), SkyPixelFootprint sky = {}, SamplerState skySampler = LinearWrapSampler)
 {
@@ -116,14 +117,25 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
   const bool sampled = CameraRadiance && cb.enableDLSSRR && !volume.clouds.referenceViewScattering;
   const float scatteringQuantile = sampled && localCloud ? cloudScatteringQuantile(cameraPixel, cb.frameIdx) : 0.0f;
   const NeuralFogRadiance fog = NeuralFogRadiance(VolumeFilteredRadiance);
-  typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true>;
+  typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true, false, DeferFog>;
   const float4 fogPhase = projectFogPhase(volume.volumetricFogAnisotropy, direction);
   const float3 exteriorFog = ray.fogInterval.y > ray.fogInterval.x ? evaluateFogSky(fogPhase) : float3(0);
+  const Haze haze = Haze(fog, volume, ray, distance, air, exteriorFog);
+  FogScatterEstimate estimate;
   float2 unusedGuide;
-  AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, CameraRadiance>(volume,
-    Haze(fog, volume, ray, distance, air, exteriorFog),
+  AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, CameraRadiance>(volume, haze,
     CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, end, cloudLight, air,
-    fogScattering, unusedGuide, sampled, scatteringQuantile);
+    estimate, unusedGuide, sampled, scatteringQuantile);
+  fogScattering = estimate.sample();
+  packedFogIncident = 0;
+  if (DeferFog && any(estimate.localMass > 0.0f))
+  {
+    const VolumeRadiance field = fogIncidentRadianceAlongRay(volume, VolumeFilteredRadiance, origin, direction, estimate.localCentroid());
+    const uint packed = colorToRGB9E5(field.evaluate(fogPhase));
+    transfer.radiance += estimate.localMass * rgb9e5ToColor(packed);
+    // This constant was integrated only within the slab. Exterior samples retain their full direct source.
+    if (haze.inLocalFog(fogScattering.distance)) packedFogIncident = packed;
+  }
   if (!DeferFog && any(fogScattering.weight > 0))
   {
     // The reservoir already includes extinction, scattering and the complete view prefix.
@@ -156,6 +168,7 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool = false>(floa
   float distance, uint volumeHint, float cloudAngularFootprint = 0, uint2 cameraPixel = uint2(0))
 {
   FogScatterSample unused;
-  return resolveSceneAtmosphere<CameraRadiance, false>(origin, direction, unused, distance, volumeHint,
+  uint unusedIncident;
+  return resolveSceneAtmosphere<CameraRadiance, false>(origin, direction, unused, unusedIncident, distance, volumeHint,
     cloudAngularFootprint, cameraPixel);
 }

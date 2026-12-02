@@ -24,11 +24,13 @@ import "rtx/algorithm/atmosphere.slang";
 void main(inout AtmosphereCallData data)
 {
   FogScatterSample fog;
-  const AtmosphereSegment segment = resolveSceneAtmosphere<true, true>(data.origin, data.direction, fog,
+  uint packedFogIncident;
+  const AtmosphereSegment segment = resolveSceneAtmosphere<true, true>(data.origin, data.direction, fog, packedFogIncident,
     data.distance, data.volumeHint, data.cloudAngularFootprint, data.cameraPixel, data.sky, SkyBackgroundSampler);
   data.radiance = segment.radiance;
   data.transmittance = segment.transmittance;
   data.cloudMoments = segment.cloudMoments;
   data.fogScatterWeight = fog.weight;
   data.fogScatterDistance = fog.distance;
+  data.packedFogIncident = packedFogIncident;
 }

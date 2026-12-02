@@ -56,7 +56,7 @@ void main(uint2 invocation : SV_DispatchThreadID)
   const CloudLightingCache light = sceneCloudLightingCache();
   const bool sampled = cb.enableDLSSRR && !cb.volumeArgs.clouds.referenceViewScattering;
   const float scatteringQuantile = sampled && hasCloud ? cloudScatteringQuantile(pixel, cb.frameIdx) : 0.0f;
-  FogScatterSample unused;
+  FogScatterEstimate unused;
   float2 fogGuide;
   const AtmosphereSegment transfer = integrateAtmosphereWithHaze<CachedAtmosphereHaze, true>(cb.volumeArgs, haze,
     CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, light, ray, 0, endpoint, cloudLight, air,

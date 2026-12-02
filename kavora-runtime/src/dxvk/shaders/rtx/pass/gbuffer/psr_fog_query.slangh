@@ -57,27 +57,11 @@ static float3 psrFogPrefix;
 static uint psrFogRng;
 static bool psrFogSampleReplaced;
 
-void collectPsrFogSample<let Water : bool>(float3 origin, float3 direction, FogScatterSample sample,
-  OpticalIntegral control, float3 segmentPrefix, inout float3 segmentRadiance)
+void collectPsrFogSample(float3 position, uint packedDirection, float3 sampleWeight, float3 segmentPrefix,
+  uint packedIncident, bool water)
 {
-  const float3 weight = sample.weight * segmentPrefix * psrFogPrefix;
+  const float3 weight = sampleWeight * segmentPrefix * psrFogPrefix;
   const float key = max(weight.x, max(weight.y, weight.z));
-  // A sampled channel can underflow behind colored attenuation while its integral is still visible.
-  if (key <= 0.0f && (!Water || !any(control.weight * segmentPrefix * psrFogPrefix > 0.0f)))
-  {
-    return;
-  }
-  const float3 position = origin + direction * sample.distance;
-  const uint packedDirection = sphereDirectionToSnorm2x16(direction);
-  const VolumeArgs volume = cb.volumeArgs;
-  const float4 phase = projectFogPhase(Water ? volume.waterAnisotropy : volume.volumetricFogAnisotropy,
-    snorm2x16ToSphereDirection(packedDirection));
-  const VolumeRadiance field = Water
-    ? fogIncidentRadianceAlongRay(volume, VolumeFilteredRadiance, origin, direction, control.distance)
-    : fogIncidentRadiance(volume, VolumeFilteredRadiance, position);
-  // Both terms use this same representable constant, including at the cache boundary.
-  const uint packedIncident = colorToRGB9E5(field.evaluate(phase));
-  segmentRadiance += segmentPrefix * control.weight * rgb9e5ToColor(packedIncident);
   if (key <= 0.0f) return;
 
   if (psrFogQuery.total == 0.0f)
@@ -93,9 +77,26 @@ void collectPsrFogSample<let Water : bool>(float3 origin, float3 direction, FogS
     psrFogQuery.direction = packedDirection;
     psrFogQuery.packedWeight = packOpticalWeight(weight, key);
     psrFogQuery.packedIncident = packedIncident;
-    psrFogQuery.water = Water;
+    psrFogQuery.water = water;
     psrFogSampleReplaced = true;
   }
+}
+
+void collectPsrWaterSample(float3 origin, float3 direction, OpticalSample sample, OpticalIntegral control,
+  float3 segmentPrefix, inout float3 segmentRadiance)
+{
+  const uint packedDirection = sphereDirectionToSnorm2x16(direction);
+  uint packedIncident = 0;
+  // The analytic water mass can remain visible when this particular sample underflows.
+  if (any(control.weight * segmentPrefix * psrFogPrefix > 0.0f))
+  {
+    const VolumeArgs volume = cb.volumeArgs;
+    const float4 phase = projectFogPhase(volume.waterAnisotropy, snorm2x16ToSphereDirection(packedDirection));
+    const VolumeRadiance field = fogIncidentRadianceAlongRay(volume, VolumeFilteredRadiance, origin, direction, control.distance);
+    packedIncident = colorToRGB9E5(field.evaluate(phase));
+    segmentRadiance += segmentPrefix * control.weight * rgb9e5ToColor(packedIncident);
+  }
+  collectPsrFogSample(origin + direction * sample.distance, packedDirection, sample.weight, segmentPrefix, packedIncident, true);
 }
 
 void storePsrFogQuery(uint pixel, PsrFogQuery query)
