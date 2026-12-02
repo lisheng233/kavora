@@ -83,6 +83,7 @@ class Probe:
             return view
 
         self.texture2d = lambda data: texture(data, 2)
+        self.texture3d = lambda data: texture(data, 3)
 
         from test_cloud_transport import weather_fixture
         weather = weather_fixture(self.device, np.zeros((3, 1, 1, 4))).create_view(sampler=sampler)
@@ -126,7 +127,7 @@ class Probe:
             program = self.device.load_program("air_transport_contracts.comp.slang", [entry])
             self.kernels[entry] = self.device.create_compute_kernel(program)
         transport = entry in ("integrate", "underRoof", "crossedShadow")
-        stride = 5 if transport else 1
+        stride = 5 if transport else 3 if entry == "cameraFogColumn" else 1
         output = self.device.create_buffer(element_count=len(origins) * stride, struct_size=16,
                                           usage=spy.BufferUsage.unordered_access)
         bindings = {"Air": args, "Origins": self.device.create_buffer(data=origins, usage=spy.BufferUsage.shader_resource),
@@ -138,6 +139,8 @@ class Probe:
             bindings["DiffuseBoundary"] = list(diffuse_boundary)
         elif entry == "fogSky":
             bindings["Volume"] = self.bindings["Volume"]
+        elif entry == "cameraFogColumn":
+            bindings.update({key: self.bindings[key] for key in ("Volume", "Transmission", "Scattering", "TableSampler")})
         self.kernels[entry].dispatch(thread_count=[len(origins), 1, 1], vars=bindings)
         return output.to_numpy().view(np.float32).reshape(len(origins), stride, 4)
 
@@ -200,6 +203,72 @@ def check_weather_intervals(probe):
     print(f"PASS weather sphere precision, tangent, clipped roots and fallback lengths; max error {maximum_error:.4g} m")
 
 
+def check_camera_fog_column(probe):
+    fog = np.array([.10, .07, .04])
+    scatter = np.array([.028, .046, .013])
+    air = np.array([.03, .01, .052])
+    extinction = fog + air
+    luma = np.array([.2126, .7152, .0722])
+    dc = np.array([.24, .57, .91])
+    first = np.array([.4, -.2, .15])
+    # The ray runs along the centers of the three color slabs in this constant SH atlas.
+    atlas = np.zeros((3, 1, 1, 4), np.float32)
+    atlas[:, 0, 0, 0] = first
+    atlas[:, 0, 0, 3] = dc / .28209479177387814
+    incident = dc + first * (.5 * .48860251190291992)
+    args = parameters(groundReference=[0, 0, 0], rayleighExtinction=(1000 * air).tolist(),
+                      rayleighHeight=1e20, mieHeight=1e20, mieExtinction=0)
+    for light in args["lights"]:
+        light["irradiance"] = [0, 0, 0]
+    front, window, far = 1.75, 1.8125, 12.75
+    count = 8192
+    scales = np.array([.5, 1, .125])
+    quantiles = (np.arange(count) + .5) / count
+    queries = np.column_stack((np.tile(scales, (count, 1)), quantiles))
+    uniform = np.column_stack((np.ones((count, 3)), quantiles))
+    default_volume = probe.bindings["Volume"]
+    probe.bindings["Volume"] = probe.texture3d(atlas).descriptor_handle_combined
+    try:
+        full = probe.run("cameraFogColumn", args, [[front, window, far, 0]] * count, queries)
+        thin = probe.run("cameraFogColumn", args, [[front, window, far, 1]] * count, queries)
+        baseline = probe.run("cameraFogColumn", args, [[front, window, far, 0]] * count, uniform)
+    finally:
+        probe.bindings["Volume"] = default_volume
+
+    def integral(depth):
+        return -np.expm1(-extinction * depth) / extinction
+
+    front_mass = scatter * integral(front)
+    np.testing.assert_allclose(full[:, :2], np.broadcast_to(
+        [[*(front_mass * incident), luma @ (fog * integral(front))],
+         [*np.exp(-extinction * front), luma @ front_mass]], full[:, :2].shape), atol=3e-7, rtol=3e-6)
+    np.testing.assert_array_equal(thin[:, 0, :3], 0)
+    np.testing.assert_array_equal(thin[:, 1, 3], 0)
+    np.testing.assert_array_equal(thin[:, 0, 3], full[:, 0, 3])
+    np.testing.assert_array_equal(thin[:, 1, :3], full[:, 1, :3])
+
+    def proposal_frequency(depths):
+        intervals = np.searchsorted([front, window], depths, side="left")
+        return np.bincount(intervals, minlength=3) / count
+
+    sample = full[:, 2]
+    expected_frequency = scales * proposal_frequency(baseline[:, 2, 3])
+    # The reservoir partitions the stratified sequence across the merged fog and air cells.
+    np.testing.assert_allclose(proposal_frequency(sample[:, 3]), expected_frequency / expected_frequency.sum(),
+                               atol=.006, rtol=0)
+    for cut in (front, window, 6, far):
+        observed = np.mean(sample[:, :3] * (sample[:, 3:] <= cut), axis=0, dtype=np.float64)
+        np.testing.assert_allclose(observed, scatter * integral(cut), atol=2e-4, rtol=0)
+    window_mass = scatter * (integral(window) - integral(front))
+    in_window = (sample[:, 3] > front) & (sample[:, 3] <= window)
+    np.testing.assert_allclose(np.mean(sample[:, :3] * in_window[:, None], axis=0, dtype=np.float64),
+                               window_mass, atol=7e-5, rtol=0)
+    sample = thin[:, 2]
+    assert np.all((sample[:, 3] > front) & (sample[:, 3] <= window))
+    np.testing.assert_allclose(sample[:, :3].mean(axis=0, dtype=np.float64), window_mass, atol=5e-7, rtol=0)
+    print("PASS finite camera fog M/W and SH; compensated three-span proposals and a depth-clipped thin lit slab")
+
+
 def main():
     probe = Probe()
     optical = [[8, 8, .5, 0], [8, 8, .5, 0], [8, 0, .5, 0], [8, 8, .5, 0]]
@@ -227,6 +296,7 @@ def main():
             measured = np.mean(sample[:, :3] * (sample[:, 3:] < end), axis=0, dtype=np.float64)
             np.testing.assert_allclose(measured, expected, atol=3e-4)
     print("PASS sampled RGB water transport at four foreground/background endpoints")
+    check_camera_fog_column(probe)
     origins = [[2000, 64, -3000, end] for end in (16, 1e8, 1e8, 1e8)]
     origins.append([2000, 5000, -3000, 1e8])
     rays = [[1, 0, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, -1, 0, 0], [0, 1, 0, 0]]

@@ -97,6 +97,64 @@ struct NoFog : IAtmosphereFog
   { return 1; }
 };
 
+struct ColumnFog : IAtmosphereFog
+{
+  static bool interval(VolumeArgs args, float3 origin, float3 direction, float distance, out float2 range)
+  { return fogInterval(args, origin, direction, distance, range); }
+  static FogMedium sampleMedium(VolumeArgs args, float3 from, float3 to, float distance)
+  {
+    const float x = 0.5f * (from.x + to.x);
+    const bool lit = args.heightFogFalloff == 0.0f || (x >= args.heightFogBaseHeight && x <= args.heightFogFalloff);
+    return { args.attenuationCoefficient, lit ? args.scatteringCoefficient : float3(0) };
+  }
+  static float3 transmittance(VolumeArgs args, float3 origin, float3 direction, float distance)
+  { return volumeTransmittance(args.attenuationCoefficient, distance); }
+};
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cameraFogColumn(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count) return;
+  const float4 depths = Origins[index];
+  const float4 proposal = Directions[index];
+  VolumeArgs volume = {};
+  volume.air = Air;
+  volume.enable = 1;
+  volume.maxAttenuationDistanceForNoAtmosphere = 20.0f;
+  volume.attenuationCoefficient = float3(0.10f, 0.07f, 0.04f);
+  volume.scatteringCoefficient = float3(0.028f, 0.046f, 0.013f);
+  volume.volumetricFogAnisotropy = 0.5f;
+  if (depths.w > 0.0f)
+  {
+    // In this fixture the height parameters delimit a lit slab along the ray.
+    volume.heightFogBaseHeight = depths.x;
+    volume.heightFogFalloff = depths.y;
+  }
+  const AirTables tables = { Texture2D<float4>(Transmission), Texture2D<float4>(Scattering), SamplerState(TableSampler), 0 };
+  const AtmosphereRay ray = createAtmosphereRay<ColumnFog>(volume, float3(0), float3(1, 0, 0), depths.z);
+  var haze = IntegratedAtmosphereHaze<ColumnFog, NeuralFogRadiance, UnobstructedAir, true, true>(
+    NeuralFogRadiance(Sampler3D<float4>(Volume)), volume, ray, depths.z, tables);
+  FogScatterEstimate estimate = FogScatterEstimate(proposal.w);
+  AtmosphereSegment prefix = emptyAtmosphereSegment();
+  float2 guide = 0;
+  float previous = 0;
+  for (uint i = 0; i < 3; ++i)
+  {
+    const AtmosphereSegment part = haze.collect<true>(volume, ray, previous, depths[i], tables,
+      prefix.transmittance, estimate, guide, proposal[i]);
+    prefix = composeAtmosphereSegments(prefix, part);
+    if (i == 0)
+    {
+      Results[3 * index] = float4(prefix.radiance, guide.x);
+      Results[3 * index + 1] = float4(prefix.transmittance, guide.y);
+    }
+    previous = depths[i];
+  }
+  const FogScatterSample sample = estimate.sample();
+  Results[3 * index + 2] = float4(sample.weight, sample.distance);
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void intervals(uint index : SV_DispatchThreadID)
