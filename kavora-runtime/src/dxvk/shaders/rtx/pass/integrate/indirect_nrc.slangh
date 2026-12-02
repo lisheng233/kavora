@@ -129,12 +129,13 @@ void initNrc(
   // The GBuffer stored the path state at the NRC pixel index, which for a query path is its compacted slot.
   if (isNrcUpdate)
   {
-    // Note: NrcPathData0 is unused for isNrcUpdate
-    pathState.nrcPathState = Nrc::loadNrcPathState(pathState.nrcPixelIndex, !isNrcUpdate, prevHitNrcProgressState, NrcPathData0, NrcUpdatePathData1);
+    pathState.nrcPathState = Nrc::loadNrcPathState(pathState.nrcPixelIndex, /* isNrcQuery = */ false,
+      prevHitNrcProgressState, NrcPathData0, NrcUpdatePathData1);
   }
   else
   {
-    pathState.nrcPathState = Nrc::loadNrcPathState(pathState.nrcPixelIndex, isNrcUpdate, prevHitNrcProgressState, NrcPathData0, NrcPathData1);
+    pathState.nrcPathState = Nrc::loadNrcPathState(pathState.nrcPixelIndex, /* isNrcQuery = */ true,
+      prevHitNrcProgressState, NrcPathData0, NrcPathData1);
   }
 
   // Gbuffer pass writes out final path info for query paths with NrcProgressState::TerminateImmediately on primary hit,
