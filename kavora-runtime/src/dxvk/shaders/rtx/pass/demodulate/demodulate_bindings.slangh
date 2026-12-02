@@ -54,9 +54,6 @@ Texture2D<float4> SecondaryAlbedo;
 layout(rgba16f, binding = DEMODULATE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT)
 Texture2D<float4> IndirectRadianceHitDistance;
 
-layout(binding = DEMODULATE_BINDING_PIXEL_SAMPLING_RATE_INPUT)
-Texture2D<float> SparseRenderingPixelSamplingRate;
-
 layout(binding = DEMODULATE_BINDING_ACTIVE_LOCAL_PIXEL_COORDS_INPUT)
 Texture2D<uint16_t> ActiveLocalPixelCoords;
 

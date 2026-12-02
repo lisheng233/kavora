@@ -20,6 +20,7 @@
 * DEALINGS IN THE SOFTWARE.
 */
 #include "rtx_sparse_rendering.h"
+#include "rtx_sparse_pixel_budget.h"
 
 #include "dxvk_device.h"
 #include "rtx_context.h"
@@ -35,16 +36,15 @@
 #include <algorithm>
 #include <cmath>
 
-#include "rtx/pass/sparse_rendering/active_pixel_mask_binding_indices.h"
 #include "rtx/pass/sparse_rendering/compact_active_pixels_binding_indices.h"
+#include "rtx/pass/sparse_rendering/select_cache_update_pixels_binding_indices.h"
 
 #include <dxvk_scoped_annotation.h>
 #include "../util/log/log.h"
 #include "../util/util_once.h"
 
-#include <rtx_shaders/active_pixel_mask.h>
-#include <rtx_shaders/active_pixel_sampling_rate.h>
 #include <rtx_shaders/compact_active_pixels.h>
+#include <rtx_shaders/select_cache_update_pixels.h>
 
 namespace dxvk {
 
@@ -53,35 +53,18 @@ namespace dxvk {
       "Per-Pixel Rate Noise Source",
       RemixGui::ComboWithKey<PerPixelRateNoiseSource>::ComboEntries { {
           {PerPixelRateNoiseSource::WhiteNoise, "White Noise (Hash)", "Per-pixel wangHash / whiteNoise; cheap and stateless."},
-          {PerPixelRateNoiseSource::BlueNoise128x128x64x8, "Blue Noise (R8 128x128x64)", "R8 128x128 blue noise 64 frame length."}
+          {PerPixelRateNoiseSource::BlueNoise, "Blue Noise", "Rotates through spatial blue-noise ranks at the active sampling rate."}
       } }
     };
 
-    class ActivePixelMaskShader : public ManagedShader {
-      SHADER_SOURCE(ActivePixelMaskShader, VK_SHADER_STAGE_COMPUTE_BIT, active_pixel_mask)
+    class SelectCacheUpdatePixelsShader : public ManagedShader {
+      SHADER_SOURCE(SelectCacheUpdatePixelsShader, VK_SHADER_STAGE_COMPUTE_BIT, select_cache_update_pixels)
 
       BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
-
-        // Inputs
-        TEXTURE2D(ACTIVE_PIXEL_MASK_BINDING_PIXEL_SAMPLING_RATE_INPUT)
-
-        // Outputs
-        RW_TEXTURE2D(ACTIVE_PIXEL_MASK_BINDING_ACTIVE_PIXEL_MASK_OUTPUT)
-      END_PARAMETER()
-    };
-
-    class ActivePixelSamplingRateShader : public ManagedShader {
-      SHADER_SOURCE(ActivePixelSamplingRateShader, VK_SHADER_STAGE_COMPUTE_BIT, active_pixel_sampling_rate)
-
-      BEGIN_PARAMETER()
-        COMMON_RAYTRACING_BINDINGS
-
-        // Input-Outputs
-        RW_TEXTURE2D(ACTIVE_PIXEL_MASK_BINDING_RADIANCE_CACHE_UPDATE_QUERY_RESERVOIR_INPUT_OUTPUT)
-
-        // Outputs
-        RW_TEXTURE2D(ACTIVE_PIXEL_MASK_BINDING_PIXEL_SAMPLING_RATE_OUTPUT)
+        STRUCTURED_BUFFER(CACHE_UPDATE_PIXELS_BINDING_ACTIVE_PIXEL_COUNT_INPUT)
+        STRUCTURED_BUFFER(CACHE_UPDATE_PIXELS_BINDING_ACTIVE_PIXEL_COORDS_INPUT)
+        RW_TEXTURE2D(CACHE_UPDATE_PIXELS_BINDING_QUERY_RESERVOIR_INPUT_OUTPUT)
       END_PARAMETER()
     };
 
@@ -90,9 +73,6 @@ namespace dxvk {
 
       BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
-
-        // Inputs
-        TEXTURE2D(COMPACT_ACTIVE_PIXELS_BINDING_ACTIVE_PIXEL_MASK_INPUT)
 
         // Inputs/Outputs
         RW_STRUCTURED_BUFFER(COMPACT_ACTIVE_PIXELS_BINDING_ACTIVE_PIXEL_COUNT_INPUT_OUTPUT)
@@ -226,18 +206,20 @@ namespace dxvk {
   }
 
   namespace {
-    // Bounds how far the blue noise table departs from a perfect rank distribution.
-    // The worst case over every level and render extent is 0.00254, which this rounds up.
-    // Re-measure it if the blue noise table is replaced.
-    constexpr double kBlueNoiseDistributionBound = 0.003;
-
     // Bounds the per-frame chance that a random selection overflows the capacity.
     // An overflow only drops an evenly spread subset of the active pixels.
     constexpr double kCapacityOverflowProbability = 1e-9;
 
-    // Must match quantizeSamplingRate() in per_pixel_rate.slangh.
     uint32_t quantizeSamplingRate(const float samplingRate) {
       return uint32_t(std::round(std::clamp(samplingRate, 0.0f, 1.0f) * 255.0f));
+    }
+
+    float selectionProbability(uint32_t level, PerPixelRateNoiseSource source) {
+      if (source == PerPixelRateNoiseSource::BlueNoise)
+        return (level + 1u) / 256.0f;
+      // whiteNoise returns one of 2^23 equally spaced values in [0, 1).
+      constexpr uint32_t values = 1u << 23;
+      return float((level * values + 254u) / 255u) / float(values);
     }
 
     // Returns the smallest delta that keeps P(count >= (1 + delta) * mu) under kCapacityOverflowProbability,
@@ -289,22 +271,25 @@ namespace dxvk {
     }
 
     const VkExtent3D& downscaledExtent = device()->getCommon()->getResources().getDownscaleDimensions();
-    return calculateSamplingRate(downscaledExtent.width * downscaledExtent.height);
+    const uint32_t level = quantizeSamplingRate(calculateSamplingRate(downscaledExtent.width * downscaledExtent.height));
+    return selectionProbability(level, Options::perPixelRateNoiseSource());
   }
 
-  float SparseRendering::calculateCapacityRate(const uint32_t pixelCount) {
-    const bool blueNoise = Options::perPixelRateNoiseSource() == PerPixelRateNoiseSource::BlueNoise128x128x64x8;
+  uint32_t SparseRendering::calculateRequestedCapacity(const VkExtent3D& extent) const {
+    const uint32_t pixelCount = extent.width * extent.height;
     const uint32_t level = quantizeSamplingRate(calculateSamplingRate(pixelCount));
-
-    // With blue noise the rate is exact, because every pixel is tested against one level,
-    // which passes level + 1 of the 256 byte thresholds.
-    if (blueNoise) {
-      return float(std::min(1.0, (level + 1u) / 256.0 + kBlueNoiseDistributionBound));
+    if (Options::perPixelRateNoiseSource() == PerPixelRateNoiseSource::BlueNoise) {
+      const uint32_t rankCount = level + 1;
+      auto& cached = m_blueNoiseCapacity;
+      if (cached.width != extent.width || cached.height != extent.height || cached.rankCount != rankCount) {
+        cached = { extent.width, extent.height, rankCount,
+          maxBlueNoiseActivePixels(Resources::getBlueNoiseRanks(), extent.width, extent.height, rankCount) };
+      }
+      return cached.pixels;
     }
 
-    // White noise passes each pixel independently, with probability equal to its quantized rate.
-    const double rate = level / 255.0;
-    return float(std::min(1.0, rate * (1.0 + calculateChernoffMargin(pixelCount * rate))));
+    const double expected = double(pixelCount) * selectionProbability(level, PerPixelRateNoiseSource::WhiteNoise);
+    return uint32_t(std::min(double(pixelCount), std::ceil(expected * (1.0 + calculateChernoffMargin(expected)))));
   }
 
   SparseRendering::CompactedStorageLayout SparseRendering::calculateCompactedStorageLayout(const VkExtent3D& downscaledExtent) const {
@@ -332,8 +317,7 @@ namespace dxvk {
 
     // Quantized to whole squares so that nudging the capacity rate only changes the layout
     // when it actually changes the allocation. The resources are recreated whenever this function's result differs.
-    const float capacityRate = calculateCapacityRate(pixelCount);
-    const uint32_t requestedCapacity = uint32_t(std::ceil(pixelCount * capacityRate));
+    const uint32_t requestedCapacity = calculateRequestedCapacity(downscaledExtent);
     const uint32_t usableSquares = std::max(1u, (requestedCapacity + kSquareArea - 1u) / kSquareArea);
 
     // Resources that stay at the render extent to alias are addressed at storage coordinates,
@@ -398,14 +382,6 @@ namespace dxvk {
     // Consumers need both values and already pay for one tile-uniform read.
     rtOutput.m_sparseRenderingTileActiveCounts =
       Resources::createImageResource(ctx, "Sparse Rendering Tile Active Counts", tileExtent, VK_FORMAT_R32G32_UINT);
-    rtOutput.m_sparseRenderingPixelSamplingRate =
-      Resources::createImageResource(ctx, "Sparse Rendering Pixel Sampling Rate", downscaledExtent, VK_FORMAT_R8_UNORM);
-
-    const VkExtent3D blockSize = { ACTIVE_PIXEL_MASK_BLOCK_WIDTH, ACTIVE_PIXEL_MASK_BLOCK_HEIGHT, 1u };
-    const VkExtent3D maskExtent = util::computeBlockCount(downscaledExtent, blockSize);
-    m_activePixelMaskExtent = maskExtent;
-    rtOutput.m_sparseRenderingActivePixelMask =
-      Resources::createImageResource(ctx, "Sparse Rendering Active Pixel Mask", maskExtent, VK_FORMAT_R8_UINT);
 
     allocateActivePixelListBuffers(ctx, rtOutput);
   }
@@ -461,13 +437,10 @@ namespace dxvk {
     rtOutput.m_sparseRenderingActiveLocalPixelCoords.reset();
     rtOutput.m_sparseRenderingCompactedPixelIndices.reset();
     rtOutput.m_sparseRenderingTileActiveCounts.reset();
-    rtOutput.m_sparseRenderingPixelSamplingRate.reset();
-    rtOutput.m_sparseRenderingActivePixelMask.reset();
     rtOutput.m_sparseRenderingActivePixelCoords = nullptr;
     rtOutput.m_sparseRenderingActivePixelCount = nullptr;
     rtOutput.m_sparseRenderingTraceRaysIndirectArgs = nullptr;
     rtOutput.m_sparseRenderingDispatchIndirectArgs = nullptr;
-    m_activePixelMaskExtent = { 0u, 0u, 0u };
   }
 
   // The compacted launches are sized from a GPU-side count, so the limits have to hold for the largest count possible.
@@ -536,9 +509,8 @@ namespace dxvk {
       return;
     }
 
-    ActivePixelSamplingRateShader::getShader();
-    ActivePixelMaskShader::getShader();
     CompactActivePixelsShader::getShader();
+    SelectCacheUpdatePixelsShader::getShader();
   }
 
   void SparseRendering::dispatch(RtxContext& ctx, DispatchResources frame) {
@@ -550,61 +522,36 @@ namespace dxvk {
 
     ctx.bindCommonRayTracingResources();
 
-    dispatchActivePixelSamplingRate(ctx, frame);
-    dispatchActivePixelMask(ctx, frame);
     dispatchCompactActivePixels(ctx, frame);
+    dispatchCacheUpdatePixels(ctx, frame);
   }
 
-  void SparseRendering::dispatchActivePixelSamplingRate(RtxContext& ctx, DispatchResources frame) {
-    ScopedGpuProfileZone(&ctx, "Sparse Pixel Sampling Rate");
-
-    ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, ActivePixelSamplingRateShader::getShader());
-
-    // Input-Outputs
-    // Radiance cache update query-pixel reservoir, accumulated over active pixels. Only allocated while update-path
-    // resampling is on, which is also the only case the shader touches it.
-    Rc<DxvkImageView> updateQueryReservoirView = nullptr;
-    if (frame.get<&RaytracingFrame::m_raytraceArgs>().sparseRenderingArgs.resampledNrcTrainingPaths) {
-      updateQueryReservoirView = ctx.getCommonObjects()->metaNeuralRadianceCache().getTrainingQueryReservoir().view;
-    } else if (frame.get<&RaytracingFrame::m_raytraceArgs>().sparseRenderingArgs.resampledSharcUpdatePaths) {
-      updateQueryReservoirView = ctx.getCommonObjects()->metaSpatiallyHashedRadianceCache().getUpdateQueryReservoir().view;
+  void SparseRendering::dispatchCacheUpdatePixels(RtxContext& ctx, DispatchResources frame) {
+    const auto& args = frame.get<&RaytracingFrame::m_raytraceArgs>();
+    // A frozen NRC leaves the cleared reservoir empty for its update rows.
+    const bool nrc = args.sparseRenderingArgs.resampledNrcTrainingPaths && args.allowNrcTraining;
+    if (!nrc && !args.sparseRenderingArgs.resampledSharcUpdatePaths) {
+      return;
     }
-    ctx.bindResourceView(ACTIVE_PIXEL_MASK_BINDING_RADIANCE_CACHE_UPDATE_QUERY_RESERVOIR_INPUT_OUTPUT, updateQueryReservoirView, nullptr);
 
-    // Outputs
-    ctx.bindResourceView(ACTIVE_PIXEL_MASK_BINDING_PIXEL_SAMPLING_RATE_OUTPUT, frame.get<&RaytracingFrame::m_sparseRenderingPixelSamplingRate>().view, nullptr);
-
-    const VkExtent3D& extent = frame.get<&RaytracingFrame::m_compositeOutputExtent>();
-    const VkExtent3D groupSize = { ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH, ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT, 1u };
-    const VkExtent3D workgroups = util::computeBlockCount(extent, groupSize);
-    ctx.dispatch(workgroups.width, workgroups.height, workgroups.depth);
-  }
-
-  void SparseRendering::dispatchActivePixelMask(RtxContext& ctx, DispatchResources frame) {
-    ScopedGpuProfileZone(&ctx, "Active Pixel Mask");
-
-    // Build per-tile bit masks recording the active pixels.
-    ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, ActivePixelMaskShader::getShader());
-
-    // Inputs
-    ctx.bindResourceView(ACTIVE_PIXEL_MASK_BINDING_PIXEL_SAMPLING_RATE_INPUT, frame.get<&RaytracingFrame::m_sparseRenderingPixelSamplingRate>().view, nullptr);
-
-    // Outputs
-    ctx.bindResourceView(ACTIVE_PIXEL_MASK_BINDING_ACTIVE_PIXEL_MASK_OUTPUT, frame.get<&RaytracingFrame::m_sparseRenderingActivePixelMask>().view, nullptr);
-
-    const VkExtent3D& maskExtent = m_activePixelMaskExtent;
-    const VkExtent3D maskGroupSize = { ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_WIDTH, ACTIVE_PIXEL_MASK_THREADGROUP_SIZE_HEIGHT, 1u };
-    const VkExtent3D maskWorkgroups = util::computeBlockCount(maskExtent, maskGroupSize);
-    ctx.dispatch(maskWorkgroups.width, maskWorkgroups.height, maskWorkgroups.depth);
+    ScopedGpuProfileZone(&ctx, "Select Cache Update Pixels");
+    ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, SelectCacheUpdatePixelsShader::getShader());
+    const auto& reservoir = nrc
+      ? ctx.getCommonObjects()->metaNeuralRadianceCache().getTrainingQueryReservoir()
+      : ctx.getCommonObjects()->metaSpatiallyHashedRadianceCache().getUpdateQueryReservoir();
+    ctx.bindResourceView(CACHE_UPDATE_PIXELS_BINDING_QUERY_RESERVOIR_INPUT_OUTPUT, reservoir.view, nullptr);
+    ctx.bindResourceBuffer(CACHE_UPDATE_PIXELS_BINDING_ACTIVE_PIXEL_COUNT_INPUT,
+      optionalBufferSlice(frame.get<&RaytracingFrame::m_sparseRenderingActivePixelCount>()));
+    ctx.bindResourceBuffer(CACHE_UPDATE_PIXELS_BINDING_ACTIVE_PIXEL_COORDS_INPUT,
+      optionalBufferSlice(frame.get<&RaytracingFrame::m_sparseRenderingActivePixelCoords>()));
+    ctx.bindDrawBuffers(optionalBufferSlice(frame.get<&RaytracingFrame::m_sparseRenderingDispatchIndirectArgs>()), DxvkBufferSlice());
+    ctx.dispatchIndirect(0);
   }
 
   void SparseRendering::dispatchCompactActivePixels(RtxContext& ctx, DispatchResources frame) {
     ScopedGpuProfileZone(&ctx, "Compact Active Pixels");
 
     ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, CompactActivePixelsShader::getShader());
-
-    // Inputs
-    ctx.bindResourceView(COMPACT_ACTIVE_PIXELS_BINDING_ACTIVE_PIXEL_MASK_INPUT, frame.get<&RaytracingFrame::m_sparseRenderingActivePixelMask>().view, nullptr);
 
     // Inputs/Outputs
     ctx.bindResourceBuffer(COMPACT_ACTIVE_PIXELS_BINDING_ACTIVE_PIXEL_COUNT_INPUT_OUTPUT,
@@ -632,7 +579,7 @@ namespace dxvk {
     ctx.dispatch(workgroups.width, workgroups.height, workgroups.depth);
   }
 
-  void SparseRendering::setSparseRenderingArgs(RtxContext& ctx, SparseRenderingArgs& args) const {
+  void SparseRendering::setSparseRenderingArgs(RtxContext& ctx, SparseRenderingArgs& args) {
     args.mode = isActive() ? SparseRenderingMode::Uniform : SparseRenderingMode::Off;
 
     args.perPixelRateNoiseSource = Options::perPixelRateNoiseSource();
@@ -649,9 +596,12 @@ namespace dxvk {
 
     // Uses the pixel count that the compacted storage capacity was sized for.
     const VkExtent3D& downscaledExtent = ctx.getResourceManager().getDownscaleDimensions();
-    args.pixelSamplingRate = calculateSamplingRate(downscaledExtent.width * downscaledExtent.height);
-
-    args.activePixelMaskExtent = { m_activePixelMaskExtent.width, m_activePixelMaskExtent.height };
+    const uint32_t level = quantizeSamplingRate(calculateSamplingRate(downscaledExtent.width * downscaledExtent.height));
+    args.pixelSamplingRate = isActive() ? selectionProbability(level, args.perPixelRateNoiseSource) : 1.0f;
+    args.activeRankCount = level + 1;
+    args.blueNoiseStartRank = RtxOptions::rngSeedWithFrameIndex() ? m_nextBlueNoiseRank : 0;
+    if (isActive() && args.perPixelRateNoiseSource == PerPixelRateNoiseSource::BlueNoise && RtxOptions::rngSeedWithFrameIndex())
+      m_nextBlueNoiseRank = (m_nextBlueNoiseRank + args.activeRankCount) & 255u;
 
     // The compacted GBuffer builds the albedo guides itself with prepare RR's settings.
     // A multiplier of 1 and an offset of 0 leave the roughness unchanged.
@@ -693,7 +643,7 @@ namespace dxvk {
         const VkExtent3D& downscaledExtent = device()->getCommon()->getResources().getDownscaleDimensions();
         const float samplingRate = calculateSamplingRate(downscaledExtent.width * downscaledExtent.height);
         if (isEnabled()) {
-          ImGui::Text("Effective Rate: %.3f", samplingRate);
+          ImGui::Text("Effective Rate: %.3f", getSamplingRate());
         } else if (samplingRate > Options::maxSamplingRate()) {
           ImGui::Text("Effective Rate: Off (%.3f exceeds Max Sampling Rate %.3f)", samplingRate, Options::maxSamplingRate());
         } else {

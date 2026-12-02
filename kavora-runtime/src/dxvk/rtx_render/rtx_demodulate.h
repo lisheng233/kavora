@@ -36,7 +36,7 @@ namespace dxvk {
     &RaytracingFrame::m_primaryLinearViewZ, &RaytracingFrame::m_primaryAlbedo,
     &RaytracingFrame::m_secondaryVirtualWorldShadingNormalPerceptualRoughness,
     &RaytracingFrame::m_secondaryLinearViewZ, &RaytracingFrame::m_secondaryAlbedo,
-    &RaytracingFrame::m_indirectRadianceHitDistance, &RaytracingFrame::m_sparseRenderingPixelSamplingRate,
+    &RaytracingFrame::m_indirectRadianceHitDistance,
     &RaytracingFrame::m_sparseRenderingActiveLocalPixelCoords, &RaytracingFrame::m_sparseRenderingTileActiveCounts,
     &RaytracingFrame::m_primaryBaseReflectivity, &RaytracingFrame::m_secondaryBaseReflectivity,
     &RaytracingFrame::m_primaryDirectDiffuseRadiance, &RaytracingFrame::m_primaryDirectSpecularRadiance,

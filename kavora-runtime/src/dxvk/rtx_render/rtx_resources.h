@@ -33,6 +33,8 @@
 #include "rtx_geometry_utils.h"
 #include "rtx_texture.h"
 
+#include <span>
+
 namespace dxvk 
 {
   class DxvkContext;
@@ -373,8 +375,6 @@ namespace dxvk
       Resource m_rayReconstructionSpecularMotion;
       Resource m_rayReconstructionReflectionGuide;
       Resource m_rayReconstructionPrimaryMotion;
-      Resource m_sparseRenderingActivePixelMask;
-      Resource m_sparseRenderingPixelSamplingRate;
       Resource m_sparseRenderingActiveLocalPixelCoords;
       // Holds each pixel's compacted index counted from its tile's base.
       // Holds kInvalidCompactedIndex for a pixel that has no slot.
@@ -508,6 +508,7 @@ namespace dxvk
 
     Rc<DxvkBuffer> getConstantsBuffer();
     Rc<DxvkImageView> getBlueNoiseTexture(Rc<DxvkContext> ctx);
+    static std::span<const uint8_t, 128 * 128> getBlueNoiseRanks();
     Rc<DxvkImageView> getValueNoiseLut(Rc<DxvkContext> ctx);
     void prepareCloudNoise(Rc<DxvkContext> ctx);
     Rc<DxvkImageView> getCloudBaseLut() const { return m_cloudBaseLut.view; }

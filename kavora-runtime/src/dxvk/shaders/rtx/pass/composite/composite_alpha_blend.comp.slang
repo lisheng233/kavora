@@ -36,7 +36,6 @@ import "rtx/concept/surface/appearance_lighting.slang";
 #include "rtx/external/NRD.slangh"
 #include "rtx/utility/geometry_flags.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
-#include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
 
 groupshared uint samplePixel[16 * 8];
@@ -47,7 +46,7 @@ static const int kMaxSparseSearchIterationCount = 32;
 static const int kMaxSearchMatchCount = 4;
 
 // Returns the lighting of an active neighbour, applied to the alpha blend surface's color.
-vec3 calculateNeighborLight(uvec2 compactedNeighborCoordinate, int2 neighborPixel, AlphaBlendSurface surface)
+vec3 calculateNeighborLight(uvec2 compactedNeighborCoordinate, AlphaBlendSurface surface)
 {
   vec3 diffuseLight = 0;
   diffuseLight += PrimaryDirectDiffuseRadianceHitDistance[compactedNeighborCoordinate].xyz * surface.color.xyz;
@@ -77,7 +76,7 @@ vec3 calculateNeighborLight(uvec2 compactedNeighborCoordinate, int2 neighborPixe
   // Demodulate scales active radiance by the inverse sampling rate, but the particle is lit at every pixel.
   if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
   {
-    neighborLight *= clampSamplingRateForRadianceScale(SparseRenderingPixelSamplingRate[neighborPixel]);
+    neighborLight *= cb.sparseRenderingArgs.pixelSamplingRate;
   }
 
   return neighborLight;
@@ -135,7 +134,7 @@ void main(uint2 thread_id : SV_DispatchThreadID, uint2 localIndex : SV_GroupThre
       if (isSparseAwareSearchActive)
       {
         searchIterationCount = min(
-          int(ceil(searchIterationCount / clampSamplingRateForRadianceScale(cb.sparseRenderingArgs.pixelSamplingRate))),
+          int(ceil(searchIterationCount / cb.sparseRenderingArgs.pixelSamplingRate)),
           kMaxSparseSearchIterationCount);
       }
 
@@ -147,10 +146,7 @@ void main(uint2 thread_id : SV_DispatchThreadID, uint2 localIndex : SV_GroupThre
       {
         if (!found)
         {
-          // Activity and storage slot must come from the same lookup.
-          // The active-pixel mask is built before compaction assigns slots,
-          // so it still reports a pixel dropped past the storage capacity as active,
-          // while that pixel's table entry resolves to the never-written scratch slot.
+          // Compaction records whether this neighbor owns a lighting sample.
           const bool neighborIsActive = compactedCoordinateFromPixelIfActive(
             CompactedPixelIndices, TileActiveCounts, uint2(neighborPixel.xy), cb.sparseRenderingArgs, compactedNeighborCoordinate);
 
@@ -190,7 +186,7 @@ void main(uint2 thread_id : SV_DispatchThreadID, uint2 localIndex : SV_GroupThre
 
               if (isMatchAveragingActive)
               {
-                accumulatedNeighborLight += calculateNeighborLight(compactedNeighborCoordinate, neighborPixel, surface);
+                accumulatedNeighborLight += calculateNeighborLight(compactedNeighborCoordinate, surface);
                 ++matchCount;
                 found = matchCount >= kMaxSearchMatchCount;
               }
@@ -252,7 +248,7 @@ void main(uint2 thread_id : SV_DispatchThreadID, uint2 localIndex : SV_GroupThre
       }
       else if (found)
       {
-        surfaceLight += calculateNeighborLight(compactedNeighborCoordinate, neighborPixel, surface);
+        surfaceLight += calculateNeighborLight(compactedNeighborCoordinate, surface);
       }
     }
 

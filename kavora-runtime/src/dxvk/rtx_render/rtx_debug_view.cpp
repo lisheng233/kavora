@@ -378,11 +378,11 @@ namespace dxvk {
                                                   "  2: World Tangent\n"
                                                   "  3: World Bitangent" },
         {DEBUG_VIEW_SPARSE_RENDERING_PIXEL_SAMPLING_RATE,        "Sparse Rendering Final Sampling Probability",
-                                                                 "Shows the per-pixel final sampling probability." },
+                                                                 "Shows the sampling probability used for this frame." },
         {DEBUG_VIEW_SPARSE_RENDERING_ACTIVE_PIXELS_MASK,         "Sparse Rendering Active Pixel Mask",
-                                                                 "Shows the actual stochastic active pixels selected this frame." },
+                                                                 "Shows pixels with a lighting sample this frame." },
         {DEBUG_VIEW_SPARSE_RENDERING_ACTIVE_PIXELS_OUTPUT_SCALE, "Sparse Rendering Active Pixel Output Scale",
-                                                                 "Shows 1 / sampling probability on pixels selected by the active pixel mask." },
+                                                                 "Shows the inverse sampling probability on active pixels." },
         {DEBUG_VIEW_SPARSE_RENDERING_ACTIVE_THREADS,             "Sparse Rendering Active Threads",
                                                                  "Outputs 1 for pixels whose composite thread was active (or a primary miss)." },
 

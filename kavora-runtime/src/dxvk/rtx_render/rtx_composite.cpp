@@ -76,7 +76,6 @@ namespace dxvk {
         TEXTURE2D(COMPOSITE_ALPHA_GBUFFER_INPUT)
         TEXTURE2D(COMPOSITE_COMPACTED_PIXEL_INDICES_INPUT)
         TEXTURE2D(COMPOSITE_TILE_ACTIVE_COUNTS_INPUT)
-        TEXTURE2D(COMPOSITE_PIXEL_SAMPLING_RATE_INPUT)
         TEXTURE2DARRAY(COMPOSITE_BLUE_NOISE_TEXTURE)
         SAMPLER3D(COMPOSITE_VALUE_NOISE_SAMPLER)
         RW_TEXTURE2D(COMPOSITE_PRIMARY_ALBEDO_INPUT_OUTPUT)
@@ -114,10 +113,8 @@ namespace dxvk {
         CONSTANT_BUFFER(COMPOSITE_CONSTANTS_INPUT)
         TEXTURE2D(COMPOSITE_BSDF_FACTOR_INPUT)
         TEXTURE2D(COMPOSITE_BSDF_FACTOR2_INPUT)
-        TEXTURE2D(COMPOSITE_PIXEL_SAMPLING_RATE_INPUT)
         SAMPLER3D(COMPOSITE_VOLUME_FILTERED_RADIANCE_INPUT)
         TEXTURE2D(COMPOSITE_ALPHA_GBUFFER_INPUT)
-        TEXTURE2D(COMPOSITE_ACTIVE_PIXEL_MASK_INPUT)
         TEXTURE2D(COMPOSITE_ACTIVE_LOCAL_PIXEL_COORDS_INPUT)
         TEXTURE2D(COMPOSITE_TILE_ACTIVE_COUNTS_INPUT)
         TEXTURE2D(COMPOSITE_PRIMARY_SURFACE_FLAGS_INPUT)
@@ -351,10 +348,8 @@ namespace dxvk {
     const DxvkReSTIRGIRayQuery& restirGI = ctx->getCommonObjects()->metaReSTIRGIRayQuery();
     ctx->bindResourceView(COMPOSITE_BSDF_FACTOR_INPUT, resources.get<&RaytracingFrame::m_bsdfFactor>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_BSDF_FACTOR2_INPUT, restirGI.getBsdfFactor2().view, nullptr);
-    ctx->bindResourceView(COMPOSITE_PIXEL_SAMPLING_RATE_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingPixelSamplingRate>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_ALPHA_GBUFFER_INPUT, resources.get<&RaytracingFrame::m_alphaBlendGBuffer>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_ALPHA_BLEND_TRANSPORT_INPUT, resources.get<&RaytracingFrame::m_alphaBlendTransport>().view, nullptr);
-    ctx->bindResourceView(COMPOSITE_ACTIVE_PIXEL_MASK_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingActivePixelMask>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_ACTIVE_LOCAL_PIXEL_COORDS_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingActiveLocalPixelCoords>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_COMPACTED_PIXEL_INDICES_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingCompactedPixelIndices>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_TILE_ACTIVE_COUNTS_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingTileActiveCounts>().view, nullptr);

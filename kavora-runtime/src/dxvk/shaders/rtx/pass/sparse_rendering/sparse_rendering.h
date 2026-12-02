@@ -26,11 +26,14 @@ enum class SparseRenderingMode : uint32_t {
   Uniform = 1,
 };
 
-// Selects the [0,1) sample source used to threshold per-pixel sampling rates.
 enum class PerPixelRateNoiseSource : uint32_t {
-  WhiteNoise = 0,    //  wangHash ~ white-noise per-pixel hash.
-  BlueNoise128x128x64x8 = 1, // 8 bit 128x128 blue-noise 64 frame length.
+  WhiteNoise = 0,
+  BlueNoise = 1,
 };
+
+inline bool sparseRankIsActive(uint32_t rank, uint32_t start, uint32_t count) {
+  return ((rank - start) & 255u) < count;
+}
 
 // Note: ensure 16B alignment
 struct SparseRenderingArgs
@@ -49,8 +52,9 @@ struct SparseRenderingArgs
   uint enableSparseVolumetricsPrimaryMiss;
   uint enableLightIdentityResolution;
 
-  // Dimensions of the active-pixel mask buffer in mask elements (ceil(resolution / blockSize)).
-  uvec2 activePixelMaskExtent;
+  // Cyclic interval in the 256 ranks of the spatial blue-noise tile.
+  uint blueNoiseStartRank;
+  uint activeRankCount;
   // Holds the number of 64x64 Morton squares that fit across the compacted storage.
   uint compactedStorageSquaresPerRow;
   // Holds the number of usable compacted storage slots. Active pixels past it are clamped to inactive.

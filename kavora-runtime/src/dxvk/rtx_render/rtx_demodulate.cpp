@@ -55,7 +55,6 @@ namespace dxvk {
         TEXTURE2D(DEMODULATE_BINDING_SECONDARY_LINEAR_VIEW_Z_INPUT)
         TEXTURE2D(DEMODULATE_BINDING_SECONDARY_ALBEDO_INPUT)
         TEXTURE2D(DEMODULATE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT)
-        TEXTURE2D(DEMODULATE_BINDING_PIXEL_SAMPLING_RATE_INPUT)
         TEXTURE2D(DEMODULATE_BINDING_ACTIVE_LOCAL_PIXEL_COORDS_INPUT)
         TEXTURE2D(DEMODULATE_BINDING_TILE_ACTIVE_COUNTS_INPUT)
         TEXTURE2D(DEMODULATE_BINDING_PRIMARY_BASE_REFLECTIVITY_INPUT)
@@ -126,7 +125,6 @@ namespace dxvk {
     const bool suppressIndirectRadianceAliasCheck = isPrimaryIndirectRadianceResourceRead;
 
     ctx->bindResourceView(DEMODULATE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT, resources.get<&RaytracingFrame::m_indirectRadianceHitDistance>().view(Resources::AccessType::Read, !suppressIndirectRadianceAliasCheck), nullptr);
-    ctx->bindResourceView(DEMODULATE_BINDING_PIXEL_SAMPLING_RATE_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingPixelSamplingRate>().view, nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_ACTIVE_LOCAL_PIXEL_COORDS_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingActiveLocalPixelCoords>().view, nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_TILE_ACTIVE_COUNTS_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingTileActiveCounts>().view, nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_PRIMARY_BASE_REFLECTIVITY_INPUT, resources.get<&RaytracingFrame::m_primaryBaseReflectivity>().view(Resources::AccessType::Read), nullptr);

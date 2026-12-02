@@ -33,7 +33,6 @@
 import "rtx/concept/camera/camera.slang";
 #include "rtx/utility/geometry_flags.slangh"
 #include "rtx/concept/ray/ray_helper.slangh"
-#include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
 #include "rtx/algorithm/integrator_helpers.slangh"
 #include "rtx/external/NRD.slangh"
@@ -651,7 +650,7 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
   // unbiased estimate without needing further scale logic. HitT stays unscaled.
   if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
   {
-    const float radianceScale = calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate]);
+    const float radianceScale = rcp(cb.sparseRenderingArgs.pixelSamplingRate);
     primarySignals.directDiffuseInput.xyz *= radianceScale;
     primarySignals.directSpecularInput.xyz *= radianceScale;
     primarySignals.indirectDiffuseInput.xyz *= radianceScale;
@@ -774,7 +773,7 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
     // so that the clamps act on the traced radiance. HitT (.w) stays unscaled.
     if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
     {
-      const float radianceScale = calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate]);
+      const float radianceScale = rcp(cb.sparseRenderingArgs.pixelSamplingRate);
       secondarySignals.combinedDiffuseInput.xyz *= radianceScale;
       secondarySignals.combinedSpecularInput.xyz *= radianceScale;
       secondarySignals.indirectRadianceHitDistanceInput.xyz *= radianceScale;

@@ -238,6 +238,11 @@ exe = executable('test_volume_transport', files('test_volume_transport.cpp'),
 test('test_volume_transport', exe, env: test_env)
 tests += exe
 
+exe = executable('test_sparse_pixel_budget', files('test_sparse_pixel_budget.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_sparse_pixel_budget', exe, env: test_env)
+tests += exe
+
 # Explicitly opt in to shader readback tests on a hardware or software Vulkan device.
 run_target('test_display_color_gpu',
   command: [python_interpreter, files('test_display_color_gpu.py')])

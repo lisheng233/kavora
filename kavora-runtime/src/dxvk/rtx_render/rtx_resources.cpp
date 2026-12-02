@@ -805,6 +805,12 @@ namespace dxvk {
     return m_constants;
   }
 
+  std::span<const uint8_t, 128 * 128> Resources::getBlueNoiseRanks() {
+    static_assert(sizeof(blueNoise_128x128x64[0]) == 128 * 128);
+    return std::span<const uint8_t, 128 * 128>(
+      reinterpret_cast<const uint8_t*>(blueNoise_128x128x64[0]), 128 * 128);
+  }
+
   void Resources::createBlueNoiseTexture(dxvk::Rc<DxvkContext> ctx) {
     DxvkImageCreateInfo desc;
     desc.type = VK_IMAGE_TYPE_2D;

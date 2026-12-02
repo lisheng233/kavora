@@ -22,12 +22,7 @@
 #include "rtx/pass/common_bindings.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels_binding_indices.h"
 #include "rtx/pass/sparse_rendering/compact_active_pixels_internal.slangh"
-#include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
-
-// Inputs
-
-layout(r8ui, binding = COMPACT_ACTIVE_PIXELS_BINDING_ACTIVE_PIXEL_MASK_INPUT)
-Texture2D<uint> ActivePixelMask;
+#include "rtx/pass/sparse_rendering/per_pixel_rate.slangh"
 
 // Inputs/Outputs
 
@@ -382,7 +377,7 @@ void computeActiveLocalPixelCoordinates(
     groupId.x * COMPACT_ACTIVE_PIXELS_TILE_SIZE_X,
     groupId.y * COMPACT_ACTIVE_PIXELS_TILE_SIZE_Y);
 
-  // Phase 1: Coalesced strided reads → groupshared bitmaps via WaveActiveBallot.
+  // Each in-bounds pixel draws its activity once. The ballot records it for the tile scan.
   [unroll]
   for (uint j = 0; j < COMPACT_ACTIVE_PIXELS_PIXELS_PER_THREAD; j++)
   {
@@ -395,7 +390,7 @@ void computeActiveLocalPixelCoordinates(
     bool active = false;
     if (inBounds)
     {
-      active = isActivePixelFromMask(ActivePixelMask[activePixelMaskCoordinate(pixelCoordinate)], pixelCoordinate);
+      active = isSparsePixelSelected(pixelCoordinate, cb.sparseRenderingArgs, cb.frameIdx);
     }
 
     // WaveActiveBallot must be called by ALL lanes — hoisted out of the conditional.

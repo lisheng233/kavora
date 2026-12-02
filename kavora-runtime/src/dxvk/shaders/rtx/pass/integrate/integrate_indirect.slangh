@@ -147,7 +147,6 @@ bool initPixelCoordinateOnLaunch(inout uvec2 gbufferPixelCoordinate, out bool is
         CompactedPixelIndices, TileActiveCounts, gbufferPixelCoordinate, cb.sparseRenderingArgs, compactedCoordinate);
     }
 
-    // The reservoir is filled before compaction and can select a capacity-dropped pixel.
     if (!hasGBufferSlot)
     {
 #if ENABLE_NRC

@@ -58,7 +58,7 @@ void preCompositeDebugView(uint2 pixelCoordinate, uint2 compactedCoordinate, boo
   switch(cb.debugViewIdx)
   {
   case DEBUG_VIEW_SPARSE_RENDERING_PIXEL_SAMPLING_RATE:
-    storeInDebugView(pixelCoordinate, SparseRenderingPixelSamplingRate[pixelCoordinate]);
+    storeInDebugView(pixelCoordinate, cb.sparseRenderingArgs.pixelSamplingRate);
     break;
   case DEBUG_VIEW_DENOISED_PRIMARY_INDIRECT_DIFFUSE_RADIANCE:
   case DEBUG_VIEW_DENOISED_PRIMARY_INDIRECT_DIFFUSE_HIT_T:
@@ -78,31 +78,17 @@ void preCompositeDebugView(uint2 pixelCoordinate, uint2 compactedCoordinate, boo
 
   case DEBUG_VIEW_SPARSE_RENDERING_ACTIVE_PIXELS_OUTPUT_SCALE:
   {
-    const float rate = SparseRenderingPixelSamplingRate[pixelCoordinate];
-    storeInDebugView(pixelCoordinate, rate > 0.f ? 1.0 / rate : 0.f);
+    storeInDebugView(pixelCoordinate, pixelIsActive ? rcp(cb.sparseRenderingArgs.pixelSamplingRate) : 0.0f);
     break;
   }
 
   case DEBUG_VIEW_SPARSE_RENDERING_ACTIVE_PIXELS_MASK:
-  {
-    if (isActivePixelFromMask(SparseRenderingActivePixelMask[activePixelMaskCoordinate(pixelCoordinate)], pixelCoordinate))
-    {
-      storeInDebugView(pixelCoordinate, 1.0);
-    }
+    storeInDebugView(pixelCoordinate, float(pixelIsActive));
     break;
-  }
 
   case DEBUG_VIEW_NAN:
-  {
-    bool isValid = true;
-    // DEBUG_VIEW_SPARSE_RENDERING_PIXEL_SAMPLING_RATE / _ACTIVE_PIXELS_OUTPUT_SCALE
-    isValid &= isValidValue(SparseRenderingPixelSamplingRate[pixelCoordinate]);
-    // DEBUG_VIEW_SPARSE_RENDERING_ACTIVE_PIXELS_MASK
-    isValid &= isValidValue(float(isActivePixelFromMask(SparseRenderingActivePixelMask[activePixelMaskCoordinate(pixelCoordinate)], pixelCoordinate)));
-
-    accumulateInDebugViewAnd(pixelCoordinate, isValid);
+    accumulateInDebugViewAnd(pixelCoordinate, isValidValue(cb.sparseRenderingArgs.pixelSamplingRate));
     break;
-  }
   }
 }
 
@@ -471,7 +457,7 @@ float applyFog(
 }
 
 // Sparse rendering scale for sky and fog in-scatter: 1 / rate at active sparse misses, 0 at inactive ones, otherwise 1.
-float calculateRadianceScale(uint2 pixelCoordinate, bool pixelIsActive, bool primaryMiss)
+float calculateRadianceScale(bool pixelIsActive, bool primaryMiss)
 {
   // Hits blend fog at every pixel, so only sparse misses need a scale.
   if (cb.sparseRenderingArgs.mode == SparseRenderingMode::Off ||
@@ -487,7 +473,7 @@ float calculateRadianceScale(uint2 pixelCoordinate, bool pixelIsActive, bool pri
     return 0.f;
   }
 
-  return calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate]);
+  return rcp(cb.sparseRenderingArgs.pixelSamplingRate);
 }
 
 void resolveSpecularMotionGuide(uint2 pixel, uint2 compactedPixel, bool active, bool primaryMiss,
@@ -565,7 +551,7 @@ vec4 compositeResult(
   vec3 radianceOutput;
   vec3 sharedFinalOutput;
 
-  const float radianceScale = calculateRadianceScale(pixelCoordinate, pixelIsActive, primaryMiss);
+  const float radianceScale = calculateRadianceScale(pixelIsActive, primaryMiss);
 
   // Load Input Radiance
   loadInputRadiance(

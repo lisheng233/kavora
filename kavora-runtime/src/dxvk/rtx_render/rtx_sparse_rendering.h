@@ -42,10 +42,8 @@ namespace dxvk {
         "Enables sparse rendering. When enabled, applies a constant per-pixel sampling rate across the screen. DLSS Ray Reconstruction is required.",
             args.environment = "RTX_SPARSE_RENDERING_ENABLE");
 
-      RTX_OPTION_ENV("rtx.sparseRendering", PerPixelRateNoiseSource, perPixelRateNoiseSource, PerPixelRateNoiseSource::BlueNoise128x128x64x8, "RTX_SPARSE_RENDERING_PER_PIXEL_RATE_NOISE_SOURCE",
-        "Selects the noise source used to threshold per-pixel sampling rates.\n"
-        "WhiteNoise (0): wangHash ~ white-noise.\n"
-        "BlueNoise128x128x64x8 (1): 8 bit 128x128 blue-noise 64 frame length.");
+      RTX_OPTION_ENV("rtx.sparseRendering", PerPixelRateNoiseSource, perPixelRateNoiseSource, PerPixelRateNoiseSource::BlueNoise, "RTX_SPARSE_RENDERING_PER_PIXEL_RATE_NOISE_SOURCE",
+        "Selects active pixels with an independent hash (0) or a rotating interval over spatial blue-noise ranks (1).");
 
       RTX_OPTION_ARGS("rtx.sparseRendering", float, samplingRate, 0.357f,
         "Per-pixel sampling rate.\n"
@@ -55,8 +53,7 @@ namespace dxvk {
         "Range [0.0625, 1.0]. Rates below ~0.2 tend to suffer from undersampling and yield diminishing performance returns.\n"
         "Sparse rendering turns off when the scaled rate exceeds maxSamplingRate.",
         args.environment = "RTX_SPARSE_RENDERING_SAMPLING_RATE",
-        // 1/255 is the absolute minimum, but 1/16 is a more reasonable lower bound for image quality. Even 1/16 will show temporal instabilities but tends to not be catastrophic.
-        // Second, there are diminishing returns on performance with lower rates so aggressive rates don't provide much more performance but can cause very bad image quality.
+        // Lower rates show increasing temporal instability for diminishing performance gains.
         args.minValue = 1.0f / 16.0f,
         args.maxValue = 1.0f,
         args.flags = RtxOptionFlags::UserSetting);
@@ -159,8 +156,6 @@ namespace dxvk {
       const Rc<DxvkBuffer>& dispatchIndirectArgs, const VkExtent3D& workgroups);
 
     using DispatchResources = FrameResourceView<
-      &RaytracingFrame::m_sparseRenderingPixelSamplingRate,
-      &RaytracingFrame::m_sparseRenderingActivePixelMask,
       &RaytracingFrame::m_sparseRenderingActivePixelCount,
       &RaytracingFrame::m_sparseRenderingActiveLocalPixelCoords,
       &RaytracingFrame::m_sparseRenderingCompactedPixelIndices,
@@ -173,7 +168,7 @@ namespace dxvk {
 
     void showImguiSettings();
     void dispatch(RtxContext& ctx, DispatchResources frame);
-    void setSparseRenderingArgs(RtxContext& ctx, SparseRenderingArgs& args) const;
+    void setSparseRenderingArgs(RtxContext& ctx, SparseRenderingArgs& args);
     void prewarmShaders(DxvkPipelineManager& pipelineManager) const;
 
   protected:
@@ -190,16 +185,19 @@ namespace dxvk {
 
     // Returns samplingRate scaled for a raytracing resolution with this many pixels.
     static float calculateSamplingRate(uint32_t pixelCount);
-    static float calculateCapacityRate(uint32_t pixelCount);
+    uint32_t calculateRequestedCapacity(const VkExtent3D& extent) const;
+    uint32_t m_nextBlueNoiseRank = 0;
+    struct BlueNoiseCapacity {
+      uint32_t width, height, rankCount, pixels;
+    };
+    mutable BlueNoiseCapacity m_blueNoiseCapacity = {};
 
-    void dispatchActivePixelSamplingRate(RtxContext& ctx, DispatchResources frame);
-    void dispatchActivePixelMask(RtxContext& ctx, DispatchResources frame);
+    void dispatchCacheUpdatePixels(RtxContext& ctx, DispatchResources frame);
     void dispatchCompactActivePixels(RtxContext& ctx, DispatchResources frame);
     bool checkCompactActivePixelsRequirements() const;
     bool checkCompactedLaunchLimits(uint32_t maxLaunchPixels) const;
     void allocateActivePixelListBuffers(Rc<DxvkContext>& ctx, Resources::RaytracingOutput& rtOutput) const;
 
-    VkExtent3D m_activePixelMaskExtent = { 0u, 0u, 0u };
   };
 
 } // namespace dxvk
