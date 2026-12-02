@@ -86,10 +86,11 @@ namespace dxvk {
         ctx.takeScreenshot("rrSpecularGuide", compacted ? rtOutput.m_primarySpecularAlbedoDLSSRR.image : rtOutput.m_primarySpecularAlbedo.image(Resources::AccessType::Read));
         ctx.takeScreenshot("rrNormalGuide", rtOutput.m_primaryWorldShadingNormalDLSSRR.image(Resources::AccessType::Read));
         ctx.takeScreenshot("rrDepthGuide", rtOutput.m_primaryDepthDLSSRR.image(Resources::AccessType::Read));
-        const auto& motion = (rtOutput.m_raytraceArgs.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD)
-          ? rtOutput.m_rayReconstructionPrimaryMotion
-          : rtOutput.m_primaryScreenSpaceMotionVector;
+        const bool optical = (rtOutput.m_raytraceArgs.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0;
+        const auto& motion = optical ? rtOutput.m_rayReconstructionPrimaryMotion : rtOutput.m_primaryScreenSpaceMotionVector;
         ctx.takeScreenshot("rrMotionGuide", motion.image);
+        ctx.takeScreenshot("rrDisocclusionMask", DxvkRayReconstruction::disocclusionGuide(
+          DxvkRayReconstruction::DispatchResources(rtOutput), optical).image);
         ctx.takeScreenshot("rrSpecularMotionGuide", rtOutput.m_rayReconstructionSpecularMotion.image);
         ctx.takeScreenshot("rrRoughnessGuide", rtOutput.m_primaryPerceptualRoughness.image);
         ctx.takeScreenshot("primaryResolvedDepth", rtOutput.m_primaryDepth.image);

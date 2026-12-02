@@ -279,9 +279,7 @@ namespace dxvk {
       buffers.pSpecularAlbedo = &specularAlbedoGuide;
       buffers.pNormals = &primaryWorldShadingNormalDLSSRR.resource(Resources::AccessType::Read);
       buffers.pSpecularMotion = &reflectionMotion;
-      buffers.pDisocclusionMask = (enableDisocclusionMaskBlur() || resolveOpticalGuides)
-        ? &primaryDisocclusionMaskForRR.resource(Resources::AccessType::Read)
-        : &primaryDisocclusionThresholdMix;
+      buffers.pDisocclusionMask = &disocclusionGuide(resources, resolveOpticalGuides);
 
       // The same selected resources drive NGX evaluation, synchronization and lifetime tracking.
       const Resources::Resource* const pInputs[] = {

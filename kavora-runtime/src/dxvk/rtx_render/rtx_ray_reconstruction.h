@@ -51,6 +51,12 @@ namespace dxvk {
       &RaytracingFrame::m_rayReconstructionPrimaryMotion,
       &RaytracingFrame::m_primaryDisocclusionMaskForRR>;
 
+    static const Resources::Resource& disocclusionGuide(const DispatchResources& resources, bool useOpticalGuides) {
+      if (enableDisocclusionMaskBlur() || useOpticalGuides)
+        return resources.get<&RaytracingFrame::m_primaryDisocclusionMaskForRR>().resource(Resources::AccessType::Read);
+      return resources.get<&RaytracingFrame::m_primaryDisocclusionThresholdMix>();
+    }
+
     struct DispatchConstants {
       VkExtent3D compositeOutputExtent;
       uint32_t enableRaytracedRenderTarget;
