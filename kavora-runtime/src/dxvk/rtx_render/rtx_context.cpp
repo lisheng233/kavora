@@ -1093,7 +1093,9 @@ namespace dxvk {
     constants.pstrNormalDetailThreshold = RtxOptions::pstrNormalDetailThreshold();
     constants.enableDirectLighting = RtxOptions::enableDirectLighting();
     constants.enableStochasticAlphaBlend = m_common->metaComposite().enableStochasticAlphaBlend();
-    constants.enableSeparateUnorderedApproximations = RtxOptions::enableSeparateUnorderedApproximations() && getResourceManager().getTLAS(Tlas::Unordered).accelStructure != nullptr;
+    const Tlas& unorderedTlas = getResourceManager().getTLAS(Tlas::Unordered);
+    constants.enableSeparateUnorderedApproximations = RtxOptions::enableSeparateUnorderedApproximations() && unorderedTlas.accelStructure != nullptr;
+    constants.unorderedTlasInstanceCount = unorderedTlas.instanceCount;
     constants.enableDirectTranslucentShadows = RtxOptions::enableDirectTranslucentShadows();
     constants.enableDirectAlphaBlendShadows = RtxOptions::enableDirectAlphaBlendShadows();
     constants.enableIndirectTranslucentShadows = RtxOptions::enableIndirectTranslucentShadows();

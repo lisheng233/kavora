@@ -1074,6 +1074,7 @@ struct Tlas {
   };
 
   VkBuildAccelerationStructureFlagsKHR flags = 0;
+  uint32_t instanceCount = 0;
   Rc<DxvkAccelStructure> accelStructure = nullptr;
   Rc<DxvkAccelStructure> previousAccelStructure = nullptr;
 };

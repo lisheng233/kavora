@@ -139,7 +139,7 @@ float resolveVertexUnorderedParticles<
 
   const bool separateUnorderedApproximations = packedFlagGet(resolveMode, resolveModeSeparateUnorderedApproximations);
 
-  if (!separateUnorderedApproximations)
+  if (!separateUnorderedApproximations || cb.unorderedTlasInstanceCount == 0)
   {
     numInteractions = 0;
     return 1.0f;
@@ -483,14 +483,15 @@ void resolveVertexUnordered<
   inout int surfaceIndex,
   uint mediumState = SURFACE_INDEX_INVALID)
 {
-  // Early out if approximations are not desired to be separated out
-
   const bool separateUnorderedApproximations = packedFlagGet(resolveMode, resolveModeSeparateUnorderedApproximations);
-
+  numInteractions = 0;
   if (!separateUnorderedApproximations)
   {
     surfaceIndex = -1;
-    numInteractions = 0;
+    return;
+  }
+  if (cb.unorderedTlasInstanceCount == 0)
+  {
     return;
   }
 
@@ -515,9 +516,6 @@ void resolveVertexUnordered<
     rayDesc.TMax = ray.tMax;
     rayQuery.TraceRayInline(unorderedTLAS, RAY_FLAGS, rayMask, rayDesc);
   }
-
-  // Note: The number of actual relevant hits along the unordered traversal.
-  numInteractions = 0;
 
   float3 alphaColorSum = 0..xxx;
   float alphaWeightSum = 0.0f;

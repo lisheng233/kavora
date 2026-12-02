@@ -208,8 +208,8 @@ struct RaytraceArgs {
   // ------------------------- Structs above this line, non structs below this line -----------------------------------
 
   uint frameIdx;
-  // Explicit padding keeps the scalar shader layout aligned at debugKnob.
-  uint frameAlignmentPadding;
+  // Includes instance slots reserved for GPU point instancing.
+  uint unorderedTlasInstanceCount;
   uint16_t lightCount;
   uint16_t risTotalSampleCount;
   uint16_t lightSamplingPadding;

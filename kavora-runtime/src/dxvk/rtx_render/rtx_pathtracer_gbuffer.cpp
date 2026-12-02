@@ -914,7 +914,8 @@ namespace dxvk {
       usePipelineDefaultFeatureVariant);
     const bool deferUnorderedDecals =
       args.enableSeparateUnorderedApproximations &&
-      args.enableDecalMaterialBlending;
+      args.enableDecalMaterialBlending &&
+      (args.unorderedTlasInstanceCount != 0 || debugViewEnabled);
     const uint32_t decalPrepareVariantKey = getGbufferDecalPrepareVariantKey(
       debugViewEnabled,
       args.enableObjectPicking);
