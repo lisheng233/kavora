@@ -262,7 +262,8 @@ public CloudRayGrid createCloudViewGrid(CloudArgs args, float2 interval, float3 
 
 public interface ICloudViewIntegral
 {
-  [mutating] void add<let Column : bool>(CloudArgs args, float3 position, float sigma, float begin, float end);
+  [mutating] void add<let Column : bool>(CloudArgs args, float3 origin, float3 direction, float distance,
+    float sigma, float2 interval);
   bool opaque();
 };
 
@@ -344,7 +345,7 @@ void marchCloudGrid<Integral : ICloudViewIntegral, let Column : bool>(CloudArgs 
     if (mass > 0)
     {
       const float distance = bounds.x + span * (Column ? moment / mass : offset);
-      integral.add<Column>(args, origin + direction * distance, extinction * mass, begin, end);
+      integral.add<Column>(args, origin, direction, distance, extinction * mass, float2(begin, end));
       if (integral.opaque())
       {
         return;
@@ -382,9 +383,10 @@ struct CloudViewTransmission : ICloudViewIntegral
 {
   float value;
 
-  [mutating] void add<let Column : bool>(CloudArgs args, float3 position, float sigma, float begin, float end)
+  [mutating] void add<let Column : bool>(CloudArgs args, float3 origin, float3 direction, float distance,
+    float sigma, float2 interval)
   {
-    value *= exp(-sigma * (end - begin));
+    value *= exp(-sigma * (interval.y - interval.x));
   }
 
   bool opaque()

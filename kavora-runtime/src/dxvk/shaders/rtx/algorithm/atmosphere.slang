@@ -770,7 +770,8 @@ public AtmosphereSegment integrateAtmosphereWithHaze<Haze : IAtmosphereHaze, let
         continue;
       }
       depth = clamp(distanceScale * cloud.moments.x / cloud.moments.y, nearestStart, end);
-      clouds = { cloud.scatteredRadiance(args.clouds), cloud.transmission.xxx, float3(cloud.moments, float(layer) * cloud.moments.y) };
+      clouds = { cloud.scatteredRadiance(args.clouds, ray.origin, ray.direction), cloud.transmission.xxx,
+        float3(cloud.moments, float(layer) * cloud.moments.y) };
     }
     FogScatterSample fog;
     const AtmosphereSegment interval = haze.range(args, ray, previous, depth, airTables, fog);

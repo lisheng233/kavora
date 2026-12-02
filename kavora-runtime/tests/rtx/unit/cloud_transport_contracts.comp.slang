@@ -96,11 +96,12 @@ void forwardScatterSampling(uint index : SV_DispatchThreadID)
   for (uint i = 0; i < 12; ++i)
   {
     const float collision = transmission * (1.0f - exp(-delta));
-    const float beam = exp(-3.0f) * delta / collision;
-    selectCloudSource(sample, u, float3(beam, 1, 0), collision, lerp(collision, delta, alpha), false);
+    selectCloudSource(sample, u, float(i) * delta, collision, lerp(collision, delta, alpha), false);
     transmission *= exp(-delta);
   }
-  Results[index] = float4(sample.position.xy * (sample.mass * sample.signedWeight), 0, 0);
+  const float selectedCollision = exp(-sample.distance) * (1.0f - exp(-delta));
+  const float beam = exp(-3.0f) * delta / selectedCollision;
+  Results[index] = float4(float2(beam, 1.0f) * (sample.mass * sample.signedWeight), 0, 0);
 }
 
 [shader("compute")]
@@ -129,9 +130,10 @@ struct CloudOpacityProbe : ICloudViewIntegral
 {
   float2 moments;
 
-  [mutating] void add<let Column : bool>(CloudArgs args, float3 position, float sigma, float begin, float end)
+  [mutating] void add<let Column : bool>(CloudArgs args, float3 origin, float3 direction, float distance,
+    float sigma, float2 interval)
   {
-    moments = composeCloudMoments(moments, cloudCellMoments(sigma, begin, end - begin, cloudMaxViewDistance(args)));
+    moments = composeCloudMoments(moments, cloudCellMoments(sigma, interval.x, interval.y - interval.x, cloudMaxViewDistance(args)));
   }
 
   bool opaque() { return 1.0f - moments.y < kOpaqueCloudTransmittance; }

@@ -44,13 +44,13 @@ public float2 cloudCellMoments(float extinction, float begin, float length, floa
 
 public struct CloudSourceSample
 {
-  public float3 position;
+  public float distance;
   public float mass;
   // The sign selects the detailed or far-field incident-radiance evaluation.
   public float signedWeight;
 };
 
-public void selectCloudSource(inout CloudSourceSample sample, inout float u, float3 position,
+public void selectCloudSource(inout CloudSourceSample sample, inout float u, float distance,
   float opticalWeight, float proposal, bool column)
 {
   if (proposal <= 0.0f)
@@ -65,7 +65,7 @@ public void selectCloudSource(inout CloudSourceSample sample, inout float u, flo
   if (threshold < proposal || previous == 0.0f)
   {
     u = min(threshold / proposal, 0.99999994f);
-    sample.position = position;
+    sample.distance = distance;
     sample.signedWeight = (column ? -opticalWeight : opticalWeight) / proposal;
   }
   else
@@ -135,7 +135,7 @@ public struct CloudViewTransfer<let CanSampleScattering : bool> : ICloudViewInte
     return cloudIncidentRadiance(args, position, layer, ambient, weather, base, detail, lighting, phase, column);
   }
 
-  public float3 scatteredRadiance(CloudArgs args)
+  public float3 scatteredRadiance(CloudArgs args, float3 origin, float3 direction)
   {
     if (!CanSampleScattering || !sampleScattering)
     {
@@ -148,17 +148,19 @@ public struct CloudViewTransfer<let CanSampleScattering : bool> : ICloudViewInte
       const CloudSourceSample source = i == 0 ? source0 : i == 1 ? source1 : i == 2 ? source2 : source3;
       if (source.mass > 0.0f)
       {
-        result += (source.mass * abs(source.signedWeight)) * incident(args, source.position, source.signedWeight < 0.0f);
+        const float3 position = origin + direction * source.distance;
+        result += (source.mass * abs(source.signedWeight)) * incident(args, position, source.signedWeight < 0.0f);
       }
     }
     return args.albedo * result;
   }
 
-  [mutating] public void add<let Column : bool>(CloudArgs args, float3 position, float sigma, float begin, float end)
+  [mutating] public void add<let Column : bool>(CloudArgs args, float3 origin, float3 direction, float distance,
+    float sigma, float2 cellInterval)
   {
-    const float span = end - begin;
+    const float span = cellInterval.y - cellInterval.x;
     const float stepTransmission = exp(-sigma * span);
-    const float2 cell = cloudCellMoments(sigma, begin, span, cloudMaxViewDistance(args));
+    const float2 cell = cloudCellMoments(sigma, cellInterval.x, span, cloudMaxViewDistance(args));
     const float weight = transmission * cell.y;
     if (CanSampleScattering && sampleScattering)
     {
@@ -167,19 +169,19 @@ public struct CloudViewTransfer<let CanSampleScattering : bool> : ICloudViewInte
       // Retain the collision-weight proposal for diffuse light. Both proposals
       // use the original camera integral weight when evaluating the selected cell.
       const float proposal = lerp(weight, sigma * span, beamFraction);
-      const float distanceFraction = saturate((begin - interval.x) * interval.y);
+      const float distanceFraction = saturate((cellInterval.x - interval.x) * interval.y);
       const float stratum = lerp(moments.y, distanceFraction, beamFraction);
       switch (min(uint(4.0f * stratum), 3u))
       {
-        case 0: selectCloudSource(source0, quantile.x, position, weight, proposal, Column); break;
-        case 1: selectCloudSource(source1, quantile.y, position, weight, proposal, Column); break;
-        case 2: selectCloudSource(source2, quantile.z, position, weight, proposal, Column); break;
-        default: selectCloudSource(source3, quantile.w, position, weight, proposal, Column); break;
+        case 0: selectCloudSource(source0, quantile.x, distance, weight, proposal, Column); break;
+        case 1: selectCloudSource(source1, quantile.y, distance, weight, proposal, Column); break;
+        case 2: selectCloudSource(source2, quantile.z, distance, weight, proposal, Column); break;
+        default: selectCloudSource(source3, quantile.w, distance, weight, proposal, Column); break;
       }
     }
     else
     {
-      radiance += transmission * (args.albedo * cell.y) * incident(args, position, Column);
+      radiance += transmission * (args.albedo * cell.y) * incident(args, origin + direction * distance, Column);
     }
     transmission *= stepTransmission;
     moments = composeCloudMoments(moments, cell);
