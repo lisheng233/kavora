@@ -3,8 +3,22 @@
 
 #include "rtx/utility/noise.slangh"
 
-float cloudScatteringQuantile(uint2 pixel, uint frame)
+enum SceneAtmosphereConsumer
 {
-  RNG rng = createRNGStream(pixel, frame, RNGStream::CloudScattering);
+  Transport,
+  OpticalCamera,
+  IndirectQuery,
+};
+
+struct CloudScatteringKey
+{
+  uint2 pixel;
+  // Indirect paths start at bounce one. Zero leaves their source integral dense.
+  uint bounce;
+};
+
+float cloudScatteringQuantile(uint2 pixel, uint frame, uint bounce = 0)
+{
+  RNG rng = createRNGStream(pixel, frame, RNGStream::CloudScattering, bounce);
   return getNextBlueNoiseQuantile(rng);
 }

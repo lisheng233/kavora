@@ -22,6 +22,7 @@
 #pragma once
 
 import "rtx/algorithm/atmosphere.slang";
+#include "rtx/algorithm/cloud_camera_samples.slangh"
 #include "rtx/algorithm/material_medium.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
 #include "rtx/algorithm/scene_air.slangh"
@@ -84,9 +85,10 @@ AtmosphereSegment primaryCameraTransfer(uint2 pixel, Ray ray, uint medium, float
 #include "rtx/algorithm/water_volume.slangh"
 #endif
 
-float3 resolveAtmosphere(float3 origin, float3 direction, float distance, uint volumeHint,
+float3 resolveAtmosphere<let Consumer : SceneAtmosphereConsumer = SceneAtmosphereConsumer::Transport>(
+  float3 origin, float3 direction, float distance, uint volumeHint,
   inout float3 attenuation, inout float3 radiance, uint mediumState = SURFACE_INDEX_INVALID,
-  float cloudAngularFootprint = 0, SkyPixelFootprint sky = {})
+  float cloudAngularFootprint = 0, SkyPixelFootprint sky = {}, CloudScatteringKey cloudSample = {})
 {
   if (mediumState != SURFACE_INDEX_INVALID)
   {
@@ -126,10 +128,12 @@ float3 resolveAtmosphere(float3 origin, float3 direction, float distance, uint v
     data.fogScatterWeight, attenuation, data.packedFogIncident, false);
 #else
 #if defined(RESOLVER_PRECOMPUTED_PRIMARY_ATMOSPHERE) && GBUFFER_FEATURE_DLSSRR
-  const AtmosphereSegment segment = resolveSceneAtmosphere<true>(origin, direction, distance, volumeHint,
-    cloudAngularFootprint, getDispatchRaysIndex().xy);
+  const CloudScatteringKey cameraSample = { getDispatchRaysIndex().xy, 0 };
+  const AtmosphereSegment segment = resolveSceneAtmosphere<SceneAtmosphereConsumer::OpticalCamera>(
+    origin, direction, distance, volumeHint, cloudAngularFootprint, cameraSample);
 #else
-  const AtmosphereSegment segment = resolveSceneAtmosphere(origin, direction, distance, volumeHint, cloudAngularFootprint);
+  const AtmosphereSegment segment = resolveSceneAtmosphere<Consumer>(
+    origin, direction, distance, volumeHint, cloudAngularFootprint, cloudSample);
 #endif
 #endif
   radiance += attenuation * segment.radiance;

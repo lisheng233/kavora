@@ -117,10 +117,22 @@ void integratePathVertex(
   bool isStochasticAlphaBlend = false; // note: not used here
   uint8_t firstRayPortal = invalidRayPortalIndex;
 
+  static const SceneAtmosphereConsumer atmosphereConsumer = ENABLE_NRC
+    ? SceneAtmosphereConsumer::IndirectQuery : SceneAtmosphereConsumer::Transport;
+  CloudScatteringKey cloudSample = {};
+#if ENABLE_NRC
+  if (pathState.isNrcQuery)
+  {
+    // This coordinate follows the camera pixel through compaction and reordering.
+    cloudSample.pixel = pathState.pixelCoordinate;
+    cloudSample.bounce = pathState.bounceIteration;
+  }
+#endif
+
   VertexMaterialContext materialContext;
   float3 cloudMoments;
   bool includesSky;
-  resolveVertex<PathState, VertexMaterialContext, RayConeFootprint>(
+  resolveVertex<PathState, VertexMaterialContext, RayConeFootprint, atmosphereConsumer>(
     resolveMode,
     rayHitInfo, pathState,
     materialContext, RayConeFootprint(),
@@ -132,7 +144,7 @@ void integratePathVertex(
     pathState.coneSpreadAngle,
     isStochasticAlphaBlend, firstRayPortal,
     pomOpaqueSurfaceEncountered,
-    isRaytracedRenderTarget, pathState.mediumState);
+    isRaytracedRenderTarget, pathState.mediumState, cloudSample);
 
 
   if (rayInteractionHasHit(rayInteraction) && !pathState.continueResolving)

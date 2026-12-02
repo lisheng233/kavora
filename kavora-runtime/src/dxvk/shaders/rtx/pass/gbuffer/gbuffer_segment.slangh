@@ -63,7 +63,7 @@ float resolveGBufferSegment<State : IBasePayloadState, MaterialContext : IVertex
     ray, interaction, surface, surfaceInteraction, material,
     segment.attenuation, segment.emission, segment.cloudMoments, segment.includesSky, segment.decalMemory, segment.decalEmission,
     spreadAngle, stochasticAlpha, firstRayPortal, pomOpaqueSurfaceEncountered,
-    raytracedRenderTarget, medium, false, StochasticAlpha, forceFirstHit, firstPrimarySegment, evaluatePomSilhouette);
+    raytracedRenderTarget, medium, {}, false, StochasticAlpha, forceFirstHit, firstPrimarySegment, evaluatePomSilhouette);
   return unorderedTransmittance * orderedTransmittance;
 }
 

@@ -98,23 +98,24 @@ void resolveVertexSetMiss<let overrideRayInteraction : bool, T : IBasePayloadSta
 }
 
 // Finishes a miss whose atmospheric segment has not been integrated yet.
-void resolveVertexFinalMiss<let overrideRayInteraction : bool, T : IBasePayloadState>(
+void resolveVertexFinalMiss<let overrideRayInteraction : bool, T : IBasePayloadState, let Consumer : SceneAtmosphereConsumer>(
   inout T resolveVertexState,
   inout RayInteraction rayInteraction,
   inout vec3 radianceAttenuation,
   inout vec3 emissiveRadiance,
   inout float3 cloudMoments,
-  float alreadyAttenuatedDistance = 0.0f,
-  uint mediumState = SURFACE_INDEX_INVALID)
+  float alreadyAttenuatedDistance,
+  uint mediumState,
+  CloudScatteringKey cloudSample)
 {
   resolveVertexSetMiss<overrideRayInteraction>(resolveVertexState, rayInteraction);
 
   // Account for attenuation on miss
   // Note: This is important for any effects which apply after miss, such as potential future skybox effects.
 #ifdef RESOLVER_USE_VOLUMETRIC_ATTENUATION
-  float3 tailMoments = resolveAtmosphere(resolveVertexState.origin + resolveVertexState.direction * alreadyAttenuatedDistance,
+  float3 tailMoments = resolveAtmosphere<Consumer>(resolveVertexState.origin + resolveVertexState.direction * alreadyAttenuatedDistance,
     resolveVertexState.direction, floatMax, portalSpaceToVolumeHint(resolveVertexState.portalSpace),
-    radianceAttenuation, emissiveRadiance, mediumState);
+    radianceAttenuation, emissiveRadiance, mediumState, 0, {}, cloudSample);
   tailMoments.x += tailMoments.y * alreadyAttenuatedDistance / max(cloudMaxViewDistance(cb.volumeArgs.clouds), 1e-6f);
   cloudMoments = composeCloudMoments(cloudMoments, tailMoments);
 #else
@@ -148,7 +149,8 @@ struct VertexMaterialContext : IVertexMaterialContext
 // function should return and continue attempting to resolve an interaction. If false, the Ray Interaction can then be checked
 // for a hit and hit logic can be performed.
 // Returns only the opacity transmittance of skipped approximation hits.
-float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint : ISurfaceFootprint>(
+float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint : ISurfaceFootprint,
+  let Consumer : SceneAtmosphereConsumer = SceneAtmosphereConsumer::Transport>(
   uint8_t resolveMode,
   RayHitInfo rayHitInfo, inout T resolveVertexState,
   inout M materialContext, Footprint footprint,
@@ -165,6 +167,7 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
   inout bool pomOpaqueSurfaceEncountered,
   inout bool isRaytracedRenderTarget,
   inout uint mediumState,
+  CloudScatteringKey cloudSample = {},
   // Forces enablement of ray portal resolve path regardless of global resolve mask
   // Needed for RayQuery paths for visibility rays from CHS as they don't run material specific hit groups
   // Visibility rays are expected not to start from RayPortal surfaces, and thus only RayPortal path is force enabled
@@ -254,9 +257,9 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
       includesSky = sky.valid();
     }
 #endif
-    cloudMoments = resolveAtmosphere(ray.origin, ray.direction, hasSurface ? rayHitInfo.hitDistance : floatMax,
+    cloudMoments = resolveAtmosphere<Consumer>(ray.origin, ray.direction, hasSurface ? rayHitInfo.hitDistance : floatMax,
       portalSpaceToVolumeHint(resolveVertexState.portalSpace),
-      radianceAttenuation, emissiveRadiance, mediumState, ray.spreadAngle, sky);
+      radianceAttenuation, emissiveRadiance, mediumState, ray.spreadAngle, sky, cloudSample);
   }
 #else
   radianceAttenuation *= volumeTransmittance(materialMediumExtinction(mediumState),
@@ -557,8 +560,8 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
       // If the ray mask was zeroed out, finish resolving and return this as a miss to the caller
       if (isRayMaskEmpty(resolveVertexState.rayMask))
       {
-        resolveVertexFinalMiss<true>(resolveVertexState, rayInteraction, radianceAttenuation, emissiveRadiance, cloudMoments,
-          rayInteraction.hitDistance, mediumState);
+        resolveVertexFinalMiss<true, T, Consumer>(resolveVertexState, rayInteraction, radianceAttenuation, emissiveRadiance,
+          cloudMoments, rayInteraction.hitDistance, mediumState, cloudSample);
 
         return 1.0f;
       }

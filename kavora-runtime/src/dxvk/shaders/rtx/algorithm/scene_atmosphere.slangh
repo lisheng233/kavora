@@ -91,13 +91,15 @@ bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float coneRa
   return cloudSkyMomentsFit(tail.cloudMoments, scale, begin, ray.cloudIntervals);
 }
 
-AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog : bool>(float3 origin, float3 direction,
+AtmosphereSegment resolveSceneAtmosphere<let Consumer : SceneAtmosphereConsumer, let DeferFog : bool>(float3 origin, float3 direction,
   out FogScatterSample fogScattering, out uint packedFogIncident,
   float distance, uint volumeHint, float cloudAngularFootprint = 0,
-  uint2 cameraPixel = uint2(0), SkyPixelFootprint sky = {}, SamplerState skySampler = LinearWrapSampler)
+  CloudScatteringKey cloudSample = {}, SkyPixelFootprint sky = {}, SamplerState skySampler = LinearWrapSampler)
 {
+  static const bool opticalCamera = Consumer == SceneAtmosphereConsumer::OpticalCamera;
+  static const bool canSampleCloudScattering = Consumer != SceneAtmosphereConsumer::Transport;
   const VolumeArgs volume = cb.volumeArgs;
-  const uint2 lightingPixel = CameraRadiance ? cameraPixel : getDispatchRaysIndex().xy;
+  const uint2 lightingPixel = opticalCamera ? cloudSample.pixel : getDispatchRaysIndex().xy;
   const float lightingOffset = volumeLightingSampleOffset(lightingPixel, cb.frameIdx);
   AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, origin, direction,
     distance, volumeHint, cloudAngularFootprint, lightingOffset);
@@ -114,8 +116,13 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
   const CloudRayLighting cloudLight = sceneCloudRayLighting(volume.clouds, direction, localCloud);
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
   const CloudLightingCache lighting = sceneCloudLightingCache();
-  const bool sampled = CameraRadiance && cb.enableDLSSRR && !volume.clouds.referenceViewScattering;
-  const float scatteringQuantile = sampled && localCloud ? cloudScatteringQuantile(cameraPixel, cb.frameIdx) : 0.0f;
+  const bool sampled = canSampleCloudScattering && (opticalCamera || cloudSample.bounce > 0)
+    && cb.enableDLSSRR && !volume.clouds.referenceViewScattering;
+  float scatteringQuantile = 0.0f;
+  if (sampled && localCloud)
+  {
+    scatteringQuantile = cloudScatteringQuantile(cloudSample.pixel, cb.frameIdx, cloudSample.bounce);
+  }
   const NeuralFogRadiance fog = NeuralFogRadiance(VolumeFilteredRadiance);
   typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true, false, DeferFog>;
   const float4 fogPhase = projectFogPhase(volume.volumetricFogAnisotropy, direction);
@@ -123,7 +130,7 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
   const Haze haze = Haze(fog, volume, ray, distance, air, exteriorFog);
   FogScatterEstimate estimate;
   float2 unusedGuide;
-  AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, CameraRadiance>(volume, haze,
+  AtmosphereSegment transfer = integrateAtmosphereWithHaze<Haze, canSampleCloudScattering>(volume, haze,
     CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, lighting, ray, 0, end, cloudLight, air,
     estimate, unusedGuide, sampled, scatteringQuantile);
   fogScattering = estimate.sample();
@@ -164,11 +171,12 @@ AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool, let DeferFog
   return transfer;
 }
 
-AtmosphereSegment resolveSceneAtmosphere<let CameraRadiance : bool = false>(float3 origin, float3 direction,
-  float distance, uint volumeHint, float cloudAngularFootprint = 0, uint2 cameraPixel = uint2(0))
+AtmosphereSegment resolveSceneAtmosphere<let Consumer : SceneAtmosphereConsumer = SceneAtmosphereConsumer::Transport>(
+  float3 origin, float3 direction, float distance, uint volumeHint, float cloudAngularFootprint = 0,
+  CloudScatteringKey cloudSample = {})
 {
   FogScatterSample unused;
   uint unusedIncident;
-  return resolveSceneAtmosphere<CameraRadiance, false>(origin, direction, unused, unusedIncident, distance, volumeHint,
-    cloudAngularFootprint, cameraPixel);
+  return resolveSceneAtmosphere<Consumer, false>(origin, direction, unused, unusedIncident, distance, volumeHint,
+    cloudAngularFootprint, cloudSample);
 }
