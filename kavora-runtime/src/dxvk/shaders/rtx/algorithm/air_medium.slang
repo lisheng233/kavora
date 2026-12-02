@@ -312,7 +312,7 @@ float3 outwardAirDepth(AirArgs args, AirTables tables, float height, float cosin
 }
 
 // Absolute optical-depth prefixes share the same left endpoint and tangent.
-public struct AirOpticalDepthRay
+public struct AirOpticalDepthRay<let CacheAnchors : bool = true>
 {
   public float3 start;
   public float startDistance;
@@ -321,6 +321,11 @@ public struct AirOpticalDepthRay
   public float tangentHeight;
   public float3 startDepth;
   public float3 tangentDepth;
+
+  float3 depthAtStart(AirArgs args, AirTables tables)
+  {
+    return outwardAirDepth(args, tables, startHeight, abs(startAlong) / (args.innerRadius + startHeight));
+  }
 
   public float3 prefix(AirArgs args, AirTables tables, float3 direction, float distance)
   {
@@ -336,26 +341,37 @@ public struct AirOpticalDepthRay
       const float2 shortMass = span * exp((args.lowerDepth - midpoint) / scaleHeight);
       return args.rayleighExtinction * shortMass.x + args.mieExtinction * shortMass.y;
     }
+    const float3 firstDepth = CacheAnchors ? startDepth : depthAtStart(args, tables);
     const float3 endDepth = outwardAirDepth(args, tables, endHeight, abs(endAlong) / (args.innerRadius + endHeight));
-    return max(0.0f, crossesTangent ? 2.0f * tangentDepth - startDepth - endDepth
-      : startAlong >= 0 ? startDepth - endDepth : endDepth - startDepth);
+    if (crossesTangent)
+    {
+      const float3 turnDepth = CacheAnchors ? tangentDepth : outwardAirDepth(args, tables, tangentHeight, 0);
+      return max(0.0f, 2.0f * turnDepth - firstDepth - endDepth);
+    }
+    return max(0.0f, startAlong >= 0 ? firstDepth - endDepth : endDepth - firstDepth);
   }
 };
 
-public AirOpticalDepthRay createAirOpticalDepthRay(AirArgs args, AirTables tables, float3 origin, float3 direction, float2 interval)
+public AirOpticalDepthRay<CacheAnchors> createAirOpticalDepthRay<let CacheAnchors : bool = true>(
+  AirArgs args, AirTables tables, float3 origin, float3 direction, float2 interval)
 {
-  AirOpticalDepthRay optical = {};
+  AirOpticalDepthRay<CacheAnchors> optical = {};
   optical.startDistance = interval.x;
   optical.start = airCoordinates(args, origin) + direction * (interval.x * args.worldToKilometers);
   optical.startHeight = airAltitude(args, optical.start);
   optical.startAlong = dot(optical.start, direction) + args.innerRadius * dot(args.up, direction);
-  optical.startDepth = outwardAirDepth(args, tables, optical.startHeight,
-    abs(optical.startAlong) / (args.innerRadius + optical.startHeight));
+  if (CacheAnchors)
+  {
+    optical.startDepth = optical.depthAtStart(args, tables);
+  }
   const float span = (interval.y - interval.x) * args.worldToKilometers;
   if (optical.startAlong < 0 && optical.startAlong + span > 0)
   {
     optical.tangentHeight = airAltitude(args, optical.start - optical.startAlong * direction);
-    optical.tangentDepth = outwardAirDepth(args, tables, optical.tangentHeight, 0);
+    if (CacheAnchors)
+    {
+      optical.tangentDepth = outwardAirDepth(args, tables, optical.tangentHeight, 0);
+    }
   }
   return optical;
 }
@@ -364,6 +380,7 @@ public float3 airTransmittance(AirArgs args, AirTables tables, float3 origin, fl
 {
   const float end = min(interval.y, distance);
   if (end <= interval.x) return 1;
-  const AirOpticalDepthRay column = createAirOpticalDepthRay(args, tables, origin, direction, float2(interval.x, end));
+  // A single prefix can defer both anchor lookups until it needs their depths.
+  let column = createAirOpticalDepthRay<false>(args, tables, origin, direction, float2(interval.x, end));
   return exp(-column.prefix(args, tables, direction, end));
 }
