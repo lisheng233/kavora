@@ -99,33 +99,84 @@ public float revelationLowDensity(RevelationField field, float3 rayPos, float he
   return density * lerp(0.1, 1.0, heightFade);
 }
 
+float3 highCloudTypes(float3 weather, float coverage)
+{
+  // Cirrus, cirrostratus and cirrocumulus are all enabled in Revelation.
+  float3 types = saturate(weather * (1.0 + coverage) - 0.5);
+  types.z *= 2.0;
+  return types * types * types;
+}
+
+float2 highCloudCurl(Sampler2DArray<float4> map, float2 rayPos)
+{
+  // The high curl occupies the low weather map's BA channels with a repeat border.
+  const float2 uv = (frac(rayPos / 24000.0) * 512.0 + 1.0) / 1024.0;
+  return map.SampleLevel(float3(uv, 0), 0).ba;
+}
+
+struct HighCloudShape
+{
+  float3 fine;
+  float3 coarse;
+
+  static HighCloudShape sample(Sampler2DArray<float4> map, float2 local, float2 lookupOrigin, float localCoverage, float2 curl, float footprint)
+  {
+    // Rotation is linear. Its world-origin translation was reduced in double precision.
+    const float2 uv = revelationRotate(local * 0.001 + curl) * 0.05 + lookupOrigin - localCoverage * 0.1;
+    const float lod = min(5.0, log2(max(1.0, footprint * (2048.0 / 20000.0))));
+    return { map.SampleLevel(float3(uv * 2.0, 1), lod).xyz,
+      map.SampleLevel(float3(uv, 1), max(0.0, lod - 1.0)).xyz };
+  }
+
+  float density(float4 weather, float3 types)
+  {
+    const float3 shapes = lerp(fine * fine, coarse, weather.xyz);
+    return saturate(dot(shapes, types) * (weather.w * weather.w * 8.0));
+  }
+};
+
 public float revelationHighDensity(RevelationField field, float2 local, float2 mapOrigin,
   float2 lookupOrigin, float coverage, float footprint = 0)
 {
   const float2 rayPos = local + mapOrigin;
-  const float4 cloudMap = field.map.SampleLevel(float3(rayPos / 786000.0, 2), 1);
-  const float localCoverage = cloudMap.w;
-  if (localCoverage < kCloudDensityEpsilon)
-  {
-    return 0;
-  }
-  // Cirrus, cirrostratus and cirrocumulus are all enabled in Revelation.
-  float3 types = saturate(cloudMap.xyz * (1.0 + coverage) - 0.5);
-  types.z *= 2.0;
-  types = types * types * types;
-  if (dot(types, float3(1)) < 1e-6)
-  {
-    return 0;
-  }
+  const float4 weather = field.map.SampleLevel(float3(rayPos / 786000.0, 2), 1);
+  if (weather.w < kCloudDensityEpsilon) return 0;
+  const float3 types = highCloudTypes(weather.xyz, coverage);
+  if (dot(types, float3(1)) < 1e-6) return 0;
+  const float2 curl = highCloudCurl(field.map, rayPos);
+  return HighCloudShape.sample(field.map, local, lookupOrigin, weather.w, curl, footprint).density(weather, types);
+}
 
-  // The high curl occupies the low weather map's BA channels with a repeat border.
-  const float2 curlUv = (frac(rayPos / 24000.0) * 512.0 + 1.0) / 1024.0;
-  const float2 curl = field.map.SampleLevel(float3(curlUv, 0), 0).ba;
-  // Rotation is linear. Reduce its translation in double precision at the
-  // world origin before evaluating the time-dependent repeating lookup.
-  const float2 uv = revelationRotate(local * 0.001 + curl) * 0.05 + lookupOrigin - localCoverage * 0.1;
-  const float shapeLod = min(5.0, log2(max(1.0, footprint * (2048.0 / 20000.0))));
-  float3 shapes = field.map.SampleLevel(float3(uv * 2.0, 1), shapeLod).xyz;
-  shapes = lerp(shapes * shapes, field.map.SampleLevel(float3(uv, 1), max(0.0, shapeLod - 1.0)).xyz, cloudMap.xyz);
-  return saturate(dot(shapes, types) * (localCoverage * localCoverage * 8.0));
+// Both Gauss nodes issue each stage before either consumes its results.
+[ForceInline]
+public float2 revelationHighDensityPair(Sampler2DArray<float4> map, float2 local[2], float2 mapOrigin,
+  float2 lookupOrigin, float coverage, float2 footprint, bool2 supported)
+{
+  float4 weather[2];
+  [ForceUnroll]
+  for (int i = 0; i < 2; ++i)
+  {
+    weather[i] = 0;
+    if (supported[i]) weather[i] = map.SampleLevel(float3((local[i] + mapOrigin) / 786000.0, 2), 1);
+  }
+  float3 types[2];
+  float2 curl[2];
+  bool2 active;
+  [ForceUnroll]
+  for (int i = 0; i < 2; ++i)
+  {
+    types[i] = highCloudTypes(weather[i].xyz, coverage);
+    active[i] = weather[i].w >= kCloudDensityEpsilon && dot(types[i], float3(1)) >= 1e-6;
+    curl[i] = 0;
+    if (active[i]) curl[i] = highCloudCurl(map, local[i] + mapOrigin);
+  }
+  if (!any(active)) return 0;
+  HighCloudShape shape[2];
+  [ForceUnroll]
+  for (int i = 0; i < 2; ++i)
+  {
+    shape[i] = {};
+    if (active[i]) shape[i] = HighCloudShape.sample(map, local[i], lookupOrigin, weather[i].w, curl[i], footprint[i]);
+  }
+  return float2(shape[0].density(weather[0], types[0]), shape[1].density(weather[1], types[1]));
 }

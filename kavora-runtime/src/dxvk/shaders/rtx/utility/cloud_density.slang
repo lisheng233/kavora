@@ -136,6 +136,25 @@ public float cloudDensity(CloudDensityArgs args, float3 position, Sampler2DArray
     args.coverage, args.wetness, useCurl, footprint * inverseScale);
 }
 
+[ForceInline]
+public float2 highCloudDensityPair(CloudDensityArgs args, float3 origin, float3 direction, float2 distances,
+  float2 footprints, Sampler2DArray<float4> weather)
+{
+  const float inverseScale = 1000.0f / args.shapeScale;
+  float2 local[2];
+  bool2 supported;
+  [ForceUnroll]
+  for (int i = 0; i < 2; ++i)
+  {
+    const float3 position = origin + direction * distances[i];
+    const float altitude = cloudAltitude(args, position);
+    supported[i] = altitude >= args.highBaseHeight && altitude <= args.highBaseHeight + args.highThickness;
+    local[i] = (args.up.z > 0.5f ? position.xy : position.xz) * inverseScale;
+  }
+  return revelationHighDensityPair(weather, local, args.highMapOrigin, args.highLookupOrigin,
+    args.highCoverage, footprints * inverseScale, supported);
+}
+
 public float cloudDensityFeature(CloudDensityArgs args, float3 position, uint layer, uint level, float meterToWorld,
   Sampler2DArray<float4> weather, Sampler3D<float4> base, Sampler3D<float4> detail)
 {

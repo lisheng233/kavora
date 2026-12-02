@@ -355,6 +355,24 @@ def cloud_textures(device, dump=None):
     return textures
 
 
+def check_high_density_pairs(probe, textures):
+    rng = np.random.default_rng(3901)
+    count = 4096
+    rays = rng.uniform([-90000, 5200, -28000, 0], [90000, 7000, 28000, 6000], (count, 4))
+    azimuth = rng.uniform(0, 2 * np.pi, count)
+    rise = rng.uniform(-.09, .09, count)
+    planar = np.sqrt(1 - rise * rise)
+    chords = np.column_stack((planar * np.cos(azimuth), rise, planar * np.sin(azimuth), rng.uniform(16, 48000, count)))
+    for up, axes in (([0, 1, 0], [0, 1, 2, 3]), ([0, 0, 1], [0, 2, 1, 3])):
+        args = cloud_parameters(up=up, highCoverage=.55, highMapOrigin=[51428, 663955],
+                                highLookupOrigin=[.03, -.17], viewAngularFootprint=.002)
+        result = probe.run("highDensityPair", rays[:, axes], chords[:, axes], args, textures)[:, 0]
+        occupied = result[:, 2:] > 0
+        assert np.any(occupied.all(axis=1)) and np.any(occupied.sum(axis=1) == 1) and np.any(~occupied.any(axis=1))
+        np.testing.assert_allclose(result[:, :2], result[:, 2:], rtol=3e-5, atol=2e-6)
+    print("PASS paired high-cloud Gauss nodes match scalar Revelation density for both up axes")
+
+
 def check_high_column_transmission(probe, textures):
     positions = [(x, z) for x in (-6144.0, -2048.0, 2048.0, 6144.0)
                  for z in (-6144.0, -2048.0, 2048.0, 6144.0)]
@@ -497,6 +515,7 @@ def main():
     uniform = uniform_cloud_textures(device)
     check_distant_storm_horizon(probe, uniform)
     check_distant_cloud_sequence(probe, textures)
+    check_high_density_pairs(probe, textures)
     check_high_column_transmission(probe, textures)
 
 

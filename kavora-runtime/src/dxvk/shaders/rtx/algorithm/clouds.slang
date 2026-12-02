@@ -328,19 +328,39 @@ void marchCloudGrid<Integral : ICloudViewIntegral, let Column : bool>(CloudArgs 
     // clipped ranges keeps separate prefix queries consistent.
     float mass = 0;
     float moment = 0;
-    [unroll]
-    for (uint i = 0; i < (Column ? 4u : 1u); ++i)
+    const float4 nodes = float4(0.069431844f, 0.330009478f, 0.669990522f, 0.930568156f);
+    const float4 weights = float4(0.173927423f, 0.326072577f, 0.326072577f, 0.173927423f);
+    if (Column && layer == 1)
     {
-      const float4 nodes = float4(0.069431844f, 0.330009478f, 0.669990522f, 0.930568156f);
-      const float4 weights = float4(0.173927423f, 0.326072577f, 0.326072577f, 0.173927423f);
-      const float fraction = Column ? nodes[i] : offset;
-      const float weight = Column ? weights[i] : 1.0f;
-      const float distance = bounds.x + fraction * span;
-      const float cone = angularFootprint * distance;
-      const float footprint = max(cone, 0.5f * weight * span * (layer == 0 ? 1.0f : horizontal));
-      const float weighted = weight * cloudDensity(density, origin + direction * distance, weather, base, detail, layer, true, footprint);
-      mass += weighted;
-      moment += weighted * fraction;
+      [loop]
+      for (uint pair = 0; pair < 2; ++pair)
+      {
+        const float2 fractions = pair == 0 ? nodes.xy : nodes.zw;
+        const float2 w = pair == 0 ? weights.xy : weights.zw;
+        const float2 distances = bounds.x + fractions * span;
+        const float2 footprints = max(angularFootprint * distances, 0.5f * w * span * horizontal);
+        const float2 weighted = w * highCloudDensityPair(density, origin, direction, distances, footprints, weather);
+        mass += weighted.x;
+        moment += weighted.x * fractions.x;
+        mass += weighted.y;
+        moment += weighted.y * fractions.y;
+      }
+    }
+    else
+    {
+      [unroll]
+      for (uint i = 0; i < (Column ? 4u : 1u); ++i)
+      {
+        const float fraction = Column ? nodes[i] : offset;
+        const float weight = Column ? weights[i] : 1.0f;
+        const float distance = bounds.x + fraction * span;
+        const float cone = angularFootprint * distance;
+        const float footprint = max(cone, 0.5f * weight * span * (layer == 0 ? 1.0f : horizontal));
+        const float weighted = weight * cloudDensity(density, origin + direction * distance, weather, base, detail,
+          Column ? 0u : layer, true, footprint);
+        mass += weighted;
+        moment += weighted * fraction;
+      }
     }
     if (mass > 0)
     {

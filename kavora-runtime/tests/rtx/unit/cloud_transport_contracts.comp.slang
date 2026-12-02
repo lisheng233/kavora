@@ -296,6 +296,28 @@ void shadowBeam(uint index : SV_DispatchThreadID)
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
+void highDensityPair(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count) return;
+  const float4 ray = Inputs[index];
+  const float4 chord = Directions[index];
+  const float2 nodes = (index & 1u) == 0 ? float2(0.069431844f, 0.330009478f) : float2(0.669990522f, 0.930568156f);
+  const float2 weights = (index & 1u) == 0 ? float2(0.173927423f, 0.326072577f) : float2(0.326072577f, 0.173927423f);
+  const float2 t = ray.w + nodes * chord.w;
+  const float2 footprint = max(Clouds.viewAngularFootprint * t, 0.5f * weights * chord.w * length(cross(chord.xyz, Clouds.up)));
+  const CloudDensityArgs density = cloudDensityParameters(Clouds);
+  const Sampler2DArray<float4> weather = Sampler2DArray<float4>(Weather);
+  const float2 pair = highCloudDensityPair(density, ray.xyz, chord.xyz, t, footprint, weather);
+  float2 scalar;
+  [unroll]
+  for (uint i = 0; i < 2; ++i)
+    scalar[i] = cloudDensity(density, ray.xyz + chord.xyz * t[i], weather, Sampler3D<float4>(Base),
+      Sampler3D<float4>(Detail), 1, true, footprint[i]);
+  Results[index] = float4(pair, scalar);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
 void viewTransmission(uint index : SV_DispatchThreadID)
 {
   if (index >= Count)
