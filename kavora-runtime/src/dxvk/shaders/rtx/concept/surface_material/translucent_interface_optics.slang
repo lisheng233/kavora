@@ -54,7 +54,7 @@ public struct TranslucentInterface
 
 struct RelativeTranslucentOptics
 {
-  float eta;
+  float ratio;
   float baseReflectivity;
 };
 
@@ -62,17 +62,20 @@ struct RelativeTranslucentOptics
 RelativeTranslucentOptics relativeTranslucentOptics(TranslucentSurfaceMaterialInteraction material, uint exteriorMedium,
   uint waterMediumMaterialIndex, StructuredBuffer<MemoryPolymorphicSurfaceMaterial> surfaceMaterials)
 {
-  const float exteriorIor = isWaterMedium(exteriorMedium, waterMediumMaterialIndex)
-    ? float(translucentSurfaceMaterialCreate(surfaceMaterials[exteriorMedium]).refractiveIndex) : materialIoRVacuum;
+  float exteriorIor = materialIoRVacuum;
+  if (isWaterMedium(exteriorMedium, waterMediumMaterialIndex))
+  {
+    exteriorIor = translucentSurfaceMaterialCreate(surfaceMaterials[exteriorMedium]).refractiveIndex;
+  }
   RelativeTranslucentOptics optics;
-  optics.eta = exteriorIor / material.refractiveIndex;
+  optics.ratio = exteriorIor / material.refractiveIndex;
   optics.baseReflectivity = material.baseReflectivity;
   if (exteriorIor != materialIoRVacuum)
   {
     const float vacuumRatio = (material.refractiveIndex - 1.0f) / (material.refractiveIndex + 1.0f);
     const float vacuumReflectivity = vacuumRatio * vacuumRatio;
     optics.baseReflectivity = clamp(translucentInterfaceReflectivity(
-      optics.baseReflectivity, optics.eta, vacuumReflectivity), 0.0f, 1.0f);
+      optics.baseReflectivity, optics.ratio, vacuumReflectivity), 0.0f, 1.0f);
   }
   return optics;
 }
@@ -89,7 +92,7 @@ public TranslucentInterface translucentInterface(TranslucentSurfaceMaterialInter
 
   const uint exteriorMedium = boundary.thin ? medium : boundary.exteriorMedium;
   const RelativeTranslucentOptics optics = relativeTranslucentOptics(material, exteriorMedium, waterMediumMaterialIndex, surfaceMaterials);
-  boundary.eta = translucentInterfaceEta(optics.eta, boundary.exiting);
+  boundary.eta = translucentInterfaceEta(optics.ratio, boundary.exiting);
   boundary.baseReflectivity = optics.baseReflectivity;
   return boundary;
 }
