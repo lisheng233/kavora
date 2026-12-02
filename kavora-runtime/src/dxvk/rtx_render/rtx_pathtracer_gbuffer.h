@@ -34,13 +34,14 @@ namespace dxvk {
     RTX_OPTION_FLAG("rtx.gbuffer", bool, skipSERReorder, false, RtxOptionFlags::NoSave,
       "Diagnostic only. Skips G-buffer HitObject reordering without changing the ray tracing pipeline.");
     RTX_OPTION_FLAG("rtx.gbuffer", bool, logDispatch, false, RtxOptionFlags::NoSave,
-      "Logs selected G-buffer shaders, dispatch dimensions and ray settings when they change.");
+      "Logs G-buffer shaders, dispatch dimensions and ray settings on change, and actual continuation counts on frame capture.");
 
     explicit DxvkPathtracerGbuffer(DxvkDevice* device);
     ~DxvkPathtracerGbuffer() = default;
 
     void prewarmShaders(DxvkPipelineManager& pipelineManager) const;
     void dispatchPrimaryTraversal(class RtxContext* ctx, const VkExtent3D& rayDims, const VolumeArgs& volume);
+    void logPsrDispatchWidths(RtxContext* ctx, VkExtent3D extent, const RaytraceArgs& args) const;
     // Primary intersections are available until the G-buffer runs.
     const Rc<DxvkBuffer>& getPrimaryIntersectionStorage() const { return m_pathStorage; }
     bool waterOpticsHistoryValid(uint32_t frame) const { return m_waterOpticsFrame + 1 == frame; }

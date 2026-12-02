@@ -133,6 +133,9 @@ namespace dxvk {
   }
 
   __forceinline void RtxFramePipeline::captureReconstruction(RtxContext& ctx, const FrameResources& rtOutput, RtxFrameCapture capture) {
+    if (capture.screenImage && DxvkPathtracerGbuffer::logDispatch()) {
+      ctx.m_common->metaPathtracerGbuffer().logPsrDispatchWidths(&ctx, rtOutput.m_compositeOutputExtent, rtOutput.m_raytraceArgs);
+    }
     if (capture.capturesDebugImages()) {
       ctx.takeScreenshot("rtxImagePostUpscaling", rtOutput.m_finalOutput.resource(Resources::AccessType::Read).image);
       if (ctx.m_currentUpscaler == RtxContext::InternalUpscaler::DLSS_RR) {

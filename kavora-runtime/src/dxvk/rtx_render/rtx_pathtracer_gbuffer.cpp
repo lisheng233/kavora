@@ -26,6 +26,7 @@
 #include "dxvk_device.h"
 #include "rtx_shader_manager.h"
 #include "rtx_options.h"
+#include "rtx_asset_exporter.h"
 #include "rtx_composite.h"
 #include "rtx_debug_view.h"
 #include "rtx_neural_radiance_cache.h"
@@ -635,6 +636,31 @@ namespace dxvk {
     uint32_t firstKeys() const { return commandCount * GBUFFER_PSR_COMMAND_WORDS; }
   };
 
+  void DxvkPathtracerGbuffer::logPsrDispatchWidths(RtxContext* ctx, VkExtent3D extent, const RaytraceArgs& args) const {
+    if (!(args.enablePSRR || args.enablePSTR || args.enableRaytracedRenderTarget) || m_pathQueues == nullptr)
+      return;
+    const GbufferQueueLayout queues(device(), extent, args);
+    const uint32_t bands = util::ceilDivide(extent.height, queues.bandHeight);
+    const VkDeviceSize bytes = VkDeviceSize(queues.commandCount) * sizeof(VkTraceRaysIndirectCommandKHR);
+    ctx->getCommonObjects()->metaExporter().copyBufferFromGPU(ctx, DxvkBufferSlice(m_pathQueues, 0, bytes),
+      [frame = args.frameIdx, bands, depths = queues.commandsPerBand](Rc<DxvkBuffer> buffer) {
+        const auto* commands = static_cast<const VkTraceRaysIndirectCommandKHR*>(buffer->mapPtr(0));
+        for (uint32_t lobe = 0; lobe < 2; ++lobe) {
+          for (uint32_t depth = 0; depth < depths; ++depth) {
+            uint64_t paths = 0;
+            uint32_t activeBands = 0;
+            for (uint32_t band = 0; band < bands; ++band) {
+              const auto width = commands[(lobe * bands + band) * depths + depth].width;
+              paths += width;
+              activeBands += width != 0;
+            }
+            Logger::info(str::format("PSR continuations: frame=", frame, " transmission=", lobe,
+              " afterBounce=", depth + 1, " paths=", paths, " activeBands=", activeBands, "/", bands));
+          }
+        }
+      });
+  }
+
   void DxvkPathtracerGbuffer::dispatchPrimaryTraversal(
     RtxContext* ctx, const VkExtent3D& rayDims, const VolumeArgs& volume) {
     ctx->setFramePassStage(RtxFramePassStage::GBufferPrimaryRays);
@@ -659,9 +685,9 @@ namespace dxvk {
     info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_TRANSFER_BIT;
     info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
     if (indirect) {
-      info.usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+      info.usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
       info.stages |= VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
-      info.access |= VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+      info.access |= VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
     }
     buffer = device()->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
       DxvkMemoryStats::Category::RTXBuffer, name);
