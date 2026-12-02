@@ -282,11 +282,11 @@ bool resolveOpticalGuide(uint2 pixel)
 
   const bool sky = asfloat(guide.x) < 0.0f;
   const float4 material = unorm4x8ToFloat4x32(guide.w);
-  const float2 motion = ReflectionMotion[pixel];
+  const float2 motion = sky && guide.z == kOpticalSkyTransmission ? InMotionVector[pixel] : ReflectionMotion[pixel];
   const bool rejected = motion.x < -float(cb.camera.resolution.x);
   InDepth[pixel] = asfloat(guide.y);
   InNormalsDLSSRR[pixel] = float4(sky ? float3(0.0f) : snorm2x16ToSphereDirection(guide.z), material.w);
-  PrimaryAlbedo[pixel] = float4(material.xyz, 1.0f);
+  PrimaryAlbedo[pixel] = float4(material.xyz, sky ? 0.0f : 1.0f);
   ResolvedMotion[pixel] = motion;
   const bool sameLayer = (guide.x & kOpticalGuideSameLayerBit) != 0;
   DisocclusionMaskOutput[pixel] = rejected || !sameLayer ? 10000.0f : 0.0f;

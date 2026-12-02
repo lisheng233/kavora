@@ -53,17 +53,23 @@ bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, float weight, f
     {
       return false;
     }
-    RrReflectionGuide[pixel] = uint4(0);
   }
   else
   {
-    if (weight > 0.0f)
-    {
-      const uint packedWeight = asuint(sky ? -weight : weight) & ~kOpticalGuideSameLayerBit;
-      RrReflectionGuide[pixel] = uint4(packedWeight | uint(dominantHistory), asuint(depth),
-        sky ? 0u : sphereDirectionToSnorm2x16(normal), float4x32ToUnorm4x8(float4(albedo, roughness)));
-    }
     RayReconstructionSpecularMotion[pixel] = historyValid ? motion : float2(-2.0f * cb.camera.resolution.x, 0.0f);
+  }
+
+  if (weight > 0.0f && (sky || !transmission))
+  {
+    const uint packedWeight = asuint(sky ? -weight : weight) & ~kOpticalGuideSameLayerBit;
+    const uint normalWord = sky ? (transmission ? kOpticalSkyTransmission : 0u) : sphereDirectionToSnorm2x16(normal);
+    RrReflectionGuide[pixel] = uint4(packedWeight | uint(dominantHistory), asuint(depth),
+      normalWord, float4x32ToUnorm4x8(float4(albedo, roughness)));
+  }
+  else if (transmission)
+  {
+    // A finite transmitted surface already owns the primary GBuffer guides.
+    RrReflectionGuide[pixel] = uint4(0);
   }
 
   const uint2 endpoints = WaterEndpointCurrent[pixel] & ~kWaterGuideDominantBit;
