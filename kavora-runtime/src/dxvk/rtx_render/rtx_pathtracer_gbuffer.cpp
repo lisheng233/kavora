@@ -1025,12 +1025,10 @@ namespace dxvk {
       }
     };
     const uint32_t hazeStride = hazeColumnStride(volume);
-    const bool hasAtmosphere = volume.enable || volume.clouds.enable || volume.air.enable
-      || args.startInMediumMaterialIndex != SURFACE_INDEX_INVALID;
     ensurePathStorage(rayDims, volume);
     ensurePathBuffer(m_pathQueues, queues.words * sizeof(uint32_t), "GBuffer path queues", true);
     ctx->bindResourceBuffer(GBUFFER_BINDING_PATH_STORAGE, DxvkBufferSlice(m_pathStorage, 0, m_pathStorage->info().size));
-    if (hasAtmosphere) {
+    if (hasPrimaryAtmosphere(args)) {
       // Primary consumes the atmospheric transfers and motion guides before PSR reuses the storage.
       ScopedGpuCommandStreamZone(ctx, "Primary Atmosphere");
       const VkExtent3D columns = { util::ceilDivide(rayDims.width, hazeStride), util::ceilDivide(rayDims.height, hazeStride), 1 };

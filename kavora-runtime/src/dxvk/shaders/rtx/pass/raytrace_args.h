@@ -21,6 +21,7 @@
 */
 #pragma once
 
+#include "rtx/pass/common_binding_indices.h"
 #include "rtx/utility/shader_types.h"
 #ifdef __cplusplus
 #include "rtx/concept/camera/camera.h"
@@ -500,3 +501,15 @@ struct RaytraceArgs {
 #ifdef __cplusplus
 static_assert(sizeof(RaytraceArgs) % 16 == 0, "RaytraceArgs must preserve constant-buffer alignment");
 #endif
+
+// The primary transfer requires a fresh endpoint for camera media and exterior volumes.
+#ifdef __cplusplus
+inline bool hasPrimaryAtmosphere(const RaytraceArgs& args) {
+#else
+[ForceInline]
+bool hasPrimaryAtmosphere(ConstantBuffer<RaytraceArgs> args)
+{
+#endif
+  return args.startInMediumMaterialIndex != SURFACE_INDEX_INVALID
+    || (args.volumeArgs.enable | args.volumeArgs.clouds.enable | args.volumeArgs.air.enable) != 0;
+}
