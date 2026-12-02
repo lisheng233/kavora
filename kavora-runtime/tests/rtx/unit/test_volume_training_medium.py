@@ -31,7 +31,7 @@ def production_visibility():
 
 def check(kernel, device):
     def run(faces, camera, camera_medium=AIR, sky=Y, local=X, continuation=X, endpoint=1., horizon=1.,
-            brightness=1., prior=.4, sky_distance=30.):
+            brightness=1., prior=.4, sky_distance=30., known=False):
         records = np.zeros((max(1, len(faces)), 8), np.uint32)
         for i, (plane, material) in enumerate(faces):
             records[i, :4] = np.array(plane, np.float32).view(np.uint32)
@@ -40,6 +40,7 @@ def check(kernel, device):
         kernel.dispatch(thread_count=[1, 1, 1], vars={
             "surfaces": device.create_buffer(data=records, usage=spy.BufferUsage.shader_resource),
             "Count": len(faces), "Camera": camera, "CameraMedium": camera_medium,
+            "KnownOnly": known,
             "PortalCount": sum(m[0] == PORTAL for _, m in faces), "SkyDirection": sky, "LocalDirection": local,
             "ContinuationDirection": continuation, "Endpoint": endpoint, "Horizon": horizon,
             "SkyDistance": sky_distance, "SkyRadiance": brightness, "Prior": prior, "Result": result})
@@ -117,9 +118,29 @@ def check(kernel, device):
     black = run([face(Z, .5)], (3, 0, 0), WATER, sky=(0, 0, 0), brightness=0)
     close(black[4, :3], [0, 0, 0])
     close(black[1, 2], exp(-.6))
-    # A roof need not trigger an anchor when all three proposals hit walls.
+    # Both direct proposals can be blocked. The independently sampled
+    # continuation still needs the root side if it scatters inside this room.
     sealed = run([roof], (0, 3, 0), local=Y, continuation=Y, endpoint=2, horizon=2)
-    close(sealed[3, :3], [1, 0, 2])
+    close(sealed[3, :3], [2, 0, 2])
+    for medium, code, absorption in ((AIR, 0, 0), (WATER, 7, .2)):
+        covered = run([roof, face(X, 2, THICK)], (0, 0, 3), medium,
+                      local=Y, continuation=X, endpoint=1, horizon=4)
+        close(covered[1, :3], [-1, -1, 0])
+        close(covered[2], [code, code, exp(-absorption), code])
+        close(covered[3, :3], [2, 0, 2])  # The distant back face triggers no ordered query.
+        main = run([roof, face(X, 2, THICK)], (0, 0, 3), medium, endpoint=1, horizon=4, known=True)
+        close(main[0, :2], [exp(-absorption), code])
+        close(main[3, :3], [0, 0, 1])  # Same bounded known path in the main renderer.
+    unresolved = run([roof, face(X, 2, THICK)], (0, 3, 0), local=Y, continuation=X,
+                     endpoint=1, horizon=4)
+    close(unresolved[2], [7, 7, exp(-.2), 7])
+    close(unresolved[3, :3], [2, 1, 2])  # A real nearby interface identifies this otherwise hidden root.
+    faces = [roof, face(X, 1, THIN), face(X, 2, THICK), face(X, 5, THICK)]
+    crossing = run(faces, (0, 0, 3), WATER, local=Y, endpoint=3, horizon=6)
+    close(crossing[2], [7, 0, .8 * exp(-.4), 0])
+    main = run(faces, (0, 0, 3), WATER, endpoint=3, horizon=6, known=True)
+    close(main[0, :2], [.8 * exp(-.4), 0])
+    close(main[3, :3], [0, 3, 1])
     # A non-opaque candidate can terminate visibility before a closer
     # dielectric is reported in traversal order. Finish the query to find it.
     late_water = run([face(Y, 3, ALPHA_BLOCK), water_surface, face(X, 1)], (4, 0, 0))
@@ -159,5 +180,54 @@ def test_training_medium():
         check(kernel, device)
 
 
+def test_training_dispatch():
+    shaders = ALGORITHMS.parent / "pass/volumetrics"
+    root = (shaders / "volume_nrc_root.comp.slang").read_text()
+    trace = (shaders / "volume_nrc_trace.comp.slang").read_text()
+    transport = (ALGORITHMS / "volume_nrc_transport.slangh").read_text()
+    sky_stats = root[root.index("struct VolumeNrcSkyStats"):root.index("layout(binding")]
+    target = transport[transport.index("struct VolumeNrcContinuationTarget"):transport.index("VolumeNrcContinuationTarget volumeNrcTraceContinuation")]
+    def entry(source, name):
+        return source[source.index('[shader("compute")]'):].replace("void main(", f"void {name}(")
+
+    with TemporaryDirectory() as tmp:
+        Path(tmp, "training_visibility_fixture.slangh").write_text(production_visibility())
+        Path(tmp, "training_dispatch_fixture.slangh").write_text(sky_stats + target + entry(root, "rootPhase") + entry(trace, "continuationPhase"))
+        Path(tmp, "training_dispatch.slang").write_text('#define TEST_NRC_DISPATCH\n#include "volume_training_medium_scene.slang"\n')
+        device = spy.Device(type=spy.DeviceType.cpu, compiler_options={"include_paths": [tmp, str(HERE), str(ALGORITHMS.parents[1])]})
+        def kernel(name):
+            return device.create_compute_kernel(device.load_program("training_dispatch.slang", [name]))
+        root_phase, continuation = kernel("rootPhase"), kernel("continuationPhase")
+        count = 3 * 16 * 8 * 16
+        def buffer(words):
+            return device.create_buffer(data=np.zeros((count, words), np.uint32), usage=spy.BufferUsage.unordered_access)
+        roots, sky = buffer(21), buffer(5)
+        for frame in range(3):
+            root_phase.dispatch(thread_count=[48, 8, 16], vars={"Roots": roots, "SkyStatistics": sky})
+            before = roots.to_numpy().view(np.uint32).reshape(count, 21).copy()
+            continuation.dispatch(thread_count=[count, 1, 1], vars={"Roots": roots})
+            after = roots.to_numpy().view(np.uint32).reshape(count, 21)
+            active = before[:, 12] != 0
+            assert active.sum() == (count if frame == 0 else count // 2)
+            np.testing.assert_array_equal(after[~active], before[~active])
+            staged, finished = before[active], after[active]
+            np.testing.assert_array_equal(staged[:, 3].view(np.float32), 0 if frame == 0 else .5)
+            np.testing.assert_array_equal(staged[:, 15], 6 + (staged[:, 14] & 3))  # Three jitter draws, then the variable direct RIS.
+            np.testing.assert_array_equal(staged[:, 16], frame == 2)
+            np.testing.assert_array_equal(finished[:, 13], staged[:, 14])  # Surface query index and complete sampler seed.
+            np.testing.assert_array_equal(finished[:, 14].view(np.float32), staged[:, 15])
+            np.testing.assert_array_equal(finished[:, 15], staged[:, 19])
+            np.testing.assert_array_equal(finished[:, 16].view(np.float32), staged[:, 16])
+            np.testing.assert_array_equal(finished[:, 17], staged[:, 13])  # Surface direction, including both medium sentinels.
+            np.testing.assert_array_equal(finished[:, 18:], staged[:, 18:])
+            basis = np.array([.48860251190291992, 0, 0, .28209479177387814], np.float32)
+            value = np.stack((staged[:, 18].view(np.float32), np.full(active.sum(), 2, np.float32),
+                              np.full(active.sum(), 3, np.float32)), axis=1)
+            predicted = staged[:, :12].view(np.float32).reshape(-1, 3, 4) + value[:, :, None] * basis
+            np.testing.assert_allclose(finished[:, :12].view(np.float32).reshape(-1, 3, 4), predicted, rtol=2e-6, atol=1e-6)
+    print("PASS CPU training dispatches: active slots, RNG, temporal bootstrap, direct/indirect moments and surface records")
+
+
 if __name__ == "__main__":
     test_training_medium()
+    test_training_dispatch()

@@ -8,14 +8,13 @@
 #define OBJECT_MASK_OPAQUE 8
 #define OBJECT_MASK_ALL_STANDARD 15
 static const uint surfaceMaterialTypeTranslucent = 1, surfaceMaterialTypeRayPortal = 2;
-static const uint visibilityModeDisableCulling = 1, visibilityModeLeanOpaqueHits = 2, visibilityModeDetectMediumBoundaries = 4;
-static const uint invalidRayPortalIndex = 0, PORTAL_SPACE_NONE = 0;
+static const uint visibilityModeDisableCulling = 1, visibilityModeLeanOpaqueHits = 2;
 static const uint TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER = 1, TRANSLUCENT_SURFACE_MATERIAL_FLAG_WATER_CONTACT = 2;
 static const uint TRANSLUCENT_SURFACE_MATERIAL_FLAG_USE_DIFFUSE_LAYER = 4, BINDING_INDEX_INVALID = ~0u;
 static const uint topLevelAS = 0, RAY_FLAG_NONE = 0, CANDIDATE_NON_OPAQUE_TRIANGLE = 0, COMMITTED_TRIANGLE_HIT = 1;
 static const uint RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH = 4;
 static const float floatMax = 3.402823466e+38f;
-static const bool SurfaceGenerateTangents = true;
+static const bool SurfaceIgnoreTangents = false;
 
 struct Surface
 {
@@ -32,6 +31,7 @@ struct Surface
 StructuredBuffer<Surface> surfaces;
 #define surfaceMaterials surfaces
 uniform uint Count, CameraMedium, PortalCount;
+uniform bool KnownOnly;
 uniform float3 Camera, SkyDirection, LocalDirection, ContinuationDirection;
 uniform float Endpoint, Horizon, SkyDistance, SkyRadiance, Prior;
 RWStructuredBuffer<float4> Result;
@@ -124,25 +124,6 @@ uint calculateSurfaceIndex(RayHitInfo hit) { return hit.index; }
 uint calculateMaterialType(RayHitInfo hit) { return surfaces[hit.index].mask == OBJECT_MASK_TRANSLUCENT ? surfaceMaterialTypeTranslucent : 0; }
 float3 handleVisibilityVertex<let Mode : uint>(Ray ray, RayHitInfo hit, bool previous)
 { return surfaces[hit.index].material.y == 6 ? .5 : 0; }
-struct VisibilityResult { bool hasOpaqueHit, hasMediumBoundary; float3 attenuation; float hitDistance; };
-VisibilityResult traceVisibilityRay<let Mode : uint>(inout TestQuery<0> q, Ray ray, uint mask, uint portal,
-  uint space, bool model, bool previous, bool clear, bool clouds, uint slot)
-{
-  Result[3].z += 1;
-  VisibilityResult result = {false, false, 1, ray.tMax};
-  for (uint i = 0; i < Count; i++)
-  {
-    const RayHitInfo hit = planeHit(rayToRayDesc(ray), i);
-    if ((surfaces[i].mask & mask) != 0 && hit.hasHit)
-    {
-      result.hasOpaqueHit |= surfaces[i].mask == OBJECT_MASK_OPAQUE;
-      if (surfaces[i].mask == OBJECT_MASK_OPAQUE) result.hitDistance = hit.hitDistance;
-      result.hasMediumBoundary |= surfaces[i].mask == OBJECT_MASK_TRANSLUCENT;
-    }
-  }
-  return result;
-}
-
 struct RayInteraction { uint surfaceIndex, materialType; float3 viewDirection; bool frontHit; };
 RayInteraction rayInteractionCreate(Ray ray, RayHitInfo hit)
 {
@@ -201,16 +182,67 @@ void testMedium()
   uint origin = volumeMediumUnknown, end;
   bool tryCamera = true;
   Result[3] = 0;
+  if (KnownOnly)
+  {
+    const Ray path = volumeNrcRay(0, ContinuationDirection, Horizon);
+    uint knownMedium = CameraMedium;
+    const float3 transmission = volumePathVisibility<true>(path, Endpoint, knownMedium);
+    Result[0] = float4(transmission.x, mediumCode(knownMedium), 0, 0);
+    return;
+  }
   Ray ray = volumeNrcRay(0, SkyDirection, SkyDistance);
-  float3 transmission = volumeNrcVisibleLight(ray, ray.tMax, true, 0, true, tryCamera, origin, end);
+  float3 transmission = volumeNrcRootTransmission(ray, true, 0, true, tryCamera, origin, end);
   Result[4] = Result[3];
   float visibility;
   const float3 residual = volumeNrcSkyResidual(SkyRadiance, transmission, Prior, visibility);
   Result[0] = float4(mediumCode(origin), mediumCode(end), transmission.x, residual.x * SkyRadiance);
   ray = volumeNrcRay(0, LocalDirection, 3);
-  transmission = volumeNrcVisibleLight(ray, 3, false, 0, false, tryCamera, origin, end);
+  transmission = volumeNrcRootTransmission(ray, false, 0, false, tryCamera, origin, end);
   Result[1] = float4(mediumCode(origin), mediumCode(end), transmission.x, visibility);
+  origin = volumeNrcFinishRootMedium(float3(0), origin, tryCamera);
   ray = volumeNrcRay(0, ContinuationDirection, Horizon);
-  transmission = volumeNrcVisibleLight(ray, Endpoint, false, 0, false, tryCamera, origin, end);
+  transmission = volumeNrcPathTransmission(ray, Endpoint, false, 0, origin, end);
   Result[2] = float4(mediumCode(origin), mediumCode(end), transmission.x, mediumCode(volumeNrcOpticalMedium(end)));
 }
+
+#ifdef TEST_NRC_DISPATCH
+// Run the production dispatch entry points with deterministic direct and
+// continuation estimators so every field crossing the dispatch can be checked.
+#include "rtx/pass/volumetrics/volume_nrc_observation.slangh"
+import "rtx/concept/volume/volume_nrc_grid.slang";
+struct RecordVolumeArgs { int2 fogSceneOrigin; float3 fogCacheCamera; uint fogCacheMaxSamples; };
+struct RecordConstants { uint frameIdx; RecordVolumeArgs volumeArgs; };
+static const RecordConstants recordConstants = { 17, { int2(0), float3(0), 8 } };
+#define cb recordConstants
+struct RAB_RandomSamplerState { uint seed, index; };
+uint uintHash(uint3 key) { return key.x ^ key.y ^ key.z; }
+RAB_RandomSamplerState RAB_InitRandomSampler(uint2 index, uint frame, uint pass) { return { 0xff000000u | index.x, 1 }; }
+float RAB_GetNextRandom(inout RAB_RandomSamplerState random) { return float(random.index++ & 7u) / 8; }
+static const uint SkySamples = 0, NrcSurfaceParams = 0, NrcSurfaceCounters = 0, NrcSurfaceRadiance = 0;
+static const uint VolumeWeights = 0, VolumeEncoding = 0;
+struct VolumeNrcSurfaceCache { uint params, counters, radiance; };
+VolumeRadiance volumeNrcRootTarget(float3 position, uint sky, float prior, inout RAB_RandomSamplerState random,
+  out uint medium, out float skyTransmission)
+{
+  for (uint draw = 0; draw < 2 + (random.seed & 3u); draw++) RAB_GetNextRandom(random);
+  medium = random.seed % 3 == 0 ? volumeMediumUnknown : random.seed % 3 == 1 ? SURFACE_INDEX_INVALID : 7;
+  skyTransmission = .5;
+  VolumeRadiance radiance = {};
+  radiance.moments[0] = float4(position, prior);
+  return radiance;
+}
+VolumeNrcContinuationTarget volumeNrcTraceContinuation(float3 position, uint medium, uint sky, VolumeNrcSurfaceCache surface,
+  uint weights, uint encoding, bool allowBootstrap, inout RAB_RandomSamplerState random)
+{
+  VolumeNrcContinuationTarget target = {};
+  target.radiance = float3(position.x, 2, 3);
+  target.direction = float3(1, 0, 0);
+  target.surface.index = random.seed;
+  target.surface.weight = float3(float(random.index), position.y, float(allowBootstrap));
+  target.surface.direction = medium;
+  return target;
+}
+RWStructuredBuffer<VolumeNrcRootRecord> Roots;
+RWStructuredBuffer<VolumeNrcSkyStats> SkyStatistics;
+#include "training_dispatch_fixture.slangh"
+#endif

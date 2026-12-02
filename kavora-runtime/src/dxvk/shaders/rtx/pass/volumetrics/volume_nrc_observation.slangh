@@ -4,12 +4,31 @@
 #include "rtx/pass/volumetrics/volume_nrc.h"
 import "rtx/algorithm/fog_radiance_cache.slang";
 
-struct VolumeNrcObservation
+// The root writes the sampler after both direct proposals. The continuation
+// replaces these five words with the surface query for this frame's NRC batch.
+struct VolumeNrcRootState
+{
+  uint medium;
+  uint randomSeed;
+  uint randomIndex;
+  uint allowBootstrap;
+  uint reserved;
+};
+
+struct VolumeNrcSurfaceQuery
+{
+  uint index;
+  float3 weight;
+  uint direction;
+};
+
+struct VolumeNrcRecord<T>
 {
   VolumeRadiance radiance;
   uint active;
-  uint surfaceQuery;
-  float3 surfaceWeight;
-  uint surfaceDirection;
+  T path;
   float3 position;
 };
+
+typedef VolumeNrcRecord<VolumeNrcRootState> VolumeNrcRootRecord;
+typedef VolumeNrcRecord<VolumeNrcSurfaceQuery> VolumeNrcObservation;

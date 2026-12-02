@@ -42,6 +42,7 @@
 #include "rtx/pass/volumetrics/air_shadow.h"
 
 #include <rtx_shaders/volume_nrc_train.h>
+#include <rtx_shaders/volume_nrc_root.h>
 #include <rtx_shaders/volume_nrc_trace.h>
 #include <rtx_shaders/volume_nrc_apply.h>
 #include <rtx_shaders/volume_nrc_encode.h>
@@ -168,14 +169,27 @@ namespace dxvk {
 
     PREWARM_SHADER_PIPELINE(VolumeSkyMomentsShader);
 
-    class VolumeNrcTraceShader : public ManagedShader {
-      SHADER_SOURCE(VolumeNrcTraceShader, VK_SHADER_STAGE_COMPUTE_BIT, volume_nrc_trace)
+    class VolumeNrcRootShader : public ManagedShader {
+      SHADER_SOURCE(VolumeNrcRootShader, VK_SHADER_STAGE_COMPUTE_BIT, volume_nrc_root)
       BINDLESS_ENABLED()
       BEGIN_PARAMETER()
         COMMON_RAYTRACING_BINDINGS
         RW_STRUCTURED_BUFFER(VOLUME_NRC_SKY_STATS_BINDING)
         TEXTURE2D(VOLUME_NRC_SKY_SAMPLES_BINDING)
         RW_STRUCTURED_BUFFER(VOLUME_NRC_OBSERVATIONS_BINDING)
+      END_PARAMETER()
+    };
+
+    PREWARM_SHADER_PIPELINE(VolumeNrcRootShader);
+
+    class VolumeNrcTraceShader : public ManagedShader {
+      SHADER_SOURCE(VolumeNrcTraceShader, VK_SHADER_STAGE_COMPUTE_BIT, volume_nrc_trace)
+      BINDLESS_ENABLED()
+      BEGIN_PARAMETER()
+        COMMON_RAYTRACING_BINDINGS
+        TEXTURE2D(VOLUME_NRC_SKY_SAMPLES_BINDING)
+        { VOLUME_NRC_OBSERVATIONS_BINDING, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_IMAGE_VIEW_TYPE_MAX_ENUM,
+          VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT },
         RW_STRUCTURED_BUFFER(VOLUME_NRC_SURFACE_PARAMS_BINDING)
         RW_STRUCTURED_BUFFER(VOLUME_NRC_SURFACE_COUNTER_BINDING)
         STRUCTURED_BUFFER(VOLUME_NRC_SURFACE_RADIANCE_BINDING)
@@ -926,15 +940,23 @@ namespace dxvk {
     const DxvkBufferSlice& counters, const DxvkBufferSlice& radiance) {
     ScopedGpuProfileZone(ctx, "Volume NRC Trace Targets");
     ctx->bindCommonRayTracingResources();
-    ctx->bindResourceBuffer(VOLUME_NRC_SURFACE_PARAMS_BINDING, parameters);
-    ctx->bindResourceBuffer(VOLUME_NRC_SURFACE_COUNTER_BINDING, counters);
-    ctx->bindResourceBuffer(VOLUME_NRC_SURFACE_RADIANCE_BINDING, radiance);
-    ctx->bindResourceBuffer(VOLUME_NRC_SKY_STATS_BINDING, DxvkBufferSlice(m_volumeNrcSkyStats));
     ctx->bindResourceBuffer(VOLUME_NRC_OBSERVATIONS_BINDING, DxvkBufferSlice(m_volumeNrcObservations));
     ctx->bindResourceView(VOLUME_NRC_SKY_SAMPLES_BINDING, m_volumeSkySamples.view, nullptr);
-    bindVolumeNrcQuery(ctx, VOLUME_NRC_WEIGHTS_BINDING, VOLUME_NRC_ENCODING_BINDING);
-    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeNrcTraceShader::getShader());
-    ctx->dispatch(VOLUME_NRC_BRICKS_X * VOLUME_NRC_LEVELS / 8, VOLUME_NRC_BRICKS_Y / 4, VOLUME_NRC_BRICKS_Z / 2);
+    {
+      ScopedGpuProfileZone(ctx, "Volume NRC Root Direct Lighting");
+      ctx->bindResourceBuffer(VOLUME_NRC_SKY_STATS_BINDING, DxvkBufferSlice(m_volumeNrcSkyStats));
+      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeNrcRootShader::getShader());
+      ctx->dispatch(VOLUME_NRC_BRICKS_X * VOLUME_NRC_LEVELS / 8, VOLUME_NRC_BRICKS_Y / 4, VOLUME_NRC_BRICKS_Z / 2);
+    }
+    {
+      ScopedGpuProfileZone(ctx, "Volume NRC Trace Continuation");
+      ctx->bindResourceBuffer(VOLUME_NRC_SURFACE_PARAMS_BINDING, parameters);
+      ctx->bindResourceBuffer(VOLUME_NRC_SURFACE_COUNTER_BINDING, counters);
+      ctx->bindResourceBuffer(VOLUME_NRC_SURFACE_RADIANCE_BINDING, radiance);
+      bindVolumeNrcQuery(ctx, VOLUME_NRC_WEIGHTS_BINDING, VOLUME_NRC_ENCODING_BINDING);
+      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeNrcTraceShader::getShader());
+      ctx->dispatch(VOLUME_NRC_FEATURE_COUNT / 64, 1, 1);
+    }
   }
 
   void RtxGlobalVolumetrics::updateVolumeNrc(RtxContext* ctx, const DxvkBufferSlice& radiance) {

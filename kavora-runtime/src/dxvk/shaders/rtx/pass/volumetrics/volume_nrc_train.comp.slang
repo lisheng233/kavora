@@ -28,11 +28,11 @@ void main(uint index : SV_DispatchThreadID)
   }
 
   VolumeRadiance radiance = observation.radiance;
-  if (observation.surfaceQuery != 0xffffffffu)
+  if (observation.path.index != 0xffffffffu)
   {
-    const float3 outgoing = NrcUnpackQueryRadiance(cb.nrcArgs.nrcConstants, SurfaceRadiance[observation.surfaceQuery]);
-    radiance.addRadiance(sanitize(outgoing * observation.surfaceWeight, float3(0)),
-      snorm2x16ToSphereDirection(observation.surfaceDirection));
+    const float3 outgoing = NrcUnpackQueryRadiance(cb.nrcArgs.nrcConstants, SurfaceRadiance[observation.path.index]);
+    radiance.addRadiance(sanitize(outgoing * observation.path.weight, float3(0)),
+      snorm2x16ToSphereDirection(observation.path.direction));
   }
   trainVolumeRadiance(VolumeNrcEncoding(cb.volumeArgs, Features, observation.position), Parameters, radiance, Gradients);
 }
