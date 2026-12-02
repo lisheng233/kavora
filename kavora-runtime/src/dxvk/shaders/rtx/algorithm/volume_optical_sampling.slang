@@ -35,6 +35,14 @@ public float nextOpticalRandom(inout uint state)
   return float(((word >> 22u) ^ word) >> 9u) * 0x1.0p-23f;
 }
 
+// Independent replacement streams for the optical branches feeding one fog
+// reservoir. The PCG permutation above scrambles each successive candidate.
+public uint opticalPathSelectionSeed(uint pixelIndex, uint frame, uint bounce, bool transmission)
+{
+  const uint step = 2u * bounce + uint(transmission);
+  return pixelIndex ^ (frame * 0x85ebca6bu) ^ (step * 0x9e3779b9u) ^ 0xa82d34a0u;
+}
+
 // Channels with zero scattering do not constrain the proposal. The weight
 // already includes sigma_s, so callers can resolve its incident light later.
 public OpticalSample sampleWaterScattering(float3 extinction, float3 scattering, float length, float u)

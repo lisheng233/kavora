@@ -53,6 +53,29 @@ void waterOpticalSample(uint index : SV_DispatchThreadID)
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
+void opticalPathReservoir(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count) return;
+  const uint2 pixelFrame = uint2(Origins[index].xy);
+  const float4 weights = Directions[index];
+  uint equalWinner = 0, weightedWinner = 0;
+  float total = 0.0f;
+  for (uint i = 0; i < 4; ++i)
+  {
+    // Reflection visits both bounce cells before transmission visits its two cells.
+    uint rng = opticalPathSelectionSeed(pixelFrame.x, pixelFrame.y, 1u + (i & 1u), i >= 2u);
+    const float u = nextOpticalRandom(rng);
+    if (u * float(i + 1u) < 1.0f) equalWinner = i;
+    total += weights[i];
+    if (u * total < weights[i]) weightedWinner = i;
+  }
+  // Only the second reflection cell is lit, with unit incident radiance.
+  Results[index] = float4(equalWinner, weightedWinner,
+    equalWinner == 1u ? 4.0f : 0.0f, weightedWinner == 1u ? total : 0.0f);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
 void cloudShadowSupport(uint index : SV_DispatchThreadID)
 {
   if (index >= Count) return;

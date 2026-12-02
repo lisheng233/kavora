@@ -269,6 +269,24 @@ def check_camera_fog_column(probe):
     print("PASS finite camera fog M/W and SH; compensated three-span proposals and a depth-clipped thin lit slab")
 
 
+def check_optical_path_reservoir(probe):
+    count = 4096
+    pairs = np.zeros((2 * count, 4), np.float32)
+    pairs[:count, 0] = 12815
+    pairs[:count, 1] = np.arange(count)
+    pairs[count:, 0] = np.arange(count)
+    pairs[count:, 1] = 51
+    weights = np.array([1., 2., 3., 4.], np.float32)
+    draws = probe.run("opticalPathReservoir", parameters(), pairs, np.tile(weights, (len(pairs), 1)))[:, 0]
+    for group in (draws[:count], draws[count:]):
+        for column, expected in enumerate((np.full(4, .25), weights / weights.sum())):
+            np.testing.assert_array_equal(np.unique(group[:64, column]), np.arange(4))
+            frequency = np.bincount(group[:, column].astype(int), minlength=4) / count
+            np.testing.assert_allclose(frequency, expected, rtol=0, atol=.035)
+        np.testing.assert_allclose(group[:, 2:].mean(axis=0) / [1, 2], 1, rtol=0, atol=.15)
+    print("PASS optical fog reservoir over two lobes and two bounces, with temporal and spatial sampling")
+
+
 def main():
     probe = Probe()
     optical = [[8, 8, .5, 0], [8, 8, .5, 0], [8, 0, .5, 0], [8, 8, .5, 0]]
@@ -297,6 +315,7 @@ def main():
             np.testing.assert_allclose(measured, expected, atol=3e-4)
     print("PASS sampled RGB water transport at four foreground/background endpoints")
     check_camera_fog_column(probe)
+    check_optical_path_reservoir(probe)
     origins = [[2000, 64, -3000, end] for end in (16, 1e8, 1e8, 1e8)]
     origins.append([2000, 5000, -3000, 1e8])
     rays = [[1, 0, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, -1, 0, 0], [0, 1, 0, 0]]

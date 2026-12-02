@@ -137,7 +137,7 @@ void main()
   resolveVertexUnorderedRng = createRNG(pixel, cb.frameIdx);
   resolveVertexUnorderedRng.seed = seed;
   ++state.bounceIteration;
-  psrFogRng = seed ^ (uint(state.bounceIteration) * 0x9e3779b9u) ^ 0xA82D34A0u;
+  psrFogRng = opticalPathSelectionSeed(pixelIndex, cb.frameIdx, state.bounceIteration, push.psrTransmission != 0);
   psrFogQuery.total = 0.0f;
   psrFogSampleReplaced = false;
   state.continuePSRResolving = false;
