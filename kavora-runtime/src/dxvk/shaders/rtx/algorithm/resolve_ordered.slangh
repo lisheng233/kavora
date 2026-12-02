@@ -228,7 +228,7 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
 #ifdef RESOLVER_PRECOMPUTED_PRIMARY_ATMOSPHERE
   if (firstPrimarySegment && needsPrimaryVolumePrepass(cb))
   {
-    const AtmosphereSegment segment = primaryCameraTransfer(getDispatchRaysIndex().xy, mediumState,
+    const AtmosphereSegment segment = primaryCameraTransfer(getDispatchRaysIndex().xy, ray, mediumState,
       hasSurface ? rayHitInfo.hitDistance : floatMax);
     emissiveRadiance += radianceAttenuation * segment.radiance;
     radianceAttenuation *= segment.transmittance;

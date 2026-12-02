@@ -37,6 +37,24 @@ inline float volumeSourceIntegral(float extinction, float distance, float transm
     : (1.0f - transmittance) / extinction;
 }
 
+// Mean position on [0, 1] of a source attenuated by exp(-opticalDepth * t).
+inline float volumeSourceCentroid(float opticalDepth, float transmittance) {
+  const float thinDepth = min(opticalDepth, 0.125f);
+  const float thin = 0.5f - thinDepth * (1.0f / 12.0f - thinDepth * thinDepth * (1.0f / 720.0f));
+  const float thick = 1.0f / max(opticalDepth, 0.125f) - transmittance / max(1.0f - transmittance, 1e-6f);
+  return opticalDepth < 0.125f ? thin : thick;
+}
+
+inline float3 volumeSourceCentroid(float3 opticalDepth, float3 transmittance) {
+  return float3(volumeSourceCentroid(opticalDepth.x, transmittance.x),
+    volumeSourceCentroid(opticalDepth.y, transmittance.y), volumeSourceCentroid(opticalDepth.z, transmittance.z));
+}
+
+inline float3 volumeSourceIntegral(float3 extinction, float distance, float3 transmittance) {
+  return float3(volumeSourceIntegral(extinction.x, distance, transmittance.x),
+    volumeSourceIntegral(extinction.y, distance, transmittance.y), volumeSourceIntegral(extinction.z, distance, transmittance.z));
+}
+
 #ifdef __cplusplus
 }
 #include "cpu_gpu_compat_undef.h"

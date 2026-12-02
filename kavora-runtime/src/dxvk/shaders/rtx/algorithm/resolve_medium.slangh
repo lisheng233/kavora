@@ -42,13 +42,34 @@ uint portalSpaceToVolumeHint(PortalSpace2BitsType portalSpace)
 
 #ifdef RESOLVER_PRECOMPUTED_PRIMARY_ATMOSPHERE
 #include "rtx/pass/gbuffer/primary_haze_cache.slangh"
+import "rtx/algorithm/fog_radiance_cache.slang";
 
-AtmosphereSegment primaryCameraTransfer(uint2 pixel, uint medium, float distance)
+AtmosphereSegment primaryCameraTransfer(uint2 pixel, Ray ray, uint medium, float distance)
 {
   if (medium == SURFACE_INDEX_INVALID) return loadPrimaryAtmosphere(pixel);
   const CachedAtmosphereHaze haze = CachedAtmosphereHaze(float2(pixel) + 0.5f);
   AtmosphereSegment segment = haze.prefix<true>(distance);
-  segment.transmittance = volumeTransmittance(materialMediumExtinction(medium), distance);
+  const float3 extinction = materialMediumExtinction(medium);
+  segment.transmittance = volumeTransmittance(extinction, distance);
+
+  // Only the physical camera-water prepass reaches this branch. Its columns
+  // supply direct light. Integrate the learned source up to this pixel's hit.
+  const VolumeArgs volume = cb.volumeArgs;
+  const float2 support = fogRadianceInterval(volume, ray.origin, ray.direction);
+  const float end = min(distance, support.y);
+  const float span = end - support.x;
+  if (span > 0.0f)
+  {
+    const float3 transmission = span == distance ? segment.transmittance : volumeTransmittance(extinction, span);
+    float3 weight = volume.waterScattering * volumeSourceIntegral(extinction, span, transmission);
+    if (support.x > 0.0f) weight *= volumeTransmittance(extinction, support.x);
+    if (any(weight > 0.0f))
+    {
+      const float3 depths = support.x + span * volumeSourceCentroid(extinction * span, transmission);
+      const VolumeRadiance incident = fogIncidentRadianceAlongRay(volume, VolumeFilteredRadiance, ray.origin, ray.direction, depths);
+      segment.radiance += weight * incident.evaluate(projectFogPhase(volume.waterAnisotropy, ray.direction));
+    }
+  }
   return segment;
 }
 #endif
@@ -73,7 +94,7 @@ float3 resolveAtmosphere(float3 origin, float3 direction, float distance, uint v
       const float u = volumeLightingSampleOffset(getDispatchRaysIndex().xy, cb.frameIdx);
       const OpticalSample sample = sampleWaterScattering(extinction, cb.volumeArgs.waterScattering, distance, u);
 #ifdef RESOLVER_ATMOSPHERE_CALLABLE
-      collectPsrFogSample(origin, direction, { sample.weight, sample.distance }, attenuation, true);
+      collectPsrFogSample(origin, direction, { sample.weight, sample.distance }, attenuation, true, radiance);
 #else
       const float3 position = origin + direction * sample.distance;
       radiance += attenuation * sample.weight * waterIncidentRadiance(position, direction, LinearWrapSampler);
@@ -97,7 +118,7 @@ float3 resolveAtmosphere(float3 origin, float3 direction, float distance, uint v
   data.cameraPixel = getDispatchRaysIndex().xy;
   CallShader(0, data);
   const AtmosphereSegment segment = { data.radiance, data.transmittance, data.cloudMoments };
-  collectPsrFogSample(origin, direction, { data.fogScatterWeight, data.fogScatterDistance }, attenuation, false);
+  collectPsrFogSample(origin, direction, { data.fogScatterWeight, data.fogScatterDistance }, attenuation, false, radiance);
 #else
 #if defined(RESOLVER_PRECOMPUTED_PRIMARY_ATMOSPHERE) && GBUFFER_FEATURE_DLSSRR
   const AtmosphereSegment segment = resolveSceneAtmosphere<true>(origin, direction, distance, volumeHint,

@@ -210,9 +210,6 @@ namespace dxvk {
         COMMON_RAYTRACING_BINDINGS
         SAMPLER(GBUFFER_BINDING_LINEAR_WRAP_SAMPLER)
         RW_STRUCTURED_BUFFER(GBUFFER_BINDING_PATH_STORAGE)
-        STRUCTURED_BUFFER(GBUFFER_BINDING_VOLUME_NRC_WEIGHTS)
-        SAMPLER3D(GBUFFER_BINDING_VOLUME_NRC_ENCODING)
-        TEXTURE2D(VOLUME_FOG_SKY_MOMENTS_BINDING)
       END_PARAMETER()
     };
 
@@ -230,6 +227,7 @@ namespace dxvk {
         TEXTURE2D(VOLUME_FOG_SKY_MOMENTS_BINDING)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_RADIANCE_RG_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_RADIANCE_B_OUTPUT)
+        SAMPLER3D(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT)
       END_PARAMETER()
     };
 
@@ -1045,7 +1043,6 @@ namespace dxvk {
       const bool cameraInAir = args.startInMediumMaterialIndex == SURFACE_INDEX_INVALID;
       if (!cameraInAir || volume.enable) {
         ScopedGpuProfileZone(ctx, "Resolve Haze Radiance");
-        globalVolumetrics.bindVolumeNrcQuery(ctx, GBUFFER_BINDING_VOLUME_NRC_WEIGHTS, GBUFFER_BINDING_VOLUME_NRC_ENCODING);
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, GbufferHazeRadianceShader::getShader());
         ctx->dispatch(hazeGroups.width, hazeGroups.height, hazeGroups.depth);
       }

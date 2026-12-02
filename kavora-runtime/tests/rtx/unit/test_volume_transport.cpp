@@ -74,10 +74,46 @@ namespace {
         std::abs(result.z - (1.0f - 0.8f * g)) < 1e-6f, "HG convolution changed the sky's colour or mean energy");
     }
   }
+
+  void verifyWaterSourceQuadrature() {
+    const dxvk::float3 extinction(0.51f, 0.08f, 0.00001f);
+    const dxvk::float3 scattering(0.30f, 0.07f, 0.000009f);
+    constexpr float cacheEnd = 30.0f;
+    for (const float begin : { 0.0f, 3.0f }) {
+      for (const float hit : { 0.0f, 0.001f, 3.001f, 8.0f, 1e20f, std::numeric_limits<float>::max() }) {
+        const float end = std::min(hit, cacheEnd);
+        if (end <= begin) continue;
+        const float span = end - begin;
+        const dxvk::float3 transmission(dxvk::volumeTransmittance(extinction.x, span),
+          dxvk::volumeTransmittance(extinction.y, span), dxvk::volumeTransmittance(extinction.z, span));
+        const auto centroid = dxvk::volumeSourceCentroid(extinction * span, transmission);
+        const auto integral = dxvk::volumeSourceIntegral(extinction, span, transmission);
+        for (unsigned c = 0; c < 3; c++) {
+          const double point = begin + span * centroid[c];
+          require(point >= begin && point <= end, "Water source lies beyond the surface or the learned volume");
+          const double weight = dxvk::volumeTransmittance(extinction[c], begin) * scattering[c] * integral[c];
+          const double slope = (c + 1) * 0.05;
+          const double estimate = weight * (0.7 + slope * point);
+          // An affine incident field integrates exactly at the centroid of each colour's Beer kernel.
+          double expected = 0.0;
+          for (int i = 0; i < 4096; i++) {
+            const double t = begin + (i + 0.5) * span / 4096.0;
+            expected += scattering[c] * std::exp(-extinction[c] * t) * (0.7 + slope * t) * span / 4096.0;
+          }
+          require(std::abs(estimate - expected) <= 5e-6 * std::max(expected, 1e-10),
+            "Water source quadrature changed the Beer-weighted colour of a linear light field");
+        }
+      }
+    }
+    require(dxvk::volumeSourceCentroid(0.0f, 1.0f) == 0.5f &&
+      dxvk::volumeSourceCentroid(std::numeric_limits<float>::infinity(), 0.0f) == 0.0f,
+      "Water source centroid has the wrong transparent or optically thick limit");
+  }
 }
 
 int main() {
   verifyDirectionalRadiance();
+  verifyWaterSourceQuadrature();
   require(dxvk::volumeSourceIntegral(0, 0, 1) == 0, "Empty segment emits light");
   require(dxvk::volumeSourceIntegral(0, 7, 1) == 7, "Zero extinction loses its finite integral");
   require(dxvk::volumeTransmittance(0, std::numeric_limits<float>::infinity()) == 1,

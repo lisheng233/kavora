@@ -402,8 +402,7 @@ float3 sourcePrefix(float distance, float length, float3 extinction, float3 inte
   if (distance <= 0.0f) return 0;
   if (distance >= length) return integral;
   const float3 t = exp(-extinction * distance);
-  return float3(volumeSourceIntegral(extinction.x, distance, t.x),
-    volumeSourceIntegral(extinction.y, distance, t.y), volumeSourceIntegral(extinction.z, distance, t.z));
+  return volumeSourceIntegral(extinction, distance, t);
 }
 
 // One ray owns these four quadrature values (two strata per celestial light).
@@ -464,19 +463,8 @@ float3 exteriorFogIntegral(float2 localBounds, float begin, float end, float3 ex
   }
   const float length = far - near;
   const float3 transmittance = volumeTransmittance(extinction, length);
-  const float3 inside = float3(volumeSourceIntegral(extinction.x, length, transmittance.x),
-    volumeSourceIntegral(extinction.y, length, transmittance.y),
-    volumeSourceIntegral(extinction.z, length, transmittance.z));
+  const float3 inside = volumeSourceIntegral(extinction, length, transmittance);
   return max(0.0f, fullIntegral - volumeTransmittance(extinction, near - begin) * inside);
-}
-
-// Mean normalized distance of the attenuated source on a homogeneous segment.
-float3 fogSourceCentroid(float3 depth, float3 transmittance)
-{
-  const float3 thinDepth = min(depth, 0.125f);
-  const float3 thin = 0.5f - thinDepth * (1.0f / 12.0f - thinDepth * thinDepth * (1.0f / 720.0f));
-  const float3 thick = rcp(max(depth, 0.125f)) - transmittance / max(1.0f - transmittance, 1e-6f);
-  return select(depth < 0.125f, thin, thick);
 }
 
 // Air and fog share the view transmittance. Cloud shadow queries are anchored
@@ -572,9 +560,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
       }
       const float3 extinction = fogMedium.extinction + airExtinction;
       const float3 stepTransmittance = exp(-extinction * length);
-      const float3 integral = float3(volumeSourceIntegral(extinction.x, length, stepTransmittance.x),
-        volumeSourceIntegral(extinction.y, length, stepTransmittance.y),
-        volumeSourceIntegral(extinction.z, length, stepTransmittance.z));
+      const float3 integral = volumeSourceIntegral(extinction, length, stepTransmittance);
       if (CollectFogGuide && fogActive)
       {
         const float3 visibleIntegral = prefixTransmission * result.transmittance * integral;
@@ -595,14 +581,13 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
           {
             const float span = far - near;
             const float3 transmission = span == length ? stepTransmittance : volumeTransmittance(extinction, span);
-            const float3 inside = span == length ? integral : float3(volumeSourceIntegral(extinction.x, span, transmission.x),
-              volumeSourceIntegral(extinction.y, span, transmission.y), volumeSourceIntegral(extinction.z, span, transmission.z));
+            const float3 inside = span == length ? integral : volumeSourceIntegral(extinction, span, transmission);
             const float3 kernel = near == previous ? inside : volumeTransmittance(extinction, near - previous) * inside;
             const float3 visibleWeight = prefixTransmission * result.transmittance * fogMedium.scattering * kernel;
             const float mass = calcBt709Luminance(visibleWeight);
             if (mass > 0.0f)
             {
-              const float3 centroid = fogSourceCentroid(extinction * span, transmission);
+              const float3 centroid = volumeSourceCentroid(extinction * span, transmission);
               const float fraction = saturate(calcBt709Luminance(visibleWeight * centroid) / mass);
               const float3 position = origin + direction * clamp(near + fraction * span, near, far);
               float remaining;
@@ -631,9 +616,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
           if (span != length)
           {
             const float3 transmittance = volumeTransmittance(extinction, span);
-            supportedIntegral = float3(volumeSourceIntegral(extinction.x, span, transmittance.x),
-              volumeSourceIntegral(extinction.y, span, transmittance.y),
-              volumeSourceIntegral(extinction.z, span, transmittance.z));
+            supportedIntegral = volumeSourceIntegral(extinction, span, transmittance);
           }
           fogEstimate.add(supported, extinction, prefixTransmission * atStart * fogMedium.scattering,
             supportedIntegral, proposalScale);

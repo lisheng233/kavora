@@ -23,7 +23,7 @@ float3 resolveFogLighting<let CameraColumns : bool = false>(float3 position, flo
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
   float3 incident = volume.air.enable
     ? sampleFogDirectLight<SceneAtmosphereFog, SceneAirVisibility>(volume, air, direction, position, water) : float3(0);
-  if (CameraColumns && !water)
+  if (CameraColumns)
   {
     return incident;
   }
