@@ -116,6 +116,25 @@ float oitDepthWeight(float hitT, float tMax)
   return exp(-cb.wboitDepthWeightTuning * z);
 }
 
+void accumulateUnorderedParticle(Ray ray, float hitDistance, float3 mediumExtinction, bool insideMaterial,
+  float3 source, float transmittance, inout float3 colorSum, inout float weightSum, inout float transmittanceProduct)
+{
+  const float alpha = saturate(1.0f - transmittance);
+  const float weight = oitDepthWeight(hitDistance, ray.tMax);
+
+  // A dark particle still contributes coverage and weight. Only its color samples the atmosphere.
+  float3 volumeAttenuation = 1.0f;
+  if (alpha != 0.0f && weight != 0.0f && any(source != 0.0f))
+  {
+    volumeAttenuation = atmosphereTransmittance<SceneAtmosphereFog>(cb.volumeArgs,
+      CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, ray.origin, ray.direction, hitDistance,
+      mediumExtinction, insideMaterial, sceneAirTables(cb.volumeArgs.air, samplers[uint(cb.volumeArgs.air.tableSamplerIndex)]));
+  }
+  colorSum += ((source * volumeAttenuation) * alpha) * weight;
+  weightSum += alpha * weight;
+  transmittanceProduct *= 1.0f - alpha;
+}
+
 float resolveVertexUnorderedParticles<
   let RAY_FLAGS : uint>(
   uint8_t resolveMode, Ray ray, uint rayMask,
@@ -393,20 +412,9 @@ float resolveVertexUnorderedParticles<
       surfaceIndex = rayInteraction.surfaceIndex;
     }
 
-    float3 volumeAttenuation = atmosphereTransmittance<SceneAtmosphereFog>(cb.volumeArgs,
-      CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, ray.origin, ray.direction, rayHitInfo.hitDistance,
-      mediumExtinction, insideMaterial, sceneAirTables(cb.volumeArgs.air, samplers[uint(cb.volumeArgs.air.tableSamplerIndex)]));
-
-    float w = oitDepthWeight(rayHitInfo.hitDistance, ray.tMax);
-
-    float3 src = currentEmissiveRadiance * float3(radianceAttenuation) * volumeAttenuation;
-
-    float alphaVal = saturate(1.f - currentRadianceAttenuation);
-
-    float3 Ci = src * alphaVal;
-    alphaColorSum  += Ci * w;
-    alphaWeightSum += alphaVal * w;
-    alphaTransProd *= (1.f - alphaVal);
+    accumulateUnorderedParticle(ray, rayHitInfo.hitDistance, mediumExtinction, insideMaterial,
+      currentEmissiveRadiance * float3(radianceAttenuation), currentRadianceAttenuation,
+      alphaColorSum, alphaWeightSum, alphaTransProd);
 
 #ifdef RAY_TRACING_PRIMARY_RAY
 #ifndef GBUFFER_PSR
@@ -812,23 +820,9 @@ void resolveVertexUnordered<
         surfaceIndex = rayInteraction.surfaceIndex;
       }
 
-      float3 volumeAttenuation = atmosphereTransmittance<SceneAtmosphereFog>(cb.volumeArgs,
-        CloudWeatherSampler, CloudBaseSampler, CloudDetailSampler, ray.origin, ray.direction, rayHitInfo.hitDistance,
-        mediumExtinction, insideMaterial, sceneAirTables(cb.volumeArgs.air, samplers[uint(cb.volumeArgs.air.tableSamplerIndex)]));
-
-      // depth weight for this hit
-      float w = oitDepthWeight(rayHitInfo.hitDistance, ray.tMax);
-
-      float3 src = currentEmissiveRadiance * float3(radianceAttenuation) * volumeAttenuation;
-
-      // Extinction-based alpha
-      float alphaVal = saturate(1.f - currentRadianceAttenuation);
-
-      // premultiplied color
-      float3 Ci = src * alphaVal;
-      alphaColorSum  += Ci * w;
-      alphaWeightSum += alphaVal * w;
-      alphaTransProd *= (1.f - alphaVal);
+      accumulateUnorderedParticle(ray, rayHitInfo.hitDistance, mediumExtinction, insideMaterial,
+        currentEmissiveRadiance * float3(radianceAttenuation), currentRadianceAttenuation,
+        alphaColorSum, alphaWeightSum, alphaTransProd);
     }
 
     if (!handledInteraction)
