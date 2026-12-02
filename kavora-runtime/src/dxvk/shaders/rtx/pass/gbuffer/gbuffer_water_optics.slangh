@@ -4,6 +4,7 @@
 
 import "rtx/concept/camera/camera.slang";
 import "rtx/concept/ray/ray_differentials.slang";
+import "rtx/pass/gbuffer/gbuffer_water_optical_cell.slang";
 
 layout(rg32ui, binding = GBUFFER_BINDING_WATER_OPTICS_CURRENT)
 RWTexture2D<uint2> WaterOpticsCurrent;
@@ -126,23 +127,13 @@ bool waterOpticalDirectionMatches(float3 predicted, float3 traced)
   return length(predicted - traced) <= 0.0003f;
 }
 
-struct WaterNormalPatch
-{
-  float3 normal;
-  float3 dx;
-  float3 dy;
-};
-
-bool waterPreviousNormal(float2 center, uint plane, out WaterNormalPatch patch)
+bool waterPreviousNormal(int2 corner, uint plane, out WaterNormalPatch patch)
 {
   patch = {};
-  const float2 pixel = center - 0.5f;
-  const int2 corner = int2(floor(pixel));
   if (any(corner < 0) || any(corner + 1 >= int2(cb.camera.resolution)))
   {
     return false;
   }
-  const float2 f = frac(pixel);
   const uint2 a = WaterOpticsPrevious[corner];
   const uint2 b = WaterOpticsPrevious[corner + int2(1, 0)];
   const uint2 c = WaterOpticsPrevious[corner + int2(0, 1)];
@@ -154,14 +145,10 @@ bool waterPreviousNormal(float2 center, uint plane, out WaterNormalPatch patch)
   {
     return false;
   }
-  const float3 na = snorm2x16ToSphereDirection(a.x), nb = snorm2x16ToSphereDirection(b.x);
-  const float3 nc = snorm2x16ToSphereDirection(c.x), nd = snorm2x16ToSphereDirection(d.x);
-  const float3 top = lerp(na, nb, f.x), bottom = lerp(nc, nd, f.x);
-  const float3 interpolated = lerp(top, bottom, f.y);
-  const float invLength = rsqrt(dot(interpolated, interpolated));
-  patch.normal = interpolated * invLength;
-  patch.dx = unitVectorDerivative(patch.normal, invLength, lerp(nb - na, nd - nc, f.y));
-  patch.dy = unitVectorDerivative(patch.normal, invLength, bottom - top);
+  patch.n00 = snorm2x16ToSphereDirection(a.x);
+  patch.n10 = snorm2x16ToSphereDirection(b.x);
+  patch.n01 = snorm2x16ToSphereDirection(c.x);
+  patch.n11 = snorm2x16ToSphereDirection(d.x);
   return true;
 }
 
@@ -171,13 +158,67 @@ float3 previousWaterViewRay(float4 clip)
   return mul(float3x3(cb.camera.prevViewToWorld), mul(cb.camera.prevProjectionToViewJittered, clip).xyz);
 }
 
-float3 waterMatchDerivative(float3 incident, float3 normal, float3 outgoing, float3 towardTarget,
-  float3 di, float3 dn, bool transmission, float eta, float distanceRatio)
+struct WaterPreviousRay
 {
-  // Differentiate the intersection with the water plane as well as its normal.
-  const float3 dp = di - incident * (waterOpticalElevation(di) / waterOpticalElevation(incident));
-  return opticalDirectionDerivative(incident, normal, outgoing, di, dn, transmission, eta)
-    + unitVectorDerivative(towardTarget, distanceRatio, dp);
+  float3 incident, outgoing, target;
+  float inverseRayLength, waterDistance, targetDistance;
+};
+
+struct WaterPreviousPath
+{
+  float3 targetFromEye;
+  float planeDelta, eta, spread, currentDistance;
+  uint key;
+  bool transmission;
+
+  WaterOpticalHistory evaluate(float3 viewRay, float3 normal, out WaterPreviousRay ray)
+  {
+    ray = {};
+    ray.inverseRayLength = rsqrt(dot(viewRay, viewRay));
+    ray.incident = viewRay * ray.inverseRayLength;
+    const float up = waterOpticalElevation(ray.incident);
+    if (abs(up) < 1e-5f || planeDelta * up <= 0.0f || dot(ray.incident, normal) >= 0.0f)
+      return WaterOpticalHistory::PreviousInterface;
+    ray.waterDistance = planeDelta / up;
+    const float3 offset = targetFromEye - ray.incident * ray.waterDistance;
+    ray.targetDistance = key == kWaterSkyEndpoint ? 0.0f : length(offset);
+    ray.target = key == kWaterSkyEndpoint ? targetFromEye : offset / max(ray.targetDistance, 1e-6f);
+    ray.outgoing = waterOpticalRay(ray.incident, normal, transmission, eta);
+    return dot(ray.outgoing, ray.target) > 0.0f ? WaterOpticalHistory::Accepted : WaterOpticalHistory::PreviousDirection;
+  }
+
+  uint4 endpoints(int2 corner)
+  {
+    const uint c = transmission ? 1u : 0u;
+    return uint4(WaterEndpointPrevious[corner][c], WaterEndpointPrevious[corner + int2(1, 0)][c],
+      WaterEndpointPrevious[corner + int2(0, 1)][c], WaterEndpointPrevious[corner + 1][c]);
+  }
+
+  WaterOpticalHistory validate(uint4 records, float2 f, float targetDistance)
+  {
+    const float4 weights = float4((1.0f - f.x) * (1.0f - f.y), f.x * (1.0f - f.y), (1.0f - f.x) * f.y, f.x * f.y);
+    const float4 matched = weights * float4(((records & kWaterEndpointBit) != 0) & ((records >> kWaterEndpointDepthBits) == key));
+    const float coverage = dot(matched, float4(1));
+    if (coverage <= 0.5f)
+      return WaterOpticalHistory::EndpointCoverage;
+    if (key != kWaterSkyEndpoint)
+    {
+      const float4 depths = asfloat((records & (kWaterEndpointDepthMask & ~kWaterEndpointFlags)) << (31 - kWaterEndpointDepthBits));
+      const float previousDistance = dot(depths, matched) / coverage;
+      const float depthTolerance = 2.0f * spread * (currentDistance + targetDistance) + 0.001f * targetDistance;
+      if (abs(previousDistance - targetDistance) > depthTolerance)
+        return WaterOpticalHistory::EndpointDepth;
+    }
+    return dot(matched, float4((records & kWaterGuideDominantBit) != 0)) > 0.5f
+      ? WaterOpticalHistory::Accepted : WaterOpticalHistory::PreviousLobeMismatch;
+  }
+};
+
+// Negative derivative of the direction from the previous water point to the receiver.
+float3 waterTargetSlope(WaterPreviousRay ray, float3 di, float distanceRatio)
+{
+  const float3 dp = di - ray.incident * (waterOpticalElevation(di) / waterOpticalElevation(ray.incident));
+  return unitVectorDerivative(ray.target, distanceRatio, dp);
 }
 
 WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing, WaterOpticalEndpoint endpoint,
@@ -222,52 +263,89 @@ WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing,
   {
     return WaterOpticalHistory::PreviousProjection;
   }
-  float2 center = (clip.xy / clip.w * float2(0.5f, -0.5f) + 0.5f) * float2(cb.camera.resolution);
+  const float2 projected = (clip.xy / clip.w * float2(0.5f, -0.5f) + 0.5f) * float2(cb.camera.resolution);
+  float2 center = projected;
   const float2 ndcPerPixel = float2(2.0f, -2.0f) / float2(cb.camera.resolution);
   const float3 rayDx = previousWaterViewRay(float4(ndcPerPixel.x, 0, 0, 0));
   const float3 rayDy = previousWaterViewRay(float4(0, ndcPerPixel.y, 0, 0));
   float3 viewRay = previousWaterViewRay(float4(clip.xy / clip.w, 1, 1));
-  float3 previous;
-  float targetDistance;
+  const WaterPreviousPath path = { distant ? endpoint.previousTarget : endpoint.previousTarget - eye,
+    height - waterOpticalElevation(eye), eta, view.spreadAngle, length(current - eye), endpoint.key, transmission };
+  WaterPreviousRay previous;
+  WaterOpticalHistory history;
   [loop]
   for (uint i = 0; ; ++i)
   {
+    const int2 corner = int2(floor(center - 0.5f));
+    const float2 f = frac(center - 0.5f);
     WaterNormalPatch patch;
-    if (!waterPreviousNormal(center, water.y, patch))
+    if (!waterPreviousNormal(corner, water.y, patch))
     {
       return WaterOpticalHistory::PreviousInterface;
     }
-    const float invRayLength = rsqrt(dot(viewRay, viewRay));
-    previous = viewRay * invRayLength;
-    const float up = waterOpticalElevation(previous);
-    const float elevationDelta = height - waterOpticalElevation(eye);
-    if (abs(up) < 1e-5f || elevationDelta * up <= 0.0f || dot(previous, patch.normal) >= 0.0f)
-    {
-      return WaterOpticalHistory::PreviousInterface;
-    }
-    const float waterDistance = elevationDelta / up;
-    const float3 offset = (endpoint.previousTarget - eye) - previous * waterDistance;
-    targetDistance = distant ? 0.0f : length(offset);
-    const float3 target = distant ? endpoint.previousTarget : offset / max(targetDistance, 1e-6f);
-    const float3 outgoing = waterOpticalRay(previous, patch.normal, transmission, eta);
-    if (dot(outgoing, target) <= 0.0f)
-    {
-      return WaterOpticalHistory::PreviousDirection;
-    }
-    const float3 error = outgoing - target;
+    const float3 n = patch.sample(f);
+    const float inverseNormalLength = rsqrt(dot(n, n));
+    const float3 normal = n * inverseNormalLength;
+    history = path.evaluate(viewRay, normal, previous);
+    if (history != WaterOpticalHistory::Accepted)
+      return history;
+    const float3 error = previous.outgoing - previous.target;
     if (dot(error, error) <= tolerance * tolerance)
     {
+      history = path.validate(path.endpoints(corner), f, previous.targetDistance);
+      if (history != WaterOpticalHistory::Accepted && history != WaterOpticalHistory::PreviousLobeMismatch)
+        return history;
       break;
     }
-    if (i == 3 || (transmission && abs(dot(outgoing, patch.normal)) < kRayDifferentialMinCosine))
+    if (transmission && abs(dot(previous.outgoing, normal)) < kRayDifferentialMinCosine)
     {
       return WaterOpticalHistory::NoConvergence;
     }
-    const float ratio = distant ? 0.0f : waterDistance / max(targetDistance, 1e-6f);
-    const float3 dx = waterMatchDerivative(previous, patch.normal, outgoing, target,
-      unitVectorDerivative(previous, invRayLength, rayDx), patch.dx, transmission, eta, ratio);
-    const float3 dy = waterMatchDerivative(previous, patch.normal, outgoing, target,
-      unitVectorDerivative(previous, invRayLength, rayDy), patch.dy, transmission, eta, ratio);
+    const float3 diX = unitVectorDerivative(previous.incident, previous.inverseRayLength, rayDx);
+    const float3 diY = unitVectorDerivative(previous.incident, previous.inverseRayLength, rayDy);
+    const float ratio = distant ? 0.0f : previous.waterDistance / max(previous.targetDistance, 1e-6f);
+    const float3 targetX = waterTargetSlope(previous, diX, ratio);
+    const float3 targetY = waterTargetSlope(previous, diY, ratio);
+    const float snell = transmission ? eta : 1.0f;
+    WaterCellRoots roots = waterOpticalCellRoots(patch, f, snell * previous.incident - previous.target,
+      snell * diX + targetX, snell * diY + targetY, cb.isZUp != 0);
+    // A fold can give two local correspondences. Try the closest to the projected interface first.
+    roots.orderFrom(f + (projected - center));
+    bool found = false;
+    uint4 records = 0;
+    bool haveRecords = false;
+    [loop]
+    for (uint r = 0; r < roots.count; ++r)
+    {
+      const float2 uv = r == 0 ? roots.first : roots.second;
+      const float2 offset = uv - f;
+      WaterPreviousRay candidate;
+      if (path.evaluate(viewRay + rayDx * offset.x + rayDy * offset.y, normalize(patch.sample(uv)), candidate) != WaterOpticalHistory::Accepted)
+        continue;
+      const float3 residual = candidate.outgoing - candidate.target;
+      if (dot(residual, residual) > tolerance * tolerance)
+        continue;
+      if (!haveRecords)
+      {
+        records = path.endpoints(corner);
+        haveRecords = true;
+      }
+      if (path.validate(records, uv, candidate.targetDistance) == WaterOpticalHistory::Accepted)
+      {
+        previous = candidate;
+        found = true;
+        break;
+      }
+    }
+    if (found)
+      break;
+    if (i == 3)
+      return WaterOpticalHistory::NoConvergence;
+
+    const float3 dnX = unitVectorDerivative(normal, inverseNormalLength, lerp(patch.n10 - patch.n00, patch.n11 - patch.n01, f.y));
+    const float3 dnY = unitVectorDerivative(normal, inverseNormalLength, lerp(patch.n01, patch.n11, f.x) - lerp(patch.n00, patch.n10, f.x));
+    const float3 dx = opticalDirectionDerivative(previous.incident, normal, previous.outgoing, diX, dnX, transmission, eta) + targetX;
+    const float3 dy = opticalDirectionDerivative(previous.incident, normal, previous.outgoing, diY, dnY, transmission, eta) + targetY;
     const float3 area = cross(dx, dy);
     const float norm2 = dot(area, area);
     if (!(norm2 > 1.1920929e-7f * dot(dx, dx) * dot(dy, dy)))
@@ -278,34 +356,9 @@ WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing,
     center -= step;
     viewRay -= rayDx * step.x + rayDy * step.y;
   }
-  const int2 corner = int2(floor(center - 0.5f));
-  const uint channel = transmission ? 1u : 0u;
-  const uint4 endpoints = uint4(WaterEndpointPrevious[corner][channel],
-    WaterEndpointPrevious[corner + int2(1, 0)][channel],
-    WaterEndpointPrevious[corner + int2(0, 1)][channel],
-    WaterEndpointPrevious[corner + 1][channel]);
-  const float2 f = frac(center - 0.5f);
-  const float4 weights = float4((1.0f - f.x) * (1.0f - f.y), f.x * (1.0f - f.y), (1.0f - f.x) * f.y, f.x * f.y);
-  const float4 matched = weights * float4(((endpoints & kWaterEndpointBit) != 0) & ((endpoints >> kWaterEndpointDepthBits) == endpoint.key));
-  const float coverage = dot(matched, float4(1));
-  if (coverage <= 0.5f)
-  {
-    return WaterOpticalHistory::EndpointCoverage;
-  }
-  if (!distant)
-  {
-    const float4 depths = asfloat((endpoints & (kWaterEndpointDepthMask & ~kWaterEndpointFlags)) << (31 - kWaterEndpointDepthBits));
-    const float previousDistance = dot(depths, matched) / coverage;
-    const float footprint = 2.0f * view.spreadAngle * (length(current - eye) + targetDistance);
-    const float depthTolerance = footprint + 0.001f * targetDistance;
-    if (abs(previousDistance - targetDistance) > depthTolerance)
-    {
-      return WaterOpticalHistory::EndpointDepth;
-    }
-  }
   // Resolve correspondence at the actual sample positions, then project both
   // directions without jitter. NGX receives the jitter offset separately.
-  const float4 previousClip = mul(cb.camera.prevWorldToProjection, float4(previous, 0));
+  const float4 previousClip = mul(cb.camera.prevWorldToProjection, float4(previous.incident, 0));
   const float3 currentViewDirection = mul(float3x3(cb.camera.worldToView), view.direction);
   const float4 currentClip = mul(cb.camera.viewToProjection, float4(currentViewDirection, 0));
   if (previousClip.w <= 0.0f || currentClip.w <= 0.0f)
@@ -317,6 +370,5 @@ WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing,
   {
     return WaterOpticalHistory::InvalidMotion;
   }
-  return dot(matched, float4((endpoints & kWaterGuideDominantBit) != 0)) > 0.5f
-    ? WaterOpticalHistory::Accepted : WaterOpticalHistory::PreviousLobeMismatch;
+  return history;
 }
