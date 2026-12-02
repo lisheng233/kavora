@@ -7,6 +7,7 @@
 module revelation_cloud;
 
 static const float kCloudDensityEpsilon = 0.001;
+static const float kProfileTexelInset = 0.5f / 32.0f;
 
 public struct RevelationField
 {
@@ -59,7 +60,8 @@ public float revelationLowDensity(RevelationField field, float3 rayPos, float he
   const float2 stepEdge = lerp(float2(0.7, 1.0) - coverage * 0.5,
     float2(0.1, 0.3), wetness * wetness);
   coverage = linearstep(stepEdge.x, stepEdge.y, cloudMap.x);
-  if (coverage < 0.1)
+  // The last height row of the authored profile is empty for every cloud type.
+  if (coverage < 0.1 || heightFraction >= (1.0f - kProfileTexelInset) * cloudMap.x)
   {
     return 0;
   }
@@ -68,7 +70,7 @@ public float revelationLowDensity(RevelationField field, float3 rayPos, float he
 
   heightFraction = saturate(heightFraction / cloudMap.x);
   // Iris defaults to linear filtering and edge clamp for this raw LUT.
-  const float2 profileUV = clamp(float2(cloudMap.y, heightFraction), 0.5 / 32.0, 1.0 - 0.5 / 32.0);
+  const float2 profileUV = clamp(float2(cloudMap.y, heightFraction), kProfileTexelInset, 1.0f - kProfileTexelInset);
   const float gradient = field.map.SampleLevel(float3(profileUV, 2), 5).x;
   const float dimensionalProfile = gradient * coverage;
   const float noiseTexels = footprint * (128.0 / 2000.0);

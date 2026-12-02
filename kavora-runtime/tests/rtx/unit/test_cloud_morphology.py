@@ -78,6 +78,7 @@ def check_source_morphology(probe, textures):
         next_offset = offset + side * side * 4
         maps.append(raw[offset:next_offset].reshape(side, side, 4))
         offset = next_offset
+    assert not maps[2][-1, :, 0].any(), "low-cloud density skips the empty top row of the profile"
     body = np.fromfile(CLOUD_ASSETS / TEXTURE_FILES["Base"], dtype=np.uint8).reshape(128, 128, 128, 1)
     curl = np.fromfile(CLOUD_ASSETS / TEXTURE_FILES["Detail"], dtype=np.uint8).reshape(64, 64, 64, 4)
     rng = np.random.default_rng(321)
