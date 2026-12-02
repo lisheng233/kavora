@@ -97,7 +97,7 @@ float waterOpticalElevation(float3 position)
   return cb.isZUp ? position.z : position.y;
 }
 
-void recordWaterOpticalInterface(uint2 pixel, uint surfaceIndex, Surface surface, SurfaceInteraction hit,
+void recordWaterOpticalInterface(uint2 pixel, uint surfaceIndex, uint horizontalPlane, Surface surface, SurfaceInteraction hit,
   PolymorphicSurfaceMaterialInteraction material, bool cameraSegment)
 {
   if ((cb.waterOpticsMode & GBUFFER_WATER_OPTICS_INTERFACE) == 0)
@@ -108,11 +108,11 @@ void recordWaterOpticalInterface(uint2 pixel, uint surfaceIndex, Surface surface
     (material.bdata0 & TRANSLUCENT_SURFACE_MATERIAL_FLAG_SIMULATED_WATER);
   if (cameraSegment && animated && surface.isStatic && abs(waterOpticalElevation(hit.triangleNormal)) > 0.999f)
   {
-    const float height = waterOpticalElevation(hit.position);
-    WaterOpticsCurrent[pixel] = uint2(sphereDirectionToSnorm2x16(material.shadingNormal),
-      asuint(height == 0.0f ? 0.0f : height) ^ 0x80000000u);
     const float2 lateralNormal = cb.isZUp ? hit.triangleNormal.xy : hit.triangleNormal.xz;
-    WaterSurfaceId[pixel] = all(lateralNormal == 0.0f) ? surfaceIndex : SURFACE_INDEX_INVALID;
+    const bool horizontal = horizontalPlane != 0u && all(lateralNormal == 0.0f);
+    const uint plane = horizontal ? horizontalPlane : packOpticalPlaneHeight(waterOpticalElevation(hit.position));
+    WaterOpticsCurrent[pixel] = uint2(sphereDirectionToSnorm2x16(material.shadingNormal), plane);
+    WaterSurfaceId[pixel] = horizontal ? surfaceIndex : SURFACE_INDEX_INVALID;
   }
 }
 

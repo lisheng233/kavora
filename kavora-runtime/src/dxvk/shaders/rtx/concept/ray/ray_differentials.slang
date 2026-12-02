@@ -4,6 +4,26 @@ module ray_differentials;
 
 public static const float kRayDifferentialMinCosine = 1e-4f;
 
+// The cleared plane record is zero. Both signs of a world height of zero
+// encode the same valid plane; every other finite height retains all its bits.
+public uint packOpticalPlaneHeight(float height)
+{
+  const uint bits = asuint(height);
+  return ((bits & 0x7fffffffu) == 0u ? 0u : bits) ^ 0x80000000u;
+}
+
+// The two world-space edges have already been computed for the triangle normal.
+// A horizontal triangle has one elevation. Taking it from a vertex makes its
+// representation independent of the hit's barycentric coordinates.
+public uint horizontalOpticalPlane(float3x4 objectToWorld, float3 vertex, float3 edge01, float3 edge02, bool zUp)
+{
+  const float2 verticalEdges = zUp ? float2(edge01.z, edge02.z) : float2(edge01.y, edge02.y);
+  if (any(verticalEdges != 0.0f))
+    return 0u;
+  const float4 heightRow = zUp ? objectToWorld[2] : objectToWorld[1];
+  return packOpticalPlaneHeight(dot(heightRow, float4(vertex, 1.0f)));
+}
+
 [ForceInline]
 public float3 unitVectorDerivative(float3 unit, float inverseLength, float3 delta)
 {

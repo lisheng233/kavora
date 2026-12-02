@@ -370,11 +370,12 @@ vec3 surfaceInteractionCalcVertexNormal(
 // the result, see surfaceInteractionCreateWithoutMotion. That avoids the previous position loads, and lets the interpolated
 // normal be accumulated one vertex at a time instead of holding all three vertex normals live.
 SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let ComputeMotionAndShadowTerminator : bool,
-  Footprint : ISurfaceFootprint, let MatchedIorBoundary : bool = false>(
+  Footprint : ISurfaceFootprint, let MatchedIorBoundary : bool = false, let CaptureOpticalPlane : bool = false>(
   Surface surface, RayInteraction rayInteraction, Ray ray, Footprint footprint,
-  bool usePreviousPositions, uint footprintMode, out float uniformExtinction)
+  bool usePreviousPositions, uint footprintMode, out float uniformExtinction, out uint opticalPlane)
 {
   uniformExtinction = 0.0f;
+  opticalPlane = 0u;
   // Compute vertex indicies
 
   uint idx[3];
@@ -470,6 +471,10 @@ SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let
 
   const vec3 ab = mul(objectToWorld, vec4(positions[1] - positions[0], 0.0f));
   const vec3 ac = mul(objectToWorld, vec4(positions[2] - positions[0], 0.0f));
+  if (CaptureOpticalPlane && rayInteraction.materialType == surfaceMaterialTypeTranslucent && surface.isStatic)
+  {
+    opticalPlane = horizontalOpticalPlane(objectToWorld, positions[0], ab, ac, cb.isZUp);
+  }
   const vec3 trianglePositions[3] = { vec3(0.0f), ab, ac };
   const vec3 worldTriangleVector = cross(ab, ac);
 
@@ -958,16 +963,17 @@ SurfaceInteraction surfaceInteractionCreate<let GenerateTangents : bool>(
   bool usePreviousPositions = false, uint footprintMode = kFootprintFromRayDirection)
 {
   float unusedExtinction;
+  uint unusedPlane;
   return surfaceInteractionCreateImpl<GenerateTangents, true, RayConeFootprint>(
-    surface, rayInteraction, ray, RayConeFootprint(), usePreviousPositions, footprintMode, unusedExtinction);
+    surface, rayInteraction, ray, RayConeFootprint(), usePreviousPositions, footprintMode, unusedExtinction, unusedPlane);
 }
 
-SurfaceInteraction surfaceInteractionCreateWithFootprint<Footprint : ISurfaceFootprint>(
-  Surface surface, RayInteraction rayInteraction, Ray ray, Footprint footprint)
+SurfaceInteraction surfaceInteractionCreateWithFootprint<Footprint : ISurfaceFootprint, let CaptureOpticalPlane : bool>(
+  Surface surface, RayInteraction rayInteraction, Ray ray, Footprint footprint, out uint opticalPlane)
 {
   float unusedExtinction;
-  return surfaceInteractionCreateImpl<SurfaceGenerateTangents, true, Footprint>(
-    surface, rayInteraction, ray, footprint, false, kFootprintFromRayDirection, unusedExtinction);
+  return surfaceInteractionCreateImpl<SurfaceGenerateTangents, true, Footprint, false, CaptureOpticalPlane>(
+    surface, rayInteraction, ray, footprint, false, kFootprintFromRayDirection, unusedExtinction, opticalPlane);
 }
 
 // Creates a surface interaction whose motion and shadow terminator offset are left at zero.
@@ -977,15 +983,23 @@ SurfaceInteraction surfaceInteractionCreateWithoutMotion<let GenerateTangents : 
   bool usePreviousPositions = false, uint footprintMode = kFootprintFromRayDirection)
 {
   float unusedExtinction;
+  uint unusedPlane;
   return surfaceInteractionCreateImpl<GenerateTangents, false, RayConeFootprint>(
-    surface, rayInteraction, ray, RayConeFootprint(), usePreviousPositions, footprintMode, unusedExtinction);
+    surface, rayInteraction, ray, RayConeFootprint(), usePreviousPositions, footprintMode, unusedExtinction, unusedPlane);
+}
+
+SurfaceInteraction surfaceInteractionCreateMatchedIorBoundary<let CaptureOpticalPlane : bool>(Surface surface, RayInteraction interaction, Ray ray,
+  out float uniformExtinction, out uint opticalPlane)
+{
+  return surfaceInteractionCreateImpl<SurfaceIgnoreTangents, false, RayConeFootprint, true, CaptureOpticalPlane>(
+    surface, interaction, ray, RayConeFootprint(), false, kFootprintFromRayDirection, uniformExtinction, opticalPlane);
 }
 
 SurfaceInteraction surfaceInteractionCreateMatchedIorBoundary(Surface surface, RayInteraction interaction, Ray ray,
   out float uniformExtinction)
 {
-  return surfaceInteractionCreateImpl<SurfaceIgnoreTangents, false, RayConeFootprint, true>(
-    surface, interaction, ray, RayConeFootprint(), false, kFootprintFromRayDirection, uniformExtinction);
+  uint unusedPlane;
+  return surfaceInteractionCreateMatchedIorBoundary<false>(surface, interaction, ray, uniformExtinction, unusedPlane);
 }
 
 // Todo: Surface interaction construction function from sampled position

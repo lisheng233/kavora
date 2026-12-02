@@ -78,6 +78,7 @@ GeometryResolverState geometryResolverStateCreateEmpty(u16vec2 pixelCoordinate, 
 
 struct PrimaryMaterialContext : IVertexMaterialContext
 {
+  static const bool captureOpticalPlane = true;
   uvec2 pixelCoordinate;
   float accumulatedHitDistance;
   PortalSpace2BitsType portalSpace;
@@ -88,6 +89,9 @@ struct PrimaryMaterialContext : IVertexMaterialContext
   MemoryDecalMaterialInteraction decal;
   uint numUnorderedInteractions;
   int surfaceIndex;
+  uint opticalPlane;
+
+  [mutating] void setOpticalPlane(uint plane) { opticalPlane = plane; }
 
   [mutating] void prepare(RayInteraction rayInteraction, SurfaceInteraction surfaceInteraction,
     bool pomOpaqueSurfaceEncountered, bool isRaytracedRenderTarget)
@@ -406,7 +410,8 @@ void geometryResolverVertex(
   }
 
   // Note: Virtual hit distance and motion account for the ray traversing ray portals and PSR interactions.
-  recordWaterOpticalInterface(geometryResolverState.pixelCoordinate, interaction.surfaceIndex, surface, surfaceInteraction, material,
+  recordWaterOpticalInterface(geometryResolverState.pixelCoordinate, interaction.surfaceIndex, materialContext.opticalPlane,
+    surface, surfaceInteraction, material,
     !geometryResolverState.directionAltered && !geometryResolverState.isViewModelSurface &&
     geometryResolverState.portalSpace == PORTAL_SPACE_NONE);
   const vec3 virtualMotion = quaternionTransformVector(geometryResolverState.accumulatedRotation, surfaceInteraction.motion, true);

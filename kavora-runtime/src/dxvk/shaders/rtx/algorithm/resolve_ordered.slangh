@@ -127,12 +127,16 @@ void resolveVertexFinalMiss<let overrideRayInteraction : bool, T : IBasePayloadS
 // A caller can resolve overlays after accepting a hit, before its full material is evaluated.
 interface IVertexMaterialContext
 {
+  static const bool captureOpticalPlane;
+  [mutating] void setOpticalPlane(uint plane);
   [mutating] void prepare(RayInteraction rayInteraction, SurfaceInteraction surfaceInteraction,
     bool pomOpaqueSurfaceEncountered, bool isRaytracedRenderTarget);
 }
 
 struct VertexMaterialContext : IVertexMaterialContext
 {
+  static const bool captureOpticalPlane = false;
+  [mutating] void setOpticalPlane(uint plane) { }
   [mutating] void prepare(RayInteraction rayInteraction, SurfaceInteraction surfaceInteraction,
     bool pomOpaqueSurfaceEncountered, bool isRaytracedRenderTarget)
   {
@@ -203,14 +207,18 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
 
     surface = surfaces[uint(rayInteraction.surfaceIndex)];
     matchedIorBoundary = rayInteraction.materialType == surfaceMaterialTypeTranslucent && surface.isMatchedIorBoundary;
+    uint opticalPlane;
     if (matchedIorBoundary)
     {
-      surfaceInteraction = surfaceInteractionCreateMatchedIorBoundary(surface, rayInteraction, ray, uniformExtinction);
+      surfaceInteraction = surfaceInteractionCreateMatchedIorBoundary<M.captureOpticalPlane>(
+        surface, rayInteraction, ray, uniformExtinction, opticalPlane);
     }
     else
     {
-      surfaceInteraction = surfaceInteractionCreateWithFootprint<Footprint>(surface, rayInteraction, ray, footprint);
+      surfaceInteraction = surfaceInteractionCreateWithFootprint<Footprint, M.captureOpticalPlane>(
+        surface, rayInteraction, ray, footprint, opticalPlane);
     }
+    materialContext.setOpticalPlane(opticalPlane);
 
     surfaceClipped = isSurfaceClipped(surface, surfaceInteraction) && resolveVertexState.continueResolving;
     if (!surfaceClipped && !evalViewDistance(cb.viewDistanceArgs, cb.isZUp, camera, surfaceInteraction.position))
