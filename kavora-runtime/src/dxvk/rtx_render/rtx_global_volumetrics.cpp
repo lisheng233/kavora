@@ -676,16 +676,12 @@ namespace dxvk {
 
     const float atmosphereHeight = atmosphereHeightMeters() * RtxOptions::getMeterToWorldUnitScale();
     const float planetRadius = atmospherePlanetRadiusMeters() * RtxOptions::getMeterToWorldUnitScale();
-    // Create a virtual planet center by projecting the camera position onto the plane defined by the origin and scene up direction.
-    // Todo: Consider pre-transforming this planet center into the various volume camera translated world spaces to avoid needing to do this translation on the GPU constantly. May be just as costly however
-    // to do an additional indexed lookup rather than a simple subtraction however, but depends on how well the compiler can optimize such things.
-    const Vector3 planetCenter = project(mainCamera.getPosition(), Vector3(), sceneUpDirection) - sceneUpDirection * planetRadius;
-    const float atmosphereRadius = atmosphereHeight + planetRadius;
+    const Vector3 ground = project(mainCamera.getPosition(), Vector3(), sceneUpDirection);
 
     volumeArgs.enableAtmosphere = enableAtmosphere();
     volumeArgs.sceneUpDirection = sceneUpDirection;
-    volumeArgs.planetCenter = planetCenter;
-    volumeArgs.atmosphereRadiusSquared = atmosphereRadius * atmosphereRadius;
+    volumeArgs.weatherSphereTop = ground + sceneUpDirection * atmosphereHeight;
+    volumeArgs.weatherSphereRadius = planetRadius + atmosphereHeight;
     volumeArgs.maxAttenuationDistanceForNoAtmosphere = transmittanceMeasurementDistance * 5;
     volumeArgs.heightFogBaseHeight = heightFogBaseHeightMeters() * RtxOptions::getMeterToWorldUnitScale();
     volumeArgs.heightFogFalloff = heightFogFalloffMeters() * RtxOptions::getMeterToWorldUnitScale();

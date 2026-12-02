@@ -95,9 +95,9 @@ float skySphereExit(float b, float c)
 }
 
 // Bound dot(centerToOrigin, d) over every direction within angle of the central ray.
-float2 skyProjectionRange(float b, float radiusSquared, float angle)
+float2 skyProjectionRange(float b, float perpendicular, float angle)
 {
-  const float span = angle * (sqrt(max(0.0f, radiusSquared - b * b)) + 0.5f * angle * abs(b));
+  const float span = angle * (perpendicular + 0.5f * angle * abs(b));
   return b + float2(-span, span);
 }
 
@@ -112,7 +112,8 @@ bool skyAirTailMatches(AirArgs air, float3 camera, float3 direction, float angle
     return false;
   }
   const float b = dot(p, direction) + air.innerRadius * dot(air.up, direction);
-  const float2 projection = skyProjectionRange(b, lower + air.innerRadius * air.innerRadius, angle);
+  const float perpendicular = sqrt(max(0.0f, lower + air.innerRadius * air.innerRadius - b * b));
+  const float2 projection = skyProjectionRange(b, perpendicular, angle);
   const float horizon = -sqrt(lower);
   // The near root ends at deep air on the inward leg. The top exit is on the outward leg.
   const float queryEndAlong = dot(airCoordinates(air, origin), rayDirection)
@@ -174,17 +175,18 @@ public bool projectCloudSkyTail(VolumeArgs volume, float3 camera, float3 origin,
   // A bilinear lat-long tap can reach one row and one column from its center.
   const float angle = 1.414214f * kCloudSkyTexelAngle + filterRadius;
   float farthestStart = radius;
-  if (volume.enable && volume.enableAtmosphere)
+  if (volume.enable && volume.enableAtmosphere && volume.weatherSphereRadius > 0.0f)
   {
-    const float3 fromCenter = camera - volume.planetCenter;
-    const float r2 = dot(fromCenter, fromCenter);
-    const float c = r2 - volume.atmosphereRadiusSquared;
-    const float b = dot(fromCenter, cacheDirection);
-    const float2 projection = skyProjectionRange(b, r2, angle);
-    const float farExit = skySphereExit(projection.x, c);
+    const float3 fromTop = camera - volume.weatherSphereTop;
+    const float3 fromCenter = fromTop + volume.weatherSphereRadius * volume.sceneUpDirection;
+    float b;
+    float c;
+    weatherSphereEquation(volume, fromTop, cacheDirection, b, c);
+    const float2 projection = skyProjectionRange(b, length(cross(fromCenter, cacheDirection)), angle);
+    const float farExit = weatherSphereRoots(projection.x, c).y;
     if (fogEnd > ballEnd)
     {
-      const float nearExit = skySphereExit(projection.y, c);
+      const float nearExit = weatherSphereRoots(projection.y, c).y;
       // Reject the near side of a detached weather sphere and footprints which
       // cross its silhouette or span more than one cloud feature scale in depth.
       if (b + radial <= 0.0f || nearExit <= radius || farExit - nearExit > volume.clouds.shapeScale)

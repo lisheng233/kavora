@@ -106,8 +106,9 @@ void skyTailGeometry(uint index : SV_DispatchThreadID)
   volume.enable = (flags & 3) != 0;
   volume.enableAtmosphere = (flags & 1) != 0;
   volume.maxAttenuationDistanceForNoAtmosphere = 500.0f;
-  volume.planetCenter = float3(0, -6360000, 0);
-  volume.atmosphereRadiusSquared = 6362000.0f * 6362000.0f;
+  volume.sceneUpDirection = float3(0, 1, 0);
+  volume.weatherSphereTop = float3(0, 2000, 0);
+  volume.weatherSphereRadius = 6362000.0f;
   volume.air.enable = (flags & 4) != 0;
   volume.air.up = float3(0, 1, 0);
   volume.air.innerRadius = 6348.0f;

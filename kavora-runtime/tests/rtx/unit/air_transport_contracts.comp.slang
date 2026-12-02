@@ -74,14 +74,17 @@ void weatherIntervals(uint index : SV_DispatchThreadID)
   if (index >= Count) return;
   VolumeArgs volume = {};
   volume.air = Air;
-  volume.enable = 1;
-  volume.enableAtmosphere = 1;
-  volume.planetCenter = float3(2000, -6360000, -3000);
-  volume.atmosphereRadiusSquared = 6362000.0f * 6362000.0f;
+  const uint mode = uint(Directions[index].w);
+  volume.enable = mode != 3;
+  volume.enableAtmosphere = mode != 2;
+  volume.sceneUpDirection = Air.up;
+  const float3 ground = Air.groundReference - dot(Air.groundReference, Air.up) * Air.up;
+  volume.weatherSphereTop = ground + 2000.0f * Air.up;
+  volume.weatherSphereRadius = mode == 1 ? 0.0f : 6362000.0f;
   volume.maxAttenuationDistanceForNoAtmosphere = 50;
   float2 interval;
   const bool inside = fogInterval(volume, Origins[index].xyz, Directions[index].xyz, Origins[index].w, interval);
-  Results[index] = float4(interval, float(inside), 0);
+  Results[index] = float4(inside ? interval : float2(0), float(inside), 0);
 }
 
 struct NoFog : IAtmosphereFog

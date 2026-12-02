@@ -137,7 +137,7 @@ def check_sky_tail(device):
     c = x * x + (water_height - 100000) * (2 * 6360000 + water_height + 100000)
     full_air = (-b + np.sqrt(b * b - c))[:, None]
     c_fog = x * x + (water_height - 2000) * (2 * 6360000 + water_height + 2000)
-    np.testing.assert_allclose(fog_end, -b + np.sqrt(b * b - c_fog), atol=1.8, rtol=3e-4)
+    np.testing.assert_allclose(fog_end, -b + np.sqrt(b * b - c_fog), atol=.005, rtol=2e-6)
     reference_tail = np.exp(-(full_air - begin[:, None]) * air_extinction)
     fog_extinction = 2e-4
     local_t = np.exp(-begin[:, None] * (fog_extinction + air_extinction))
@@ -164,6 +164,11 @@ def check_sky_tail(device):
                      (250, 0, 0, 6, 0, 1), (1100, 0, 0, 6, 0, 0), (1600, 0, 0, 6, 0, 0)])
     check_cases(2064, [(0, 0, 60, 5, 0, 1), (0, 0, -0.25, 5, 0, 0)])
     check_cases(101000, [(0, 0, -60, 4, 0, 0)])
+    # Even a zero-length tangent has fog at some of the cache's bilinear taps.
+    top = np.float32(2000)
+    for height in (np.nextafter(top, np.float32(-np.inf)), top, np.nextafter(top, np.float32(np.inf))):
+        values = check_cases(float(height), [(0, 0, 0, 1, 0, 0), (0, 0, 90, 1, 0, 1)])
+        np.testing.assert_array_equal(values[:, :2], 1000)
     # A collinear continuation already outside the camera ball can still exit the weather volume.
     direction = np.array([np.sqrt(0.75), 0.5, 0])
     shifted = run(device, "skyTailGeometry", [[*(camera + 1500 * direction), 5]], [[*direction, 0]], camera_height)[0]

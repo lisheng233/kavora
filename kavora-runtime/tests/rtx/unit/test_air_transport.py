@@ -142,6 +142,64 @@ class Probe:
         return output.to_numpy().view(np.float32).reshape(len(origins), stride, 4)
 
 
+def check_weather_intervals(probe):
+    radius = 6362000.
+    top = np.float32(2000)
+    below = np.nextafter(top, np.float32(-np.inf))
+    above = np.nextafter(top, np.float32(np.inf))
+    origins = np.array([
+        [2000, 0, -3000, 1e8],
+        [2000, below, -3000, 1e8],
+        [976, below, -3000, 1e8],
+        [976, top, -3000, 1e8],
+        [976, above, -3000, 1e8],
+        [2000, below, -3000, 1e8],
+        [2000, above, -3000, .0001],
+        [2000, above, -3000, .0002],
+        [2000, above, -3000, 1e8],
+        [2000, top, -3000, 12],
+        [2000, top, -3000, 12],
+    ], dtype=np.float32)
+    directions = np.array([[1, 0, 0, 0]] * 5 + [[0, 1, 0, 0]] + [[0, -1, 0, 0]] * 4 + [[0, 1, 0, 0]])
+    center = np.array([2000, -6360000, -3000], dtype=np.float64)
+    expected = np.zeros((len(origins), 3))
+    for index, (origin, direction) in enumerate(zip(origins, directions)):
+        radial = origin[:3] - center
+        ray = direction[:3]
+        along = radial @ ray
+        perpendicular = radial - along * ray
+        discriminant = radius ** 2 - perpendicular @ perpendicular
+        if discriminant > 0:
+            root = np.sqrt(discriminant)
+            begin = max(0, -along - root)
+            end = min(origin[3], -along + root)
+            if end > begin:
+                expected[index] = [begin, end, 1]
+
+    # The exact tangent lies between a short chord and a miss, one altitude ULP apart.
+    np.testing.assert_array_equal(expected[2:5, 2], [1, 0, 0])
+    maximum_error = 0.
+    for order in ([0, 1, 2], [0, 2, 1]):
+        for sign in (-1, 1):
+            axis = np.array([1, sign, 1])
+            starts = origins.copy()
+            rays = directions.copy()
+            starts[:, :3] = (starts[:, :3] * axis)[:, order]
+            rays[:, :3] = (rays[:, :3] * axis)[:, order]
+            args = parameters(enable=0, up=([0, sign, 0] if order[1] == 1 else [0, 0, sign]),
+                              groundReference=(np.array([2000, 0, -3000]) * axis)[order].tolist())
+            actual = probe.run("weatherIntervals", args, starts, rays)[:, 0, :3]
+            np.testing.assert_array_equal(actual[:, 2], expected[:, 2])
+            np.testing.assert_allclose(actual[:, :2], expected[:, :2], atol=.0005, rtol=1e-7)
+            maximum_error = max(maximum_error, float(np.max(abs(actual[:, :2] - expected[:, :2]))))
+
+    fallback = probe.run("weatherIntervals", parameters(enable=0),
+                         [[2000, 0, -3000, distance] for distance in (1e8, 16, 1e8, 1e8)],
+                         [[1, 0, 0, mode] for mode in (1, 2, 2, 3)])[:, 0, :3]
+    np.testing.assert_array_equal(fallback, [[0, 0, 0], [0, 16, 1], [0, 50, 1], [0, 0, 0]])
+    print(f"PASS weather sphere precision, tangent, clipped roots and fallback lengths; max error {maximum_error:.4g} m")
+
+
 def main():
     probe = Probe()
     optical = [[8, 8, .5, 0], [8, 8, .5, 0], [8, 0, .5, 0], [8, 8, .5, 0]]
@@ -179,6 +237,7 @@ def main():
     np.testing.assert_allclose(intervals[2:4, 1], [2000 - 64, 12001], atol=1)
     assert intervals[4, 2] == 0
     print("PASS weather layer clips at terrain, cloudward exit and deep-air boundary; long horizon rays exceed calibration distance")
+    check_weather_intervals(probe)
     # Both view segments are far shorter than the first atmospheric quadrature cell.
     # Only the first lies under the roof. Diffuse sky light still reaches both.
     origins = [[0, 80, 0, 16], [64, 80, 0, 16]]

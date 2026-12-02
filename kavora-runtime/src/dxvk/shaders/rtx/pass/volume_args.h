@@ -53,8 +53,8 @@ VOLUME_PARAMETER struct VolumeArgs {
   VOLUME_PARAMETER vec3 sceneUpDirection;
   VOLUME_PARAMETER float heightFogBaseHeight;
 
-  VOLUME_PARAMETER vec3 planetCenter;
-  VOLUME_PARAMETER float atmosphereRadiusSquared;
+  VOLUME_PARAMETER vec3 weatherSphereTop;
+  VOLUME_PARAMETER float weatherSphereRadius;
 
   VOLUME_PARAMETER vec3 fogCacheCamera;
   VOLUME_PARAMETER uint fogCacheMaxSamples;

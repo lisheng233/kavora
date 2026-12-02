@@ -29,18 +29,41 @@ public float heightFogBetween(VolumeArgs args, float3 fromWorld, float3 toWorld)
     args.heightFogBaseHeight, args.heightFogFalloff, uint16BitsToF32(args.heightFogLowerFalloff));
 }
 
+// Expand the sphere equation about its top to retain small altitude differences.
+[ForceInline]
+public void weatherSphereEquation(VolumeArgs args, float3 fromTop, float3 direction, out float b, out float c)
+{
+  b = dot(fromTop, direction) + args.weatherSphereRadius * dot(args.sceneUpDirection, direction);
+  c = fma(2.0f * args.weatherSphereRadius, dot(args.sceneUpDirection, fromTop), dot(fromTop, fromTop));
+}
+
+// The direction is unit length. A tangent has no optical length.
+public float2 weatherSphereRoots(float b, float c)
+{
+  const float discriminant = fma(b, b, -c);
+  if (discriminant <= 0.0f)
+  {
+    return 0;
+  }
+  const float root = sqrt(discriminant);
+  const float q = -b - (b >= 0.0f ? root : -root);
+  const float other = c / q;
+  return float2(min(q, other), max(q, other));
+}
+
 public bool fogInterval(VolumeArgs args, float3 origin, float3 direction, float distance, out float2 interval)
 {
   interval = float2(0, min(distance, args.maxAttenuationDistanceForNoAtmosphere));
   if (!args.enable) return false;
   if (args.enableAtmosphere)
   {
-    float3 relative = origin - args.planetCenter;
-    float projection = dot(relative, direction);
-    float discriminant = projection * projection - dot(relative, relative) + args.atmosphereRadiusSquared;
-    if (discriminant <= 0) return false;
-    float radius = sqrt(discriminant);
-    interval = float2(max(0.0f, -projection - radius), min(distance, -projection + radius));
+    if (args.weatherSphereRadius <= 0.0f) return false;
+    float b;
+    float c;
+    weatherSphereEquation(args, origin - args.weatherSphereTop, direction, b, c);
+    const float2 roots = weatherSphereRoots(b, c);
+    interval = float2(max(0.0f, roots.x), min(distance, roots.y));
+    if (interval.y <= interval.x) return false;
     if (args.air.enable)
     {
       const float2 air = airInterval(args.air, origin, direction);
