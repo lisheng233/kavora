@@ -175,6 +175,16 @@
 #define GBUFFER_PRIMARY_QUEUE_HEADER_WORDS 4
 #define GBUFFER_PSR_COMMAND_WORDS 3
 #define GBUFFER_PSR_QUEUE_ROW_WIDTH 32768
+// Compact after each of the first two bounces. Only the surviving tail spans several bounces per dispatch.
+inline uint gbufferPsrBounceBudget(uint completedBounces) {
+  return completedBounces < 2u ? 1u : 4u;
+}
+
+inline uint gbufferPsrCommandCount(uint maxBounces) {
+  // One final hit resolves the path after its last allowed continuation.
+  const uint tailBudget = gbufferPsrBounceBudget(2u);
+  return maxBounces == 0u ? 1u : 2u + (maxBounces - 1u + tailBudget - 1u) / tailBudget;
+}
 
 #define GBUFFER_MIN_BINDING                         GBUFFER_BINDING_LINEAR_WRAP_SAMPLER
 

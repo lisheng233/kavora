@@ -31,7 +31,13 @@ def main():
         np.testing.assert_array_equal(data[keys + len(selected):keys + capacity], guard)
     np.testing.assert_array_equal(data[:first_keys].reshape(commands, 3), expected)
     assert data[-1] == guard
-    print("PASS exact indirect widths, empty launches, divergent subgroups and disjoint key lists on Vulkan")
+    schedules = device.create_compute_kernel(device.load_program(source, ["checkBounceSchedules"]))
+    counts = device.create_buffer(size=510 * 4, usage=spy.BufferUsage.unordered_access)
+    schedules.dispatch(thread_count=[255, 1, 1], vars={"Queue": counts})
+    measured, allocated = counts.to_numpy().view(np.uint32).reshape(2, 255)
+    np.testing.assert_array_equal(measured, allocated)
+    np.testing.assert_array_equal(allocated[[0, 1, 2, 5, 6, 10, 254]], [1, 2, 3, 3, 4, 5, 66])
+    print("PASS exact indirect widths, divergent keys and terminal hit coverage for every optical bounce limit on Vulkan")
 
 
 if __name__ == "__main__":

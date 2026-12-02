@@ -121,6 +121,7 @@ void main()
   GeometryPSRResolverState state = geometryPSRResolverBegin(ivec2(invocation), transmission, initial);
   const uint seed = transmission && initial.geometryFlags.performPSRR
     ? PathStorage[seedOffset] : createRNG(invocation, cb.frameIdx, 555).seed;
+  const uint batchSize = gbufferPsrBounceBudget(0);
 #else
   const uint pixelIndex = PSRQueue[push.psrInputOffset + DispatchRaysIndex().x];
   // Only the ray and pixel key are needed until traversal and reordering finish.
@@ -131,35 +132,47 @@ void main()
   }
   GeometryPSRResolverState state = loadPSRState(pixelIndex);
   const uint seed = PathStorage[pixelIndex * GBUFFER_PSR_STATE_WORDS + 17];
+  const uint batchSize = gbufferPsrBounceBudget(state.bounceIteration);
 #endif
   const uint2 pixel = psrPixelCoordinate(pixelIndex);
   resolverPixel = uint3(pixel, 0);
   resolveVertexUnorderedRng = createRNG(pixel, cb.frameIdx);
   resolveVertexUnorderedRng.seed = seed;
-  ++state.bounceIteration;
-  psrFogRng = opticalPathSelectionSeed(pixelIndex, cb.frameIdx, state.bounceIteration, push.psrTransmission != 0);
   psrFogQuery.total = 0.0f;
   psrFogSampleReplaced = false;
-  state.continuePSRResolving = false;
-  Ray ray;
-  ray.origin = state.origin;
-  ray.coneRadius = state.coneRadius;
-  ray.spreadAngle = cb.screenSpacePixelSpreadHalfAngle;
-  ray.direction = state.direction;
-  ray.tMax = floatMax;
-  const uint flags = RAY_FLAG_FORCE_OPAQUE | (state.insideMedium ? 0 : RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
-  EmptyExtraArgs extraArgs;
-  const uint8_t interactions = resolveRay<GeometryPSRResolverState, EmptyExtraArgs, QueuedPsrResolve, true, true>(
-    rayToRayDesc(ray), ray.coneRadius, ray.spreadAngle, firstHit, flags, 0u,
-    cb.psrRayMaxInteractions, extraArgs, state);
+  [loop]
+  for (uint step = 1; ; ++step)
+  {
+    ++state.bounceIteration;
+    psrFogRng = opticalPathSelectionSeed(pixelIndex, cb.frameIdx, state.bounceIteration, push.psrTransmission != 0);
+    state.continuePSRResolving = false;
+    Ray ray;
+    ray.origin = state.origin;
+    ray.coneRadius = state.coneRadius;
+    ray.spreadAngle = cb.screenSpacePixelSpreadHalfAngle;
+    ray.direction = state.direction;
+    ray.tMax = floatMax;
+    const uint flags = RAY_FLAG_FORCE_OPAQUE | (state.insideMedium ? 0 : RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
+    EmptyExtraArgs extraArgs;
+    const uint8_t interactions = resolveRay<GeometryPSRResolverState, EmptyExtraArgs, QueuedPsrResolve, true, true>(
+      rayToRayDesc(ray), ray.coneRadius, ray.spreadAngle, firstHit, flags, 0u,
+      cb.psrRayMaxInteractions, extraArgs, state);
+    if (GBUFFER_FEATURE_DEBUG_VIEW)
+    {
+      recordResolveInteractions(state.pixelCoordinate, interactions,
+        DEBUG_VIEW_PRIMARY_RAY_INTERACTIONS, DEBUG_VIEW_PRIMARY_RAY_AND_UNORDERED_INTERACTIONS);
+    }
+    if (!state.continuePSRResolving || step == batchSize) break;
+
+    // The next optical ray starts at the newly shaded surface. A screen triangle
+    // identifies only a direct render-target view, never a later reflection.
+    state.segmentHitDistance = 0.0f;
+    state.renderTargetTriangle.x = SURFACE_INDEX_INVALID;
+    firstHit = traceQueuedPSRState(state);
+  }
   if (psrFogQuery.total > 0.0f)
   {
     storePsrFogQuery(pixelIndex, psrFogQuery);
-  }
-  if (GBUFFER_FEATURE_DEBUG_VIEW)
-  {
-    recordResolveInteractions(state.pixelCoordinate, interactions,
-      DEBUG_VIEW_PRIMARY_RAY_INTERACTIONS, DEBUG_VIEW_PRIMARY_RAY_AND_UNORDERED_INTERACTIONS);
   }
   if (state.continuePSRResolving)
   {

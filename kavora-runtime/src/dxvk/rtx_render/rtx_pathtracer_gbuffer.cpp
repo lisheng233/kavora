@@ -622,10 +622,11 @@ namespace dxvk {
         if (!bandHeight) throw DxvkError("A G-buffer tile exceeds the ray dispatch width");
       }
       pathCapacity = extent.width * bandHeight;
-      commandsPerBand = 1u + std::max(args.psrrMaxBounces, args.pstrMaxBounces);
+      const uint32_t maxBounces = std::max(args.psrrMaxBounces, args.pstrMaxBounces);
+      commandsPerBand = gbufferPsrCommandCount(maxBounces);
       const VkDeviceSize commands = VkDeviceSize(2) * util::ceilDivide(extent.height, bandHeight) * commandsPerBand;
       // Primary and PSR do not overlap. PSR needs two key lists for one band
-      // and a disjoint indirect command for every band, lobe and path depth.
+      // and a disjoint indirect command for every band, lobe and continuation batch.
       words = std::max(pixels + GBUFFER_PRIMARY_QUEUE_HEADER_WORDS,
         2 * VkDeviceSize(pathCapacity) + commands * GBUFFER_PSR_COMMAND_WORDS);
       if (words > limits.maxStorageBufferRange / sizeof(uint32_t))
@@ -643,19 +644,22 @@ namespace dxvk {
     const uint32_t bands = util::ceilDivide(extent.height, queues.bandHeight);
     const VkDeviceSize bytes = VkDeviceSize(queues.commandCount) * sizeof(VkTraceRaysIndirectCommandKHR);
     ctx->getCommonObjects()->metaExporter().copyBufferFromGPU(ctx, DxvkBufferSlice(m_pathQueues, 0, bytes),
-      [frame = args.frameIdx, bands, depths = queues.commandsPerBand](Rc<DxvkBuffer> buffer) {
+      [frame = args.frameIdx, bands, batches = queues.commandsPerBand,
+       lastBounce = 1u + std::max(args.psrrMaxBounces, args.pstrMaxBounces)](Rc<DxvkBuffer> buffer) {
         const auto* commands = static_cast<const VkTraceRaysIndirectCommandKHR*>(buffer->mapPtr(0));
         for (uint32_t lobe = 0; lobe < 2; ++lobe) {
-          for (uint32_t depth = 0; depth < depths; ++depth) {
+          uint32_t bounce = 0;
+          for (uint32_t batch = 0; batch < batches; ++batch) {
             uint64_t paths = 0;
             uint32_t activeBands = 0;
             for (uint32_t band = 0; band < bands; ++band) {
-              const auto width = commands[(lobe * bands + band) * depths + depth].width;
+              const auto width = commands[(lobe * bands + band) * batches + batch].width;
               paths += width;
               activeBands += width != 0;
             }
+            bounce = std::min(lastBounce, bounce + gbufferPsrBounceBudget(bounce));
             Logger::info(str::format("PSR continuations: frame=", frame, " transmission=", lobe,
-              " afterBounce=", depth + 1, " paths=", paths, " activeBands=", activeBands, "/", bands));
+              " afterBounce=", bounce, " paths=", paths, " activeBands=", activeBands, "/", bands));
           }
         }
       });
@@ -1181,9 +1185,8 @@ namespace dxvk {
             ctx->bindRaytracingPipelineShaders(initialPipeline);
             ctx->traceRays(extent.width, extent.height, extent.depth);
           }
-          // Render-target redirection uses the reflection limit in either lobe.
           ctx->bindRaytracingPipelineShaders(shadePipeline);
-          for (uint32_t bounce = 1; bounce < queues.commandsPerBand; ++bounce) {
+          for (uint32_t batch = 1; batch < queues.commandsPerBand; ++batch) {
             ScopedGpuProfileZone(ctx, "Shade");
             std::swap(pushArgs.psrInputOffset, pushArgs.psrOutputOffset);
             const VkDeviceSize indirect = VkDeviceSize(pushArgs.psrCommandOffset) * sizeof(uint32_t);

@@ -21,3 +21,19 @@ void appendKeys(uint index : SV_DispatchThreadID)
   if (index < Count && index % 3 != 1)
     enqueueGBufferPixel(Queue, index, CommandOffset, KeysOffset);
 }
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void checkBounceSchedules(uint maxBounces : SV_DispatchThreadID)
+{
+  if (maxBounces > 254) return;
+  uint completed = 0;
+  uint commands = 0;
+  while (completed < maxBounces + 1)
+  {
+    completed += gbufferPsrBounceBudget(completed);
+    ++commands;
+  }
+  Queue[maxBounces] = commands;
+  Queue[255 + maxBounces] = gbufferPsrCommandCount(maxBounces);
+}
