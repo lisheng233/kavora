@@ -54,8 +54,8 @@ int main() {
     }
   }
 
-  // A fixed pixel must observe all camera phases and all 8-bit strata of the
-  // first Sobol dimension. Its Owen scramble permutes the same 256 strata.
+  // Sparse scheduling must visit all frame phases at every pixel. The joint
+  // distribution of camera and lighting samples is checked on the GPU.
   for (uint32_t k : { 25u, 29u, 64u, 128u }) {
     dxvk::SparseRankSequence sequence;
     std::array<std::bitset<256>, 256> frameStrata = {};
@@ -66,7 +66,7 @@ int main() {
     }
     for (const auto& strata : frameStrata) {
       if (!strata.all()) {
-        std::fprintf(stderr, "Sparse budget %u excludes Sobol or jitter phases\n", k);
+        std::fprintf(stderr, "Sparse budget %u excludes frame phases\n", k);
         return 1;
       }
     }

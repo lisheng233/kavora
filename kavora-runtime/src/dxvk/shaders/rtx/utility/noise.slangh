@@ -318,7 +318,10 @@ enum DirectionSampleStream
 float2 sampleSobol2D(RNG rng, DirectionSampleStream stream, uint lobe = 0)
 {
   const uint seed = uintHash(uint4(rng.pixelIdx, uint(stream), lobe));
-  const uint index = rng.temporalIdx;
+  // Shuffle the index before scrambling the coordinates (Burley, JCGT 2020).
+  // This permutes each aligned power-of-two block without locking the first
+  // direction coordinate to the camera's base-two subpixel jitter.
+  const uint index = scrambleSobol(rng.temporalIdx, uintHash(seed ^ 0x9e3779b9u));
   uint dim1 = reversebits(index);
 
   // Pascal matrix mod 2 for the second Sobol dimension. Each stage XORs

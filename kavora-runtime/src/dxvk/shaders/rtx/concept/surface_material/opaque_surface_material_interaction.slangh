@@ -965,19 +965,20 @@ void opaqueSurfaceMaterialInteractionCalcSample<DiffuseDirections : IOpaqueDiffu
   case uint(opaqueLobeTypeDiffuseTransmission):
     // Load Subsurface Material
     const SubsurfaceMaterial subsurfaceMaterial = decodeSubsurfaceMaterial(opaqueSurfaceMaterialInteraction.subsurfaceMaterialInteraction);
+    const vec2 transmissionSample = sampleBsdfDirection(randomState, firstBounce, opaqueLobeTypeDiffuseTransmission);
 
     // When the thickness of surface is thinner than this experimental threshold, we don't need to consider the volume of the surface.
     // Instead, we use a cheaper 2-side sampling method with traditional LambertBTDF to simulate the effect.
     if (subsurfaceMaterial.measurementDistance > 0.05f)
     {
       surfaceMaterialInteractionSample = thinOpaqueSurfaceMaterialInteractionCalcDiffuseTransmissionSample(
-        opaqueSurfaceMaterialInteraction, vec2(getNextSampleBlueNoise(randomState), getNextSampleBlueNoise(randomState)),
+        opaqueSurfaceMaterialInteraction, transmissionSample,
         tangentToWorldSpaceQuaternion, viewDirection, subsurfaceMaterial, insideMedium, penetrateSurface);
     }
     else
     {
       surfaceMaterialInteractionSample = opaqueSurfaceMaterialInteractionCalcDiffuseTransmissionSample(
-        opaqueSurfaceMaterialInteraction, vec2(getNextSampleBlueNoise(randomState), getNextSampleBlueNoise(randomState)),
+        opaqueSurfaceMaterialInteraction, transmissionSample,
         tangentToWorldSpaceQuaternion, viewDirection, insideMedium, penetrateSurface);
     }
 
