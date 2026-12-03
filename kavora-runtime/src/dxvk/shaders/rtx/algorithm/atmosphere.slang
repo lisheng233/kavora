@@ -425,6 +425,7 @@ struct HazeRayGrid
   float2 localFogBounds;
   float3 exteriorFog;
   float2 cloudShadowRange[2];
+  uint fogLightMask;
 };
 
 // One ray owns these four quadrature values (two strata per celestial light).
@@ -694,7 +695,8 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
         {
           const AirLight celestial = args.air.lights[light];
           const float3 directAir = airMedium.directSource[light] * airDensityCorrection;
-          const bool deterministicFog = (!CollectFogLighting || (cameraDirect && proposalScale > 0.0f)) && scatteringFog;
+          const bool deterministicFog = (!CollectFogLighting ||
+            (cameraDirect && proposalScale > 0.0f && (grid.fogLightMask & (1u << light)) != 0)) && scatteringFog;
           if (!any(directAir > 0.0f) && !(deterministicFog && any(celestial.irradiance > 0.0f)))
           {
             continue;
@@ -812,10 +814,15 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
     grid.fog = FogTransportGrid(ray.fogInterval, args.air.worldToKilometers);
     grid.air = { ray.airInterval };
     grid.airEnd = min(endpoint, ray.airInterval.y);
+    grid.fogLightMask = 0;
+    const float2 litFog = float2(max(ray.fogInterval.x, ray.airInterval.x), min(ray.fogInterval.y, grid.airEnd));
     [unroll]
     for (uint light = 0; light < 2; light++)
     {
       const AirLight source = args.air.lights[light];
+      if (CollectFogLighting && IntegrateFogSources && litFog.x < litFog.y && any(source.irradiance > 0) &&
+          airLightCanReachSegment(args.air, source, ray.origin + ray.direction * litFog.x, ray.origin + ray.direction * litFog.y))
+        grid.fogLightMask |= 1u << light;
       grid.cloudShadowRange[light] = grid.airEnd > ray.airInterval.x && any(source.irradiance > 0)
         ? Visibility.cloudShadowRange(ray.origin, ray.direction, source.directionToLight, ray.airInterval.y) : float2(0);
     }

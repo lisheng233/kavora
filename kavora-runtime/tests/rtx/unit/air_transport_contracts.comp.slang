@@ -295,6 +295,18 @@ void shadowGridExit(uint index : SV_DispatchThreadID)
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
+void fogLightSupport(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count) return;
+  const float4 a = Origins[index], b = Directions[index];
+  AirLight light = Air.lights[0];
+  light.directionToLight = float3(sqrt(saturate(1.0f - a.w * a.w)), a.w, 0);
+  light.angularRadius = b.w;
+  Results[index] = float(airLightCanReachSegment(Air, light, a.xyz, b.xyz));
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
 void intervals(uint index : SV_DispatchThreadID)
 {
   if (index >= Count) return;

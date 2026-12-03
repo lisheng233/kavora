@@ -133,6 +133,24 @@ float airLowerBoundaryCosine(AirArgs args, float height)
   return -sqrt(airRadiusDifference(args, height)) / (args.innerRadius + height);
 }
 
+// Bound the upper limb of the disk against the planet over the entire segment.
+// Axial distance is affine and squared radius is convex, so their endpoint
+// maxima bound every interior point, including rays crossing the terminator.
+public bool airLightCanReachSegment(AirArgs args, AirLight light, float3 from, float3 to)
+{
+  const float3 a = airCoordinates(args, from);
+  const float3 b = airCoordinates(args, to);
+  const float maxAxial = args.innerRadius * dot(args.up, light.directionToLight) +
+    max(dot(a, light.directionToLight), dot(b, light.directionToLight));
+  if (maxAxial >= 0.0f) return true;
+  const float3 diameter = (2.0f * args.innerRadius) * args.up;
+  const float horizonSquared = max(0.0f, max(dot(a, a + diameter), dot(b, b + diameter)));
+  const float radius = sqrt(args.innerRadius * args.innerRadius + horizonSquared);
+  // Match the minimum angular extent used by airTransmittanceToLight.
+  const float disk = radius * max(sin(light.angularRadius), 1e-6f);
+  return maxAxial + disk >= -sqrt(horizonSquared);
+}
+
 public float3 airTransmittanceToSpace(AirArgs args, AirTables tables, float height, float lightCosine)
 {
   const float cosine = max(lightCosine, airLowerBoundaryCosine(args, height));

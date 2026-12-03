@@ -376,6 +376,30 @@ def check_shadow_grid(probe):
     print("PASS light-space cell exits for forward, reverse, diagonal, stationary and border rays")
 
 
+def check_fog_light_support(probe):
+    args = parameters(groundReference=[0, 0, 0], up=[0, 1, 0])
+    starts, ends, reference = [], [], []
+    planet = args["innerRadius"]
+    for a, b in [([0, 80, 0], [55, 62, 0]), ([-100000, 50, 0], [100000, 50, 0]),
+                 ([20000, 100, 0], [20000, 8000, 0]), ([1000, 90, 0], [1000, 90, 0])]:
+        for radius in (0, .00465, .05):
+            for elevation in (-.8, -.2, -.1, -.05, -.023, -.015, -.007, 0, .03):
+                d = np.array([np.sqrt(1-elevation**2), elevation, 0])
+                pts = np.linspace(a, b, 257) * args["worldToKilometers"]
+                pts[:, 1] += planet + args["lowerDepth"]
+                r = np.linalg.norm(pts, axis=1)
+                mu = pts @ d / r
+                limb = mu + np.maximum(1.e-6, np.sin(radius) * np.sqrt(1-mu**2))
+                horizon = -np.sqrt(np.maximum(0, r*r - planet*planet)) / r
+                reference.append(np.any(limb > horizon))
+                starts.append([*a, elevation])
+                ends.append([*b, radius])
+    possible = probe.run("fogLightSupport", args, starts, ends)[:, 0, 0].astype(bool)
+    assert possible[np.asarray(reference)].all()
+    assert not possible[np.asarray(starts)[:, 3] == -.8].any()
+    print("PASS finite sun/moon disks, local and long slant rays retain all illuminated points")
+
+
 def check_optical_path_reservoir(probe):
     count = 4096
     pairs = np.zeros((2 * count, 4), np.float32)
@@ -505,6 +529,7 @@ def main():
     print("PASS sampled RGB water transport at four foreground/background endpoints")
     check_camera_fog_column(probe)
     check_shadow_grid(probe)
+    check_fog_light_support(probe)
     check_optical_path_reservoir(probe)
     origins = [[2000, 64, -3000, end] for end in (16, 1e8, 1e8, 1e8)]
     origins.append([2000, 5000, -3000, 1e8])
