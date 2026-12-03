@@ -196,6 +196,7 @@ vec3 loadSecondaryRadiance(
 // Caller must gate this on pixelIsActive — the radiance inputs are only valid on active pixels.
 vec3 loadPrimaryRadiance(
   uvec2 compactedCoordinate,
+  GeometryFlags geometryFlags,
   vec3 primaryAlbedo,
   vec3 primarySpecularAlbedo,
   vec3 primaryAttenuation,
@@ -239,7 +240,8 @@ vec3 loadPrimaryRadiance(
   }
 
   vec2 bsdfFactor = vec2(1);
-  if (cb.enableRtxdi)
+  // A paired primary companion samples a light independently of the RTXDI reservoir.
+  if (cb.enableRtxdi && (!geometryFlags.pairedOpticalDirect || geometryFlags.primarySelectedIntegrationSurface))
   {
     bsdfFactor = BSDFFactor[compactedCoordinate].xy;
   }
@@ -302,7 +304,7 @@ void loadInputRadiance(
   if (pixelIsActive)
   {
     remodulatedTotalPrimaryRadiance = loadPrimaryRadiance(
-      compactedCoordinate,
+      compactedCoordinate, geometryFlags,
       primaryAlbedo, primarySpecularAlbedo, primaryAttenuation,
       perceptualRoughness, primaryMiss);
   }

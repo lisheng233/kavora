@@ -44,6 +44,7 @@ void deserializeInteractions(
   ivec2 pixelCoordinate,
   ivec2 compactedCoordinate,
   GeometryFlags geometryFlags,
+  uint4 otherOpticalWords,
   out MinimalRayInteraction minimalRayInteraction,
   out MinimalSurfaceInteraction minimalSurfaceInteraction,
   out uint32_t packedGeometryTBN,
@@ -63,7 +64,7 @@ void deserializeInteractions(
     polymorphicSurfaceMaterialInteraction = polymorphicSurfaceMaterialInteractionReadFromGBuffer(
       pixelCoordinate, compactedCoordinate, pixelCoordinate,
       PrimaryWorldShadingNormal, PrimaryPerceptualRoughness, PrimaryAlbedo, PrimaryBaseReflectivity,
-      SharedMaterialData0, SharedMaterialData1, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
+      SharedMaterialData0, SharedMaterialData1, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData, otherOpticalWords);
   }
   else
   {
@@ -76,7 +77,7 @@ void deserializeInteractions(
     polymorphicSurfaceMaterialInteraction = polymorphicSurfaceMaterialInteractionReadFromGBuffer(
       pixelCoordinate, compactedCoordinate, compactedCoordinate,
       SecondaryWorldShadingNormal, aliasedData1.SecondaryPerceptualRoughness, SecondaryAlbedo, SecondaryBaseReflectivity,
-      SharedMaterialData0, SharedMaterialData1, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
+      SharedMaterialData0, SharedMaterialData1, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData, otherOpticalWords);
   }
 }
 
@@ -101,18 +102,27 @@ void integrate_direct_pass(uvec2 threadIndex)
   const bool missOfSelectedIntegrationSurface =
     isSelectedIntegrationSurfaceGBufferMiss(geometryFlags, primaryGBufferMiss, secondaryGBufferMiss);
 
-  // Write out empty data
-  // Note: This should hopefully prevent any weird undefined data from bleeding into pixels actually being denoised, but
-  // may not be needed depending on how the denoiser works.
+  OpticalDirectMaterial pair = {};
+  if (cb.enableDLSSRR && !cb.offlineReferenceAccumulation && cb.enableDirectLighting &&
+      geometryFlags.hasSecondarySurface() && !primaryGBufferMiss && !secondaryGBufferMiss &&
+      (!cb.enableNrc || cb.nrcArgs.nrcConstants.enableTerminationHeuristic))
+  {
+    pair.words = OpticalDirectMaterialData[compactedCoordinate];
+  }
+  // The decal pass has consumed its flag. Publish which direct buffers contain samples for this slot.
+  if (geometryFlags.pairedOpticalDirect != pair.complete())
+  {
+    geometryFlags.pairedOpticalDirect = pair.complete();
+    geometryFlagsWriteToGBuffer(geometryFlags, ivec2(compactedCoordinate), SharedFlags);
+  }
 
-  // Composite sums both surfaces but only the selected one is written below, and not at all if it missed.
-  if (primaryGBufferMiss || !geometryFlags.primarySelectedIntegrationSurface)
+  if (primaryGBufferMiss || (!geometryFlags.primarySelectedIntegrationSurface && !pair.complete()))
   {
     PrimaryDirectDiffuseLobeRadianceHitDistance[compactedCoordinate] = vec4(0);
     PrimaryDirectSpecularLobeRadianceHitDistance[compactedCoordinate] = vec4(0);
   }
 
-  if (secondaryGBufferMiss || geometryFlags.primarySelectedIntegrationSurface)
+  if (secondaryGBufferMiss || (geometryFlags.primarySelectedIntegrationSurface && !pair.complete()))
   {
     SecondaryCombinedDiffuseLobeRadianceHitDistance[compactedCoordinate] = vec4(0);
     SecondaryCombinedSpecularLobeRadianceHitDistance[compactedCoordinate] = vec4(0);
@@ -124,85 +134,58 @@ void integrate_direct_pass(uvec2 threadIndex)
     return;
   }
 
-  RNG rng = createRNGStream(pixelCoordinate, cb.frameIdx, RNGStream::DirectLighting);
+  const float selectionPdf = SharedIntegrationSurfacePdf[compactedCoordinate];
+  Ray viewRay = {};
+  viewRay.spreadAngle = float(float16_t(cb.screenSpacePixelSpreadHalfAngle));
 
-  // Read the integration surface PDF
-
-  const float integrationSurfacePdf = SharedIntegrationSurfacePdf[compactedCoordinate];
-
-  // Deserialize the Ray
-
-  GBufferMemoryMinimalRay gBufferMemoryMinimalRay;
-
-  // Note: No need to send this across passes, constant information.
-  gBufferMemoryMinimalRay.spreadAngle = float16_t(cb.screenSpacePixelSpreadHalfAngle);
-
-  const MinimalRay minimalRay = minimalRayCreate(gBufferMemoryMinimalRay);
-
-  Ray primaryRay;
-  primaryRay.spreadAngle = minimalRay.spreadAngle;
-
-  // Deserialize the Ray Interaction, Surface Interaction, and Surface Material Interaction
-
-  MinimalRayInteraction minimalRayInteraction;
-  MinimalSurfaceInteraction minimalSurfaceInteraction;
-  uint32_t packedGeometryTBN;
-  PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction;
-
-  // Deserialize the Ray Interaction, Surface Interaction, and Surface Material Interaction
-  // Note: The tangent frame stays packed in packedGeometryTBN until the subsurface scattering and POM visibility code needs it.
-  deserializeInteractions(
-    pixelCoordinate, compactedCoordinate, geometryFlags,
-    minimalRayInteraction, minimalSurfaceInteraction, packedGeometryTBN, polymorphicSurfaceMaterialInteraction);
-
-  // Rewrite Material Data for Denoising
-  // Note: This is done to turn the usual material data base reflectivity into something more suitable for
-  // denoisers like NRD once it is done being used for material deserialization (it is important no other
-  // material-based operations happen past this point). Base Reflectivity on its own does not properly describe
-  // things like opacity which is lumped into the specular lobe and thus must be adjusted, otherwise cases
-  // where the base reflectivity is 0 but a contribution in the specular channel exists will happen. This is typically
-  // not an issue if it was solely being used for specular reflections as a value of 0 indicates no reflection
-  // contribution, same goes for albedo with regards to diffuse, but just emerges due to our nonstandard usage
-  // of the denoiser for transmittance contributions. Ideally this hacky logic can be removed later if a denoiser
-  // explicitly supports translucency-esque lobes somehow, or if a more generic denoiser is used in the future.
-
-  if (polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque)
+  // Shade the companion first. The selected indirect path reuses its GBuffer storage for the ray seed.
+  const uint surfaceCount = pair.complete() ? 2u : 1u;
+  [loop]
+  for (uint index = 0; index < surfaceCount; ++index)
   {
-    const OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction = opaqueSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
-    const vec3 adjustedBaseReflectivity = opaqueSurfaceMaterialGetAdjustedBaseReflectivity(opaqueSurfaceMaterialInteraction);
-
-    if (geometryFlags.primarySelectedIntegrationSurface)
+    const bool companion = index + 1u < surfaceCount;
+    GeometryFlags endpoint = geometryFlags;
+    if (companion)
     {
-      PrimaryBaseReflectivity[compactedCoordinate] = vec4(adjustedBaseReflectivity, 0.0f);
+      endpoint.primarySelectedIntegrationSurface = !geometryFlags.primarySelectedIntegrationSurface;
     }
-    else
+
+    MinimalRayInteraction rayHit;
+    MinimalSurfaceInteraction surface;
+    uint packedTbn;
+    PolymorphicSurfaceMaterialInteraction material;
+    deserializeInteractions(pixelCoordinate, compactedCoordinate, endpoint, companion ? pair.words : uint4(0),
+      rayHit, surface, packedTbn, material);
+
+    // Denoising uses the opacity-adjusted reflectivity after the last material read.
+    if (material.type == surfaceMaterialTypeOpaque)
     {
-      SecondaryBaseReflectivity[compactedCoordinate] = vec4(adjustedBaseReflectivity, 0.0f);
+      const vec4 reflectivity = vec4(opaqueSurfaceMaterialGetAdjustedBaseReflectivity(opaqueSurfaceMaterialInteractionCreate(material)), 0.0f);
+      if (endpoint.primarySelectedIntegrationSurface)
+      {
+        PrimaryBaseReflectivity[compactedCoordinate] = reflectivity;
+      }
+      else
+      {
+        SecondaryBaseReflectivity[compactedCoordinate] = reflectivity;
+      }
     }
-  }
 
-  // Sample an indirect ray path sample in direct integration pass since the material for the primary surface has been loaded.
-  // This is faster than reloading all the material data in the indirect pass and computing a ray path sample there
-  // Note: this updates geometryFlags
-  sampleAndStoreIndirectRayPathSample(
-    pixelCoordinate, compactedCoordinate,
-    primaryRay, integrationSurfacePdf,
-    minimalRayInteraction, minimalSurfaceInteraction, polymorphicSurfaceMaterialInteraction,
-    geometryFlags);
-
-  // Integrate the Direct portion of the Path
-
+    if (!companion)
+    {
+      sampleAndStoreIndirectRayPathSample(pixelCoordinate, compactedCoordinate, viewRay, selectionPdf,
+        rayHit, surface, material, endpoint);
+    }
 #ifdef SHADOW_TERMINATOR_FIX_ALLOWED
     if (cb.shadowTerminatorArgs.enableOffset)
     {
-      // NOTE: can't be inside 'deserializeInteractions', as 'sampleAndStoreIndirectRayPathSample' stores data for other passes
-      minimalSurfaceInteraction.shadowTerminatorOffset = SharedTerminatorFix[pixelCoordinate];
+      surface.shadowTerminatorOffset = pair.complete() && !endpoint.primarySelectedIntegrationSurface
+        ? pair.reflectionShadowOffset() : SharedTerminatorFix[pixelCoordinate];
     }
 #endif
-
-  integrateDirectPath(
-    rng, pixelCoordinate, compactedCoordinate,
-    geometryFlags, integrationSurfacePdf,
-    primaryRay, minimalRayInteraction, minimalSurfaceInteraction, packedGeometryTBN,
-    polymorphicSurfaceMaterialInteraction);
+    RNG rng = createRNGStream(pixelCoordinate, cb.frameIdx, RNGStream::DirectLighting, uint(companion));
+    integrateDirectPath(rng, pixelCoordinate, compactedCoordinate, endpoint,
+      pair.complete() ? 1.0f : selectionPdf, !companion && endpoint.primarySelectedIntegrationSurface,
+      viewRay, rayHit, surface, packedTbn, material);
+  }
 }

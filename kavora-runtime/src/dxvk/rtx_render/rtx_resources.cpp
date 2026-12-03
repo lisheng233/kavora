@@ -664,6 +664,14 @@ namespace dxvk {
     // The per-frame resources use the recorded extent, so that they stay on the layout the rest of the compacted set uses.
     const VkExtent3D compactedExtent = m_compactedStorageExtent;
 
+    const bool useRayReconstruction = device()->getCommon()->metaRayReconstruction().useRayReconstruction();
+    auto& opticalDirectMaterial = m_raytracingOutput.m_opticalDirectMaterial;
+    if (!useRayReconstruction || RtxOptions::useDenoiserReferenceMode()) {
+      opticalDirectMaterial.reset();
+    } else if (!opticalDirectMaterial.isValid() || opticalDirectMaterial.image->info().extent != compactedExtent) {
+      opticalDirectMaterial = createImageResource(ctx, "optical direct material", compactedExtent, VK_FORMAT_R32G32B32A32_UINT);
+    }
+
     // A resource with no alias host is kept across frames; constructing it allocates and clears a new image.
     auto keepOrCreate = [&](AliasedResource& resource, const VkExtent3D& extent, const VkFormat format, const char* name) {
       if (resource.empty() || resource.imageInfo().extent != extent || resource.imageInfo().format != format) {
@@ -681,7 +689,7 @@ namespace dxvk {
     // Indirect integration still reads the surface PDF after direct integration writes RTXDI illuminance.
     keepOrCreate(m_raytracingOutput.m_sharedIntegrationSurfacePdf, compactedExtent, VK_FORMAT_R16_SFLOAT, "Shared Integration Surface PDF");
     auto& specularMotion = m_raytracingOutput.m_rayReconstructionSpecularMotion;
-    if (!device()->getCommon()->metaRayReconstruction().useRayReconstruction()) {
+    if (!useRayReconstruction) {
       specularMotion = {};
       m_raytracingOutput.m_rayReconstructionReflectionGuide = {};
       m_raytracingOutput.m_rayReconstructionPrimaryMotion = {};

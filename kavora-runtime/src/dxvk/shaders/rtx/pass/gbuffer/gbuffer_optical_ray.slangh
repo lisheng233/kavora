@@ -13,12 +13,17 @@ import "rtx/utility/quaternion.slang";
 
 // Continuation storage aliases first-hit data, so callers decode it before publishing seeds.
 [ForceInline]
-void storeGBufferOpticalSeeds(uvec2 pixel, uint packedFlags, bool viewModel, bool hasReflection, bool hasTransmission, Ray incident,
+void storeGBufferOpticalSeeds(uvec2 pixel, uvec2 slot, uint packedFlags, bool viewModel, bool hasReflection, bool hasTransmission, Ray incident,
   MinimalRayInteraction hit, MinimalSurfaceInteraction surface, vec3 attenuation, vec4 rotation,
   SurfaceMaterialInteractionPSRSample reflection, SurfaceMaterialInteractionPSRSample transmission,
   uint incidentMedium, uint transmissionMedium, bool penetrateSurface, inout bool alternateThreshold,
   inout float coneRadius)
 {
+  if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && !cb.offlineReferenceAccumulation &&
+      hasReflection && hasTransmission && hasGBufferSlot(slot))
+  {
+    OpticalDirectMaterialData[slot] = uint4(0);
+  }
   if (hasReflection) {
     if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && hasTransmission) {
       RayReconstructionSpecularMotion[pixel] = kRRSpecularMotionPending.xx;

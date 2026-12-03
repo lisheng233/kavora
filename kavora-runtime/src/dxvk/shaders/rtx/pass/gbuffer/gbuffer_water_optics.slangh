@@ -70,7 +70,8 @@ bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, float weight, f
   if (transmission)
   {
     const uint2 endpoints = WaterEndpointCurrent[pixel];
-    const uint reflectionRank = RrReflectionGuide[pixel].x & kOpticalWeightMagnitudeMask;
+    const uint2 reflection = RrReflectionGuide[pixel].xy;
+    const uint reflectionRank = reflection.x & kOpticalWeightMagnitudeMask;
     if (weightRank < reflectionRank)
     {
       WaterEndpointCurrent[pixel] = uint2(endpoints.x, optical.endpoint);
@@ -79,6 +80,13 @@ bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, float weight, f
     WaterEndpointCurrent[pixel] = uint2(endpoints.x & ~kWaterGuideDominantBit, optical.endpoint | kWaterGuideDominantBit);
     if (!sky)
     {
+      // The finite transmission already owns main motion. Reuse its verified
+      // motion for specular history when reflection has no usable motion.
+      if (reflectionRank != 0 && waterOpticalHistoryVisible(optical.history) &&
+          !waterOpticalEndpointMatched(unpackOpticalGuideHistory(reflection)))
+      {
+        RayReconstructionSpecularMotion[pixel] = optical.motion;
+      }
       RrReflectionGuide[pixel] = uint4(0u, kOpticalFiniteTransmission | uint(optical.history), reflectionRank, asuint(weight));
       return true;
     }

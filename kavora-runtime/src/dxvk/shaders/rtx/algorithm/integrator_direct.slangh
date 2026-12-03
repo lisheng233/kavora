@@ -459,7 +459,7 @@ void sampleAndStoreIndirectRayPathSample(
 
 void integrateDirectPath(
   inout RNG randomState, uvec2 pixelCoordinate, uvec2 compactedCoordinate,
-  GeometryFlags geometryFlags, float integrationSurfacePdf,
+  GeometryFlags geometryFlags, float integrationSurfacePdf, bool usePrimaryReservoir,
   Ray primaryRay, MinimalRayInteraction primaryMinimalRayInteraction, MinimalSurfaceInteraction primarySurfaceInteraction,
   uint32_t primaryPackedGeometryTBN,
   PolymorphicSurfaceMaterialInteraction primaryPolymorphicSurfaceMaterialInteraction)
@@ -498,7 +498,7 @@ void integrateDirectPath(
     uint16_t lightIdx = kInvalidLightIdx;
     if (
       cb.enableRtxdi &&
-      geometryFlags.primarySelectedIntegrationSurface)
+      usePrimaryReservoir)
     {
       // Select and sample a light for NEE via RTXDI
       rtxdiLightSampleValid = sampleLightRTXDI(
@@ -563,27 +563,21 @@ void integrateDirectPath(
   }
   else
   {
-    float4 secondaryCombinedDiffuseLobeRadianceHitDistance;
-    float4 secondaryCombinedSpecularLobeRadianceHitDistance;
-
-    // Note: For secondary surfaces, output the direct lighting radiance for the opposing lobe as usual and set
-    // the current lobe direct lighting radiance into the current lobe output, intended to be summed into in
-    // the indirect signal (as this acts as a fine way to carry the state between passes, the actual
-    // output packing/firefly filtering will happen in the demodulate pass as well).
-    if (!geometryFlags.firstSampledLobeUsesDiffuseSignal)
+    float4 secondaryCombinedDiffuseLobeRadianceHitDistance = sanitizeRadianceHitDistance(diffuseLobeRadiance, lightHitDistance);
+    float4 secondaryCombinedSpecularLobeRadianceHitDistance = sanitizeRadianceHitDistance(specularLobeRadiance, lightHitDistance);
+    // The single selected endpoint reserves its indirect lobe's distance for the indirect pass.
+    // A paired direct sample has its own measured distance even when its endpoint never spawns an indirect ray.
+    if (!geometryFlags.pairedOpticalDirect)
     {
-      secondaryCombinedDiffuseLobeRadianceHitDistance = sanitizeRadianceHitDistance(diffuseLobeRadiance, lightHitDistance);
-      secondaryCombinedSpecularLobeRadianceHitDistance = float4(specularLobeRadiance, kEmptyPixelHitDistance);
-    }
-    else
-    {
-      secondaryCombinedDiffuseLobeRadianceHitDistance = float4(diffuseLobeRadiance, kEmptyPixelHitDistance);
-      secondaryCombinedSpecularLobeRadianceHitDistance = sanitizeRadianceHitDistance(specularLobeRadiance, lightHitDistance); 
+      if (geometryFlags.firstSampledLobeUsesDiffuseSignal)
+        secondaryCombinedDiffuseLobeRadianceHitDistance = float4(diffuseLobeRadiance, kEmptyPixelHitDistance);
+      else
+        secondaryCombinedSpecularLobeRadianceHitDistance = float4(specularLobeRadiance, kEmptyPixelHitDistance);
     }
 
     SecondaryCombinedDiffuseLobeRadianceHitDistance[compactedCoordinate] = secondaryCombinedDiffuseLobeRadianceHitDistance;
     SecondaryCombinedSpecularLobeRadianceHitDistance[compactedCoordinate] = secondaryCombinedSpecularLobeRadianceHitDistance;
-    if (cb.rtxdiIlluminanceAllocated)
+    if (cb.rtxdiIlluminanceAllocated && !geometryFlags.pairedOpticalDirect)
     {
       PrimaryRtxdiIlluminance[pixelCoordinate] = 0;
     }

@@ -102,6 +102,9 @@ RWTexture2D<uint> SharedMaterialData0;
 layout(r32ui, binding = GBUFFER_BINDING_SHARED_MATERIAL_DATA1_OUTPUT)
 RWTexture2D<uint> SharedMaterialData1;
 
+layout(rgba32ui, binding = GBUFFER_BINDING_OPTICAL_DIRECT_MATERIAL_OUTPUT)
+RWTexture2D<uint4> OpticalDirectMaterialData;
+
 layout(r32ui, binding = GBUFFER_BINDING_SHARED_MEDIUM_STATE_OUTPUT)
 RWTexture2D<uint> SharedMediumState;
 

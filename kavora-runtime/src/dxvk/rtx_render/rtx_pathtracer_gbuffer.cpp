@@ -114,6 +114,7 @@ namespace dxvk {
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_INTEGRATION_SURFACE_PDF_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_MATERIAL_DATA0_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_MATERIAL_DATA1_OUTPUT)
+        RW_TEXTURE2D(GBUFFER_BINDING_OPTICAL_DIRECT_MATERIAL_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_MEDIUM_STATE_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_TEXTURE_COORD_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SHARED_SURFACE_INDEX_OUTPUT)
@@ -800,6 +801,7 @@ namespace dxvk {
     ctx->bindResourceView(GBUFFER_BINDING_SHARED_INTEGRATION_SURFACE_PDF_OUTPUT, frame.get<&RaytracingFrame::m_sharedIntegrationSurfacePdf>().view(Resources::AccessType::Write), nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_SHARED_MATERIAL_DATA0_OUTPUT, frame.get<&RaytracingFrame::m_sharedMaterialData0>().view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_SHARED_MATERIAL_DATA1_OUTPUT, frame.get<&RaytracingFrame::m_sharedMaterialData1>().view, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_OPTICAL_DIRECT_MATERIAL_OUTPUT, frame.get<&RaytracingFrame::m_opticalDirectMaterial>().view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_SHARED_MEDIUM_STATE_OUTPUT, frame.get<&RaytracingFrame::m_sharedMediumState>().view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_SHARED_BIAS_CURRENT_COLOR_MASK_OUTPUT, frame.get<&RaytracingFrame::m_sharedBiasCurrentColorMask>().view(Resources::AccessType::Write), nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_SHARED_TEXTURE_COORD_OUTPUT, frame.get<&RaytracingFrame::m_sharedTextureCoord>().view, nullptr);

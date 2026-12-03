@@ -382,7 +382,7 @@ void geometryResolverVertex(
       if (material.type == surfaceMaterialTypeTranslucent && hasGBufferSlot(geometryResolverState.compactedCoordinate))
       {
         opticalQuantile = trySampleSparseOpticalQuantile(
-          randomState, geometryResolverState.pixelCoordinate, cb.sparseRenderingArgs, cb.frameIdx);
+          randomState, geometryResolverState.pixelCoordinate, cb.sparseRenderingArgs);
       }
       polymorphicSurfaceMaterialInteractionCalcPSRSample(
         material, randomState, interaction,
@@ -542,7 +542,7 @@ void geometryResolverVertex(
     geometryFlags.portalSpace = geometryResolverState.portalSpace;
     geometryFlags.pomOpaqueSurfaceEncountered = geometryResolverState.pomOpaqueSurfaceEncountered;
     geometryFlags.objectMask = primaryRayMaskToObjectMask(geometryResolverState.rayMask, geometryResolverState.isViewModelSurface);
-    storeGBufferOpticalSeeds(geometryResolverState.pixelCoordinate,
+    storeGBufferOpticalSeeds(geometryResolverState.pixelCoordinate, geometryResolverState.compactedCoordinate,
       geometryFlagsEncode(geometryFlags), geometryResolverState.isViewModelSurface,
       geometryResolverState.performPSRR, geometryResolverState.performPSTR,
       ray, interaction, surfaceInteraction, geometryResolverState.attenuation, geometryResolverState.accumulatedRotation,

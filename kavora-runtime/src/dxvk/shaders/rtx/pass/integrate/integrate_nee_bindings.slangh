@@ -48,6 +48,9 @@ Texture2D<uint2> SharedSubsurfaceData;
 layout(rg32ui, binding = INTEGRATE_NEE_BINDING_SHARED_SUBSURFACE_DIFFUSION_PROFILE_DATA_INPUT)
 Texture2D<uint2> SharedSubsurfaceDiffusionProfileData;
 
+layout(r16f, binding = INTEGRATE_NEE_BINDING_SHARED_INTEGRATION_SURFACE_PDF_INPUT)
+Texture2D<float> SharedIntegrationSurfacePdf;
+
 layout(binding = INTEGRATE_NEE_BINDING_ACTIVE_PIXEL_COORDS_INPUT)
 StructuredBuffer<uint> ActivePixelCoords;
 

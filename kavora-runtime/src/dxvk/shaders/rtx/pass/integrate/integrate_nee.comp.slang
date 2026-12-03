@@ -121,8 +121,8 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
     }
   }
 
-  // Early out in case when NEE cache is disabled.
-  if (!cb.neeCacheArgs.enable)
+  // The primary-only NEE resolve cannot contribute to an indirect path selected on the secondary endpoint.
+  if (!cb.neeCacheArgs.enable || (geometryFlags.pairedOpticalDirect && !geometryFlags.primarySelectedIntegrationSurface))
   {
     PrimaryIndirectDiffuseLobeRadianceHitDistance[compactedCoordinate] = indirectDiffuseOutput;
     PrimaryIndirectSpecularLobeRadianceHitDistance[compactedCoordinate] = indirectSpecularOutput;
@@ -257,8 +257,12 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
           cell.insertSlotTask(prefixTask, diffuseLight + specularLight, false);
         }
 
-        indirectDiffuseOutput.xyz += diffuseLight;
-        indirectSpecularOutput.xyz += specularLight;
+        // On paired paths this contribution still belongs to the selected indirect estimate.
+        // Cache feedback and NRC training use the physical radiance of the endpoint.
+        const float cameraWeight = geometryFlags.pairedOpticalDirect
+          ? rcp(SharedIntegrationSurfacePdf[compactedCoordinate]) : 1.0f;
+        indirectDiffuseOutput.xyz += diffuseLight * cameraWeight;
+        indirectSpecularOutput.xyz += specularLight * cameraWeight;
 
         // Add the sampled NEE Cache light radiance to NRC training paths
         if (hasNrcTrainingPath)

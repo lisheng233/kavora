@@ -26,6 +26,7 @@ import "rtx/utility/quaternion.slang";
 #include "rtx/algorithm/ray_traversal_bindings.slangh"
 
 import "rtx/pass/gbuffer/gbuffer_motion.slang";
+import "rtx/concept/surface_material/optical_direct_material.slang";
 #include "rtx/pass/gbuffer/gbuffer_output.slangh"
 #include "rtx/pass/gbuffer/gbuffer_water_footprint.slangh"
 #include "rtx/pass/gbuffer/gbuffer_optical_ray.slangh"
@@ -475,6 +476,23 @@ void geometryPSRResolverVertex(
     WaterOpticalMotion optical = {};
     if (waterOpticalPath)
     {
+      // Both endpoints must expose a local BSDF. POM and diffusion profiles need the selected surface's auxiliary data.
+      if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && !cb.offlineReferenceAccumulation && cb.enableDirectLighting &&
+          hasGBufferSlot(geometryPSRResolverState.compactedCoordinate) && material.type == surfaceMaterialTypeOpaque &&
+          geometryPSRResolverState.portalSpace == PORTAL_SPACE_NONE && !interaction.isViewModel &&
+          !geometryPSRResolverState.isViewModelSurface &&
+          !(cb.pomEnableDirectLighting && (geometryPSRResolverState.pomOpaqueSurfaceEncountered || polymorphicSurfaceMaterialInteractionHasHeightTexture(material))) &&
+          !(cb.sssArgs.enableDiffusionProfile && material.bdata2 != 0))
+      {
+        const uint2 slot = geometryPSRResolverState.compactedCoordinate;
+        OpticalDirectMaterial direct = { OpticalDirectMaterialData[slot] };
+        if (!geometryPSRResolverState.selectedIntegrationSurface)
+        {
+          direct.setOther(gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(material).data0, material);
+        }
+        direct.setReceiver(geometryPSRResolverState.isTransmissionPSR, surfaceInteraction.shadowTerminatorOffset);
+        OpticalDirectMaterialData[slot] = direct.words;
+      }
       optical.history = solveWaterOpticalMotion(geometryPSRResolverState.pixelCoordinate, ray.direction,
         WaterOpticalEndpoint(surfaceInteraction.position, surfaceInteraction.position + surfaceInteraction.motion,
           waterSurfaceEndpointKey(surface), surface.isStatic ? surfaceInteraction.triangleNormal : float3(0)), geometryPSRResolverState.isTransmissionPSR,

@@ -62,6 +62,7 @@ namespace dxvk {
   using NeeIntegrationResources = FrameResourceView<
     &RaytracingFrame::m_compositeOutputExtent,
     &RaytracingFrame::m_sharedFlags,
+    &RaytracingFrame::m_sharedIntegrationSurfacePdf,
     &RaytracingFrame::m_sharedMaterialData0,
     &RaytracingFrame::m_sharedMaterialData1,
     &RaytracingFrame::m_sharedTextureCoord,

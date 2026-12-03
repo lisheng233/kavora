@@ -243,10 +243,10 @@ void outputToDebugViewAtTheEnd(
   SecondaryDemodulationSignals secondarySignals)
 {
   const bool performedAnyPSR = geometryFlags.performedAnyPSR();
-  // Matches the gate inside demodulateSecondaryPath that actually populates the secondary radiance signals.
-  const bool secondaryRadianceValid = performedAnyPSR
-    && geometryFlags.secondarySurfaceMask
-    && !geometryFlags.primarySelectedIntegrationSurface;
+  const bool secondaryIndirectValid = performedAnyPSR && geometryFlags.secondarySurfaceMask &&
+    !geometryFlags.primarySelectedIntegrationSurface;
+  const bool secondaryRadianceValid = secondaryIndirectValid || (performedAnyPSR &&
+    geometryFlags.secondarySurfaceMask && geometryFlags.pairedOpticalDirect);
 
   const vec4 indirectRadianceHitDistanceInput     = secondarySignals.indirectRadianceHitDistanceInput;
   const vec4 primaryDirectDiffuseInput            = primarySignals.directDiffuseInput;
@@ -292,8 +292,11 @@ void outputToDebugViewAtTheEnd(
           primaryIndirectSpecularConsistencyCheckFailure |= any(primaryIndirectSpecularOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
         }
 
-        secondaryCombinedDiffuseConsistencyCheckFailure |= any(secondaryCombinedDiffuseOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
-        secondaryCombinedSpecularConsistencyCheckFailure |= any(secondaryCombinedSpecularOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
+        if (!geometryFlags.pairedOpticalDirect)
+        {
+          secondaryCombinedDiffuseConsistencyCheckFailure |= any(secondaryCombinedDiffuseOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
+          secondaryCombinedSpecularConsistencyCheckFailure |= any(secondaryCombinedSpecularOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
+        }
       }
       else // Secondary Only
       {
@@ -404,20 +407,20 @@ void outputToDebugViewAtTheEnd(
     storeInDebugView(pixelCoordinate, IndirectRadianceHitDistance[compactedCoordinate].xyz);
     break;
   case DEBUG_VIEW_NOISY_SECONDARY_INDIRECT_RADIANCE:
-    if (secondaryRadianceValid)
+    if (secondaryIndirectValid)
     {
       storeInDebugView(pixelCoordinate, indirectRadianceHitDistanceInput.xyz);
     }
     break;
   case DEBUG_VIEW_NOISY_SECONDARY_INDIRECT_DIFFUSE_RADIANCE:
-    if (secondaryRadianceValid
+    if (secondaryIndirectValid
       && geometryFlags.firstSampledLobeUsesDiffuseSignal)
     {
       storeInDebugView(pixelCoordinate, indirectRadianceHitDistanceInput.xyz);
     }
     break;
   case DEBUG_VIEW_NOISY_SECONDARY_INDIRECT_SPECULAR_RADIANCE:
-    if (secondaryRadianceValid
+    if (secondaryIndirectValid
       && !geometryFlags.firstSampledLobeUsesDiffuseSignal)
     {
       storeInDebugView(pixelCoordinate, indirectRadianceHitDistanceInput.xyz);
@@ -596,13 +599,16 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
   primaryDemodulationData.perceptualRoughness = primaryPerceptualRoughness;
   primaryDemodulationData.linearViewZ = primaryLinearViewZ;
 
-  const bool primaryInputValid =
-    geometryFlags.primarySelectedIntegrationSurface;
+  const bool primaryIndirectValid = geometryFlags.primarySelectedIntegrationSurface;
+  const bool primaryDirectValid = primaryIndirectValid || geometryFlags.pairedOpticalDirect;
 
-  if (primaryInputValid)
+  if (primaryDirectValid)
   {
     primarySignals.directDiffuseInput = PrimaryDirectDiffuseRadiance[compactedCoordinate];
     primarySignals.directSpecularInput = PrimaryDirectSpecularRadiance[compactedCoordinate];
+  }
+  if (primaryIndirectValid)
+  {
     primarySignals.indirectDiffuseInput = PrimaryIndirectDiffuseRadiance[compactedCoordinate];
     primarySignals.indirectSpecularInput = PrimaryIndirectSpecularRadiance[compactedCoordinate];
   }
@@ -623,14 +629,16 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
   // mostly for calculating motion vectors for reflections; the indirect specular HitT is always
   // from rays traced in the specular lobe, while the direct HitT often reflects the distance
   // to a NEE-selected light that may not be in the specular lobe.
-  if (cb.enableReplaceDirectSpecularHitTWithIndirectSpecularHitT && cb.enableSecondaryBounces && primaryInputValid)
+  if (cb.enableReplaceDirectSpecularHitTWithIndirectSpecularHitT && cb.enableSecondaryBounces && primaryIndirectValid &&
+      (!geometryFlags.pairedOpticalDirect || primarySignals.indirectSpecularInput.a != kEmptyPixelHitDistance))
   {
     primarySignals.directSpecularInput.a = primarySignals.indirectSpecularInput.a;
   }
 
   // Luminance-weighted mix of direct and indirect HitT for the diffuse channel — sharper shadows
   // without losing too much spatial detail. Only relevant when separated denoisers are off.
-  if (!cb.enableSeparatedDenoisers && primaryInputValid)
+  if (!cb.enableSeparatedDenoisers && primaryIndirectValid &&
+      (!geometryFlags.pairedOpticalDirect || primarySignals.indirectDiffuseInput.a != kEmptyPixelHitDistance))
   {
     const float primaryDirectDiffuseLuminance = calcBt709Luminance(primarySignals.directDiffuseInput.rgb);
     const float primaryIndirectDiffuseLuminance = calcBt709Luminance(primarySignals.indirectDiffuseInput.rgb);
@@ -643,7 +651,7 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
     primarySignals.directDiffuseInput.a = mix(primarySignals.indirectDiffuseInput.a, primarySignals.directDiffuseInput.a, directHitTContribution);
   }
 
-  if (primaryInputValid)
+  if (primaryDirectValid)
   {
     demodulate(
       cb.primaryDirectNrd, primaryDemodulationData,
@@ -655,7 +663,10 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
       applyDirectLightBoilingFilter(localIndex, primaryLinearViewZ, primaryVirtualWorldNormal,
         primarySignals.directDiffuseOutput.xyz, primarySignals.directSpecularOutput.xyz);
     }
+  }
 
+  if (primaryIndirectValid)
+  {
     demodulate(
       cb.primaryIndirectNrd, primaryDemodulationData,
       primarySignals.indirectDiffuseInput, primarySignals.indirectSpecularInput,
@@ -663,7 +674,7 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
   }
 
   // If separate denoisers are disabled, combine direct and indirect radiance signals here.
-  if (primaryInputValid && !cb.enableSeparatedDenoisers)
+  if (primaryIndirectValid && !cb.enableSeparatedDenoisers)
   {
     primarySignals.directDiffuseOutput.xyz += primarySignals.indirectDiffuseOutput.xyz;
     primarySignals.directSpecularOutput.xyz += primarySignals.indirectSpecularOutput.xyz;
@@ -710,26 +721,44 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
   // Note: Overwrites the base reflectivity in this buffer; composite remodulates with this value.
   aliasedData1.SecondarySpecularAlbedo[compactedCoordinate].xyz = secondarySpecularAlbedo;
 
-  if (geometryFlags.secondarySurfaceMask && !geometryFlags.primarySelectedIntegrationSurface)
+  const bool secondaryIndirectValid = !geometryFlags.primarySelectedIntegrationSurface;
+  if (geometryFlags.secondarySurfaceMask && (secondaryIndirectValid || geometryFlags.pairedOpticalDirect))
   {
-    secondarySignals.indirectRadianceHitDistanceInput = IndirectRadianceHitDistance[compactedCoordinate];
     secondarySignals.combinedDiffuseInput = SecondaryCombinedDiffuseRadiance[compactedCoordinate];
     secondarySignals.combinedSpecularInput = SecondaryCombinedSpecularRadiance[compactedCoordinate];
+    const float fireflyThreshold = cb.secondarySpecularFireflyFilteringThreshold;
 
-    // For secondary surfaces combine direct and indirect radiance for the current lobe.
-    if (!geometryFlags.firstSampledLobeUsesDiffuseSignal)
+    // Keep the direct firefly clamp independent of which endpoint received indirect light.
+    if (geometryFlags.pairedOpticalDirect)
     {
-      secondarySignals.combinedSpecularInput = sanitizeRadianceHitDistance(
-        secondarySignals.combinedSpecularInput.xyz + secondarySignals.indirectRadianceHitDistanceInput.xyz, secondarySignals.indirectRadianceHitDistanceInput.w);
-    }
-    else
-    {
-      secondarySignals.combinedDiffuseInput = sanitizeRadianceHitDistance(
-        secondarySignals.combinedDiffuseInput.xyz + secondarySignals.indirectRadianceHitDistanceInput.xyz, secondarySignals.indirectRadianceHitDistanceInput.w);
+      secondarySignals.combinedSpecularInput.xyz = fireflyFiltering(secondarySignals.combinedSpecularInput.xyz, fireflyThreshold);
     }
 
-    // The secondary signal doesn't have advanced techniques like ReSTIR; a tighter clamp removes fireflies.
-    secondarySignals.combinedSpecularInput.xyz = fireflyFiltering(secondarySignals.combinedSpecularInput.xyz, cb.secondarySpecularFireflyFilteringThreshold);
+    if (secondaryIndirectValid)
+    {
+      secondarySignals.indirectRadianceHitDistanceInput = IndirectRadianceHitDistance[compactedCoordinate];
+      const vec4 indirect = secondarySignals.indirectRadianceHitDistanceInput;
+      const bool useIndirectHitDistance = !geometryFlags.pairedOpticalDirect || indirect.w != kEmptyPixelHitDistance;
+      if (!geometryFlags.firstSampledLobeUsesDiffuseSignal)
+      {
+        const vec4 direct = secondarySignals.combinedSpecularInput;
+        const vec3 indirectSpecular = geometryFlags.pairedOpticalDirect
+          ? fireflyFiltering(indirect.xyz, fireflyThreshold) : indirect.xyz;
+        secondarySignals.combinedSpecularInput = sanitizeRadianceHitDistance(
+          direct.xyz + indirectSpecular, useIndirectHitDistance ? indirect.w : direct.w);
+      }
+      else
+      {
+        const vec4 direct = secondarySignals.combinedDiffuseInput;
+        secondarySignals.combinedDiffuseInput = sanitizeRadianceHitDistance(
+          direct.xyz + indirect.xyz, useIndirectHitDistance ? indirect.w : direct.w);
+      }
+    }
+
+    if (!geometryFlags.pairedOpticalDirect)
+    {
+      secondarySignals.combinedSpecularInput.xyz = fireflyFiltering(secondarySignals.combinedSpecularInput.xyz, fireflyThreshold);
+    }
 
     // The sparse estimate is scaled by the inverse sampling rate after the clamps above,
     // so that the clamps act on the traced radiance. HitT (.w) stays unscaled.

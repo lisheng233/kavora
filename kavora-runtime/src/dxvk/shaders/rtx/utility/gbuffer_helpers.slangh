@@ -21,6 +21,8 @@
 */
 #pragma once
 
+import "rtx/concept/surface_material/optical_direct_material.slang";
+
 #include "rtx/concept/ray/ray.slangh"
 import "rtx/utility/quaternion.slang";
 #include "rtx/concept/ray_portal/ray_portal.slangh"
@@ -153,7 +155,8 @@ PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionReadF
   Texture2D<uint> data1Texture,
   Texture2D<uint> surfaceIndexTexture,
   Texture2D<uint2> subsurfaceData,
-  Texture2D<uint2> subsurfaceDiffusionProfileData)
+  Texture2D<uint2> subsurfaceDiffusionProfileData,
+  uint4 otherOpticalWords = uint4(0))
 {
   GBufferMemoryPolymorphicSurfaceMaterialInteraction memory;
 
@@ -163,6 +166,23 @@ PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionReadF
   const vec4 reflectivity = baseReflectivityTexture[compactedPosition];
   memory.baseReflectivity = f16vec3(reflectivity.rgb);
   memory.waterContact = reflectivity.a > 0.5f;
+  const OpticalDirectMaterial other = { otherOpticalWords };
+  if (other.complete())
+  {
+    memory.data0 = other.opaqueData();
+    memory.data1 = 0;
+    PolymorphicSurfaceMaterialInteraction material = polymorphicSurfaceMaterialInteractionCreate(memory);
+    if (cb.sssArgs.enableThinOpaque)
+    {
+      other.restoreSubsurface(material);
+    }
+    else
+    {
+      material.fdata5 = 0;
+      material.bdata2 = 0;
+    }
+    return material;
+  }
   memory.data0 = data0Texture[compactedPosition].x;
   memory.data1 = data1Texture[compactedPosition].x;
 

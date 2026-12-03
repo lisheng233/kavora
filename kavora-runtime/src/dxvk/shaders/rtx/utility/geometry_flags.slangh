@@ -96,8 +96,17 @@ struct GeometryFlags
     set { _encodedFlags = (_encodedFlags & ~(1 << 10)) | (newValue ? (1 << 10) : 0); }
   }
 
-  // The primary pass already gathered first-hit decals before sampling PSR.
+  // Before direct integration, bit 15 records whether the primary pass gathered
+  // first-hit decals before sampling PSR. The decal pass is its last reader.
   property bool firstHitDecalsResolved
+  {
+    get { return (_encodedFlags & (1 << 15)) != 0; }
+    set { _encodedFlags = (_encodedFlags & ~(1 << 15)) | (newValue ? (1 << 15) : 0); }
+  }
+
+  // Direct integration replaces bit 15 for every active compacted slot.
+  // A pair has physical direct light in both buffers while indirect still owns one selected endpoint.
+  property bool pairedOpticalDirect
   {
     get { return (_encodedFlags & (1 << 15)) != 0; }
     set { _encodedFlags = (_encodedFlags & ~(1 << 15)) | (newValue ? (1 << 15) : 0); }

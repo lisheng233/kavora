@@ -88,7 +88,9 @@ vec3 loadNrcTrainingSurfaceRadiance(
     RadianceCacheUpdateGBufferSurfaceRadianceRG[nrcTrainingCoordinate],
     RadianceCacheUpdateGBufferSurfaceRadianceB[nrcTrainingCoordinate]);
 
-  return primarySurfaceRadiance + directLightingRadiance * integrationSurfacePdf;
+  // Paired direct already contains the selected endpoint's unweighted radiance.
+  const float directTrainingWeight = geometryFlags.pairedOpticalDirect ? 1.0f : integrationSurfacePdf;
+  return primarySurfaceRadiance + directLightingRadiance * directTrainingWeight;
 }
 #endif
 
@@ -134,7 +136,7 @@ void initNrc(
 
   if (isNrcUpdate)
   {
-    // Training starts at the selected surface. Remove the camera's selection weight from direct light and the first scatter.
+    // Training starts at the selected surface. Remove the camera's selection weight from the first scatter.
     const float integrationSurfacePdf = SharedIntegrationSurfacePdf[compactedRadianceCoordinate];
     pathState.throughput *= float16_t(integrationSurfacePdf);
     pathState.radiance += loadNrcTrainingSurfaceRadiance(
@@ -155,9 +157,10 @@ void initNrc(
     //   This can however happen for debug cases, such as when visualizing the cache at vertex 0.
     //   The reason this state resolve is delayed to indirect pass is that because Direct Lighting pass is aliased
     //   for both training and query paths and both of which can possibly end up with a different progress state
+    // Direct integration excludes paired lighting when queries can terminate at this vertex.
     if (prevHitNrcProgressState == NrcProgressState::TerminateImmediately &&
         // Training paths do not use the following buffers after the indirect pass so there is no need to clear them
-        pathState.isNrcQuery)
+        pathState.isNrcQuery && !geometryFlags.pairedOpticalDirect)
     {
       PrimaryDirectDiffuseLobeRadianceHitDistance[compactedRadianceCoordinate] = vec4(vec3(0), kEmptyPixelHitDistance);
       PrimaryDirectSpecularLobeRadianceHitDistance[compactedRadianceCoordinate] = vec4(vec3(0), kEmptyPixelHitDistance);
