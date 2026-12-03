@@ -31,8 +31,17 @@ enum class PerPixelRateNoiseSource : uint32_t {
   BlueNoise = 1,
 };
 
+inline uint32_t sparseRelativeRank(uint32_t rank, uint32_t start) {
+  return (rank - start) & 255u;
+}
+
 inline bool sparseRankIsActive(uint32_t rank, uint32_t start, uint32_t count) {
-  return ((rank - start) & 255u) < count;
+  return sparseRelativeRank(rank, start) < count;
+}
+
+inline float sparseConditionalQuantile(uint32_t relativeRank, uint32_t count, float jitter, float phase) {
+  const float shifted = (float(relativeRank) + jitter) / float(count) + phase;
+  return shifted >= 1.0f ? shifted - 1.0f : shifted;
 }
 
 // Note: ensure 16B alignment

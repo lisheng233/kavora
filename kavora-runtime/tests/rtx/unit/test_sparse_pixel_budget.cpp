@@ -64,5 +64,30 @@ int main() {
       }
     }
   }
+
+  // With a fixed active set, a uniform phase must preserve the lobe PDF for every rank.
+  for (uint32_t k : { 1u, 25u, 29u, 64u, 255u }) {
+    for (uint32_t rank = 0; rank < k; ++rank) {
+      for (float jitter : { 0.0f, 0.371f, 0.99999988f }) {
+        constexpr uint32_t phaseCount = 256;
+        constexpr float reflectionProbability = 0.45f;
+        uint32_t reflections = 0;
+        for (uint32_t phase = 0; phase < phaseCount; ++phase) {
+          const float rotation = (float(phase) + 0.5f) / float(phaseCount);
+          const float quantile = sparseConditionalQuantile(rank, k, jitter, rotation);
+          if (quantile < 0.0f || quantile >= 1.0f) {
+            std::fprintf(stderr, "Sparse optical quantile is outside [0, 1)\n");
+            return 1;
+          }
+          reflections += quantile < reflectionProbability;
+        }
+        const uint32_t expected = uint32_t(reflectionProbability * float(phaseCount));
+        if (reflections != expected && reflections != expected + 1) {
+          std::fprintf(stderr, "Sparse optical rank %u of %u changed the lobe probability\n", rank, k);
+          return 1;
+        }
+      }
+    }
+  }
   return 0;
 }

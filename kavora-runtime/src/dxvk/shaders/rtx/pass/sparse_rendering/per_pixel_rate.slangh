@@ -25,14 +25,38 @@
 #include "rtx/pass/sparse_rendering/sparse_rendering.h"
 #include "rtx/utility/noise.slangh"
 
+uint loadSparseBlueNoiseRank(uvec2 pixelCoordinate)
+{
+  return uint(round(255.0f * BlueNoise.Load(int4(pixelCoordinate & 127u, 0, 0)).r));
+}
+
 bool isSparsePixelSelected(uvec2 pixelCoordinate, SparseRenderingArgs args, uint frameIdx)
 {
   if (args.perPixelRateNoiseSource != PerPixelRateNoiseSource::BlueNoise)
     return whiteNoise(pixelCoordinate, frameIdx, 0u) < args.pixelSamplingRate;
 
   // The CPU schedules one interval per rendered frame; a complete sweep visits every rank.
-  const uint rank = uint(round(255.0f * BlueNoise.Load(int4(pixelCoordinate & 127u, 0, 0)).r));
+  const uint rank = loadSparseBlueNoiseRank(pixelCoordinate);
   return sparseRankIsActive(rank, args.blueNoiseStartRank, args.activeRankCount);
+}
+
+float trySampleSparseOpticalQuantile(inout RNG rng, uvec2 pixelCoordinate, SparseRenderingArgs args, uint frameIdx)
+{
+#if !WHITE_NOISE_OVERRIDE
+  if (frameIdx != 0 && args.mode != SparseRenderingMode::Off &&
+      args.perPixelRateNoiseSource == PerPixelRateNoiseSource::BlueNoise && args.activeRankCount < 256u)
+  {
+    const uint rank = sparseRelativeRank(loadSparseBlueNoiseRank(pixelCoordinate), args.blueNoiseStartRank);
+    if (rank < args.activeRankCount)
+    {
+      // A common uniform phase preserves each pixel's marginal PDF even for a fixed active set.
+      const float phase = unorm23ToFloat(uintHash(frameIdx ^ 0x0d73e62bu));
+      const float jitter = whiteNoise(rng.pixelIdx, rng.temporalIdx, ++rng.seed);
+      return sparseConditionalQuantile(rank, args.activeRankCount, jitter, phase);
+    }
+  }
+#endif
+  return -1.0f;
 }
 
 // Active pixels have the same sampling probability. Rank them independently of the activity draw.

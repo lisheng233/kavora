@@ -34,6 +34,7 @@ import "rtx/algorithm/cloud_view_transport.slang";
 #include "rtx/pass/gbuffer/gbuffer_shading_cache.slangh"
 #include "rtx/pass/gbuffer/gbuffer_decals.slangh"
 #include "rtx/pass/gbuffer/primary_intersection.slangh"
+#include "rtx/pass/sparse_rendering/per_pixel_rate.slangh"
 #include "rtx/algorithm/geometry_resolver_state.slangh"
 
 // Resolves the first shading surface and emits candidates for optical continuations.
@@ -377,11 +378,17 @@ void geometryResolverVertex(
 #if GBUFFER_FEATURE_INLINE_PSR_SAMPLING
     if (!push.usePSRPrepare)
     {
+      float opticalQuantile = -1.0f;
+      if (material.type == surfaceMaterialTypeTranslucent && hasGBufferSlot(geometryResolverState.compactedCoordinate))
+      {
+        opticalQuantile = trySampleSparseOpticalQuantile(
+          randomState, geometryResolverState.pixelCoordinate, cb.sparseRenderingArgs, cb.frameIdx);
+      }
       polymorphicSurfaceMaterialInteractionCalcPSRSample(
         material, randomState, interaction,
         surfaceMaterialInteractionReflectionPSRSample, surfaceMaterialInteractionTransmissionPSRSample,
         diffuseLayerWeight, geometryResolverState.reflectionSelectedIntegrationSurface, selectedIntegrationSurfacePdf,
-        transmissionMediumState, pstrPenetrateSurface);
+        transmissionMediumState, pstrPenetrateSurface, opticalQuantile);
 
       geometryResolverState.performPSRR =
         enablePSRR &&

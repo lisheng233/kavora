@@ -259,7 +259,8 @@ void polymorphicSurfaceMaterialInteractionCalcPSRSample(
   inout vec3 diffuseLayerWeight,
   inout bool reflectionSelectedIntegrationSurface,
   inout float selectedIntegrationSurfacePdf,
-  inout uint medium, inout bool penetrateSurface)
+  inout uint medium, inout bool penetrateSurface,
+  float opticalQuantile = -1.0f)
 {    
   bool insideMedium = medium != SURFACE_INDEX_INVALID;
   const uint8_t polymorphicType = polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction);
@@ -280,7 +281,11 @@ void polymorphicSurfaceMaterialInteractionCalcPSRSample(
     break;
   case uint(surfaceMaterialTypeTranslucent):
     const TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteraction = translucentSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
-    const float random = getNextBlueNoiseQuantile(randomState);
+    float random = opticalQuantile;
+    if (random < 0.0f)
+    {
+      random = getNextBlueNoiseQuantile(randomState);
+    }
     const uint waterMediumIndex = cb.waterMediumMaterialIndex;
     const TranslucentInterface boundary = translucentInterface(translucentSurfaceMaterialInteraction,
       medium, waterMediumIndex, surfaceMaterials);
