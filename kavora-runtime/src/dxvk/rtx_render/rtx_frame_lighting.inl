@@ -92,7 +92,7 @@ namespace dxvk {
 
   __forceinline void RtxFramePipeline::captureLighting(RtxContext& ctx, const FrameResources& rtOutput, RtxFrameCapture capture) {
     if (capture.capturesDebugImages()) {
-      if (const auto shadow = ctx.m_common->metaGlobalVolumetrics().getAirShadowDepth()) {
+      if (const auto shadow = ctx.m_common->metaGlobalVolumetrics().getAirShadowDepth(); shadow != nullptr) {
         ctx.takeScreenshot("airShadowDepthSun", shadow->image(), 0);
       }
       ctx.takeScreenshot("baseReflectivity", rtOutput.m_primaryBaseReflectivity.image(Resources::AccessType::Read));
