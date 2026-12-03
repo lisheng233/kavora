@@ -91,7 +91,7 @@ NRC provides indirect lighting during play and requires supported NVIDIA hardwar
 The shader screen's Ray Tracing folders expose bounce limits, RTXDI direct
 lighting, sparse sampling and NRC training controls.
 
-For a still-image reference, press **Alt+X** and enable **Reference Mode |
+For a still-image reference, press **Alt+X** and enable **Offline Reference
 Accumulation** under **Rendering → Denoising**. The corresponding runtime key
 is `rtx.useDenoiserReferenceMode`. Every internal render pixel traces uncached
 surface lighting. The renderer accumulates linear HDR before the selected display
