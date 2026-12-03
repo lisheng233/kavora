@@ -1,0 +1,79 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kavora contributors
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "rtx/utility/texture.slangh"
+#include "rtx/concept/surface_material/opaque_surface_material_blending.slangh"
+import "rtx/concept/surface_material/surface_material_types.slang";
+
+[ForceInline]
+float opticalCutoutPoint(OpaqueSurfaceMaterial material, Surface surface, float vertexAlpha, float2 uv)
+{
+  const float alpha = textures[nonuniformEXT(uint(material.albedoOpacityTextureIndex))]
+    .SampleLevel(samplers[nonuniformEXT(uint(material.samplerIndex))], uv, 0.0f).a;
+  return float(surfaceAlphaTest(surface, surfaceTextureAlpha(surface, alpha, vertexAlpha)) > 0.0f);
+}
+
+// Estimates the texture cutout's visible area over the projected receiver plane.
+// Geometry outside the hit primitive and other occluders are resolved separately.
+[noinline]
+float filteredOpticalCutoutCoverage(OpaqueSurfaceMaterial material, Surface surface, SurfaceInteraction point)
+{
+  if (!point.hasProjectedTextureFootprint || !surface.isStatic || surface.isFullyOpaque ||
+      !surface.isBlendingDisabled || surface.isDecal || surface.isEye || surface.isParticle ||
+      surface.texcoordGenerationMode != uint(TexGenMode::None) ||
+      surface.alphaTestType == uint(AlphaTestType::kAlways) || surface.alphaTestType == uint(AlphaTestType::kNever) ||
+      material.albedoOpacityTextureIndex == BINDING_INDEX_INVALID || material.samplerIndex >= kBindlessSamplerLimit ||
+      (cb.pomMode != DisplacementMode::Off && material.hasValidDisplacement()) ||
+      (material.flags & (OPAQUE_SURFACE_MATERIAL_FLAG_ALPHA_IS_THIN_FILM_THICKNESS |
+        OPAQUE_SURFACE_MATERIAL_FLAG_IGNORE_ALPHA_CHANNEL | OPAQUE_SURFACE_MATERIAL_FLAG_IS_RAYTRACED_RENDER_TARGET |
+        OPAQUE_SURFACE_MATERIAL_FLAG_IS_HAIR_CARD)))
+  {
+    return -1.0f;
+  }
+
+  const float2 dx = point.textureGradientX;
+  const float2 dy = point.textureGradientY;
+  const float2 center = point.textureCoordinates;
+  const float4 bounds = point.textureCoordinateBounds;
+  const float2 extent = 0.5f * (abs(dx) + abs(dy));
+  if (!all(isfinite(center)) || !all(isfinite(extent)) || !all(isfinite(bounds)) || !isfinite(point.vertexColor.a))
+  {
+    return -1.0f;
+  }
+
+  uint width, height;
+  textures[nonuniformEXT(uint(material.albedoOpacityTextureIndex))].GetDimensions(width, height);
+  const float2 size = float2(width, height);
+  const uint index = uint(material.samplerIndex);
+  const uint filter = (cb.atlasSamplerFilters.words[index / 64][index / 16 % 4] >> (2u * (index % 16))) & 3u;
+  const bool nearest = filter == kAtlasNearest;
+  const bool bounded = all(bounds.zw > bounds.xy);
+  if (bounded && any(ceil(bounds.xy * size) >= floor(bounds.zw * size)))
+  {
+    return -1.0f;
+  }
+  const AtlasSampleRegion atlas = atlasSampleRegionCreate(bounds, size, 0.0f, nearest);
+
+  const float2 lower = center - extent;
+  const float2 upper = center + extent;
+  if (nearest && all(floor(lower * size) == floor(upper * size)) &&
+      (!bounded || (all(lower >= bounds.xy) && all(upper < bounds.zw))))
+  {
+    return opticalCutoutPoint(material, surface, point.vertexColor.a, atlas.wrap(center));
+  }
+
+  // Each screen axis has eight strata, including when the UV footprint is nearly one-dimensional.
+  // Test the mip-zero alpha before averaging to estimate covered area.
+  float coverage = 0.0f;
+  [unroll]
+  for (uint tap = 0; tap < 8; ++tap)
+  {
+    const float2 stratum = (tap & 4u) != 0 ? float2(3.0f, 7.0f) : float2(1.0f, 5.0f);
+    const float2 rotated = (tap & 1u) != 0 ? float2(-stratum.y, stratum.x) : stratum;
+    const float2 offset = rotated * ((tap & 2u) != 0 ? -0.0625f : 0.0625f);
+    const float2 uv = atlas.wrap(center + offset.x * dx + offset.y * dy);
+    coverage += opticalCutoutPoint(material, surface, point.vertexColor.a, uv);
+  }
+  return coverage * 0.125f;
+}

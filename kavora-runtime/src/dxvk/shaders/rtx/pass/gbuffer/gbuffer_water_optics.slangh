@@ -52,6 +52,12 @@ struct WaterOpticalMotion
   }
 };
 
+struct OpticalBackgroundCoverage
+{
+  float3 albedo;
+  float fraction;
+};
+
 uint waterSurfaceEndpointKey(Surface surface)
 {
   uint hash = surface.hashPacked * 0x9e3779b1u ^ surface.surfaceMaterialIndex * 0x85ebca77u;

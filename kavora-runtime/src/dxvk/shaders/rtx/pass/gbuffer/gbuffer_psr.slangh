@@ -29,6 +29,7 @@ import "rtx/pass/gbuffer/gbuffer_motion.slang";
 import "rtx/concept/surface_material/optical_direct_material.slang";
 #include "rtx/pass/gbuffer/gbuffer_output.slangh"
 #include "rtx/pass/gbuffer/gbuffer_water_footprint.slangh"
+#include "rtx/pass/gbuffer/gbuffer_cutout_coverage.slangh"
 #include "rtx/pass/gbuffer/gbuffer_optical_ray.slangh"
 #include "rtx/pass/gbuffer/gbuffer_shading_cache.slangh"
 #include "rtx/algorithm/geometry_resolver_state.slangh"
@@ -138,11 +139,65 @@ void geometryPSRResolverEvaluateContinuation(
     (tirSampleCase || insideOutsideTransmissionCase || outsideInsideTransmissionCase || betweenMedia);
 }
 
-struct PsrUnorderedResolve : IGBufferUnorderedResolve<GeometryPSRResolverState, VertexMaterialContext>
+float3 waterOpticalSkyAlbedo(float3 direction, float3 boundary)
+{
+  const CloudArgs clouds = cb.volumeArgs.clouds;
+  if (clouds.enable || cb.volumeArgs.air.enable)
+    boundary = CloudSkySampler.SampleLevel(float3(cloudSkyUv(clouds, direction), kCloudSkyIrradianceLayer), 0).rgb;
+  return rrStableSkyAlbedo(boundary);
+}
+
+// A fractional cutout can share a shaded receiver with an unobstructed
+// environment. Any intervening geometry keeps the normal ordered resolve.
+bool psrHasBackdropGeometry(RaytracingAccelerationStructure scene, uint mask, RayDesc ray)
+{
+  RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+  query.TraceRayInline(scene, 0, mask, ray);
+  if (query.Proceed()) return true;
+  return query.CommittedStatus() != COMMITTED_NOTHING;
+}
+
+struct PsrMaterialContext : IVertexMaterialContext
+{
+  static const bool captureOpticalPlane = false;
+  uint8_t rayMask;
+  float coverage;
+
+  [mutating] void setOpticalPlane(uint plane) {}
+  [mutating] void prepare(RayInteraction interaction, SurfaceInteraction point, bool pom, bool renderTarget) {}
+
+  [mutating] override void resolveCutout(OpaqueSurfaceMaterial material, Surface surface, SurfaceInteraction point,
+    float3 direction, inout float opacity)
+  {
+    if (!rayMask || !point.hasProjectedTextureFootprint) return;
+    const float fraction = filteredOpticalCutoutCoverage(material, surface, point);
+    if (fraction < 0.0f) return;
+    if (fraction == 0.0f || fraction == 1.0f)
+    {
+      opacity = fraction;
+      return;
+    }
+
+    RayDesc behind;
+    behind.Origin = rayOffsetSurfaceOriginHelper(point, true);
+    behind.Direction = direction;
+    behind.TMin = 0.0f;
+    behind.TMax = floatMax;
+    if (psrHasBackdropGeometry(topLevelAS, uint(rayMask), behind)) return;
+    if (cb.enableSeparateUnorderedApproximations && cb.unorderedTlasInstanceCount &&
+        psrHasBackdropGeometry(unorderedTLAS, convertPrimaryRayMaskToUnordered(rayMask, OBJECT_MASK_ALL_UNORDERED), behind)) return;
+
+    // The shaded surface represents only the covered portion of the pixel.
+    coverage = fraction;
+    opacity = 1.0f;
+  }
+};
+
+struct PsrUnorderedResolve : IGBufferUnorderedResolve<GeometryPSRResolverState, PsrMaterialContext>
 {
   [ForceInline]
   static float resolve(uint8_t mode, Ray ray, uint8_t mask, uint medium, __ref GeometryPSRResolverState state,
-    __ref GBufferSegment segment, __ref VertexMaterialContext materialContext)
+    __ref GBufferSegment segment, __ref PsrMaterialContext materialContext)
   {
     int surfaceIndex;
     resolveVertexUnordered<RAY_FLAG_CULL_OPAQUE, true, true>(
@@ -194,7 +249,6 @@ void geometryPSRResolverVertex(
   const bool evaluatePomSilhouette = false;
 #endif
 
-  VertexMaterialContext materialContext;
   const uvec2 pixel = geometryPSRResolverState.pixelCoordinate;
   const bool waterInterface = (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_INTERFACE) &&
     geometryPSRResolverState.isFirstBounce() && geometryPSRResolverState.portalSpace == PORTAL_SPACE_NONE &&
@@ -206,6 +260,10 @@ void geometryPSRResolverVertex(
   {
     footprint = {};
   }
+  PsrMaterialContext materialContext;
+  materialContext.rayMask = waterInterface && geometryPSRResolverState.mediumState == SURFACE_INDEX_INVALID &&
+    !cb.offlineReferenceAccumulation ? geometryPSRResolverState.rayMask : uint8_t(0);
+  materialContext.coverage = 1.0f;
   GBufferSegment segment;
   Ray ray;
   RayInteraction interaction;
@@ -214,7 +272,7 @@ void geometryPSRResolverVertex(
   PolymorphicSurfaceMaterialInteraction material;
   bool stochasticAlpha;
   bool raytracedRenderTarget;
-  resolveGBufferSegment<GeometryPSRResolverState, VertexMaterialContext, PsrUnorderedResolve, RayDifferentials, false>(
+  resolveGBufferSegment<GeometryPSRResolverState, PsrMaterialContext, PsrUnorderedResolve, RayDifferentials, false>(
     rayHitInfo, geometryPSRResolverState, materialContext, footprint, geometryPSRResolverState.mediumState,
     cb.screenSpacePixelSpreadHalfAngle, false, false, evaluatePomSilhouette,
     geometryPSRResolverState.pomOpaqueSurfaceEncountered, segment,
@@ -260,6 +318,31 @@ void geometryPSRResolverVertex(
   }
 #endif
 
+  OpticalBackgroundCoverage background = {};
+  if (materialContext.coverage < 1.0f)
+  {
+    background.fraction = 1.0f - materialContext.coverage;
+    const float3 behind = rayOffsetSurfaceOriginHelper(surfaceInteraction, true);
+    RayDifferentials tail = footprint;
+    tail.distanceToOrigin += dot(behind - ray.origin, ray.direction);
+    const SkyPixelFootprint sky = tail.sky(ray.direction);
+    float3 transmittance = segment.attenuation * background.fraction;
+    float3 radiance = 0.0f;
+    resolveAtmosphere(behind, ray.direction, floatMax, portalSpaceToVolumeHint(geometryPSRResolverState.portalSpace),
+      transmittance, radiance, SURFACE_INDEX_INVALID, ray.spreadAngle, sky);
+    float3 boundary = 0.0f;
+    if (!sky.valid() || !(cb.volumeArgs.clouds.enable || cb.volumeArgs.air.enable))
+    {
+      boundary = samplePsrBackgroundRadiance(ray.direction, SkyProbe, LinearWrapSampler, SkyBackgroundSampler,
+        ray.spreadAngle, sky);
+      radiance += transmittance * boundary;
+    }
+    background.albedo = waterOpticalSkyAlbedo(ray.direction, boundary);
+    segment.emission += radiance;
+    segment.attenuation *= materialContext.coverage;
+  }
+
+  float3 boundaryRadiance = 0.0f;
   const bool hasHit = rayInteractionHasHit(interaction);
   if (hasHit)
   {
@@ -276,8 +359,9 @@ void geometryPSRResolverVertex(
   {
     if (!segment.includesSky && any(segment.attenuation > 0.0f))
     {
-      segment.emission += samplePsrBackgroundRadiance(ray.direction, SkyProbe, LinearWrapSampler, SkyBackgroundSampler,
-        ray.spreadAngle, footprint.sky(ray.direction)) * segment.attenuation;
+      boundaryRadiance = samplePsrBackgroundRadiance(ray.direction, SkyProbe, LinearWrapSampler, SkyBackgroundSampler,
+        ray.spreadAngle, footprint.sky(ray.direction));
+      segment.emission += boundaryRadiance * segment.attenuation;
     }
   }
 
@@ -316,13 +400,7 @@ void geometryPSRResolverVertex(
       }
       optical.history = solveWaterOpticalMotion(pixel, ray.direction, endpoint, geometryPSRResolverState.isTransmissionPSR,
         geometryPSRResolverState.refractionScale, geometryPSRResolverState.isFirstBounce(), false, optical.motion, optical.endpoint);
-      const CloudArgs clouds = cb.volumeArgs.clouds;
-      float3 sky = 0;
-      if (clouds.enable || cb.volumeArgs.air.enable)
-      {
-        const float2 uv = cloudSkyUv(clouds, ray.direction);
-        sky = rrStableSkyAlbedo(CloudSkySampler.SampleLevel(float3(uv, kCloudSkyIrradianceLayer), 0).rgb);
-      }
+      const float3 sky = waterOpticalSkyAlbedo(ray.direction, boundaryRadiance);
       const float3 guideThroughput = lerp(float3(geometryPSRResolverState.attenuation),
         incomingThroughput, saturate(segment.cloudMoments.y));
       const bool dominant = resolveWaterReflectionGuide(pixel, geometryPSRResolverState.isTransmissionPSR, geometryPSRResolverState.primarySurface,
@@ -525,7 +603,7 @@ void geometryPSRResolverVertex(
       geometryPSRResolverState.useAlternateDisocclusionThreshold,
       geometryPSRResolverState.isViewModelSurface || interaction.isViewModel,
       geometryPSRResolverState.viewModelOpticalPath, renderTargetPath, cameraHistoryValid, previousScreenPoint,
-      waterOpticalPath, geometryPSRResolverState.isTransmissionPSR, optical);
+      waterOpticalPath, geometryPSRResolverState.isTransmissionPSR, optical, background);
 
     storeGBufferRadiance(geometryPSRResolverState.pixelCoordinate, geometryPSRResolverState.radiance);
   }
