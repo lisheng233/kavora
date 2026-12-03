@@ -49,6 +49,7 @@
     ScopedCpuProfileZoneN("API texture: upload dirty regions");
     std::vector<dxvk::remixapiTexture::Rect> dirty;
     for (auto& upload : uploads) {
+      if (upload.alphaOnly) continue;
       VkImageSubresourceLayers subresource { VK_IMAGE_ASPECT_COLOR_BIT, upload.mip, 0, 1 };
       VkOffset3D offset { int32_t(upload.rect.left), int32_t(upload.rect.top), 0 };
       VkExtent3D extent { upload.rect.right - upload.rect.left, upload.rect.bottom - upload.rect.top, 1 };
@@ -58,7 +59,8 @@
         dirty.push_back(upload.rect);
       }
     }
-    dxvk::generateApiTextureMips(ctx, texture.info, texture.mipViews, dxvk::remixapiTexture::planMips(texture.info, std::move(dirty)));
+    dxvk::generateApiTextureMips(ctx, texture.info, texture.mipViews,
+      dxvk::remixapiTexture::planMips(texture.info, std::move(dirty), uploads));
     dxvk::captureApiTextureMips(ctx, texture.info, texture.view);
   }
 
@@ -292,9 +294,11 @@
         batches[i].uploads.reserve(entry.patchCount);
         for (uint32_t p = 0; p < entry.patchCount; ++p) {
           const auto& patch = entry.patches[p];
-          batches[i].uploads.push_back(dxvk::remixapiTexture::snapshotPatch(patch.mipLevel,
+          auto upload = dxvk::remixapiTexture::snapshotPatch(patch.mipLevel,
             { patch.dstX, patch.dstY, patch.dstX + patch.width, patch.dstY + patch.height },
-            patch.format, patch.pixelData, patch.rowPitch));
+            patch.format, patch.pixelData, patch.rowPitch);
+          upload.alphaOnly = texture->info.alphaPatch(patch.mipLevel, patch.format);
+          batches[i].uploads.push_back(std::move(upload));
         }
       }
       if (hasUpdates) {

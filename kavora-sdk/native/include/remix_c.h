@@ -477,8 +477,8 @@ extern "C" {
   } remixapi_TextureImmutableEXT;
 
   // A single sub-region patch applied to a target texture's mipLevel. Pixel
-  // data must be in the destination texture's format (no conversion is
-  // performed at upload time; see remixapi_UpdateTextureFromMemory).
+  // data must be in the destination texture's format. A generated RGBA/BGRA
+  // color mip also accepts an R8_UNORM patch that replaces only its alpha.
   typedef struct remixapi_TexturePatch {
     uint32_t dstX;
     uint32_t dstY;
@@ -491,7 +491,8 @@ extern "C" {
   } remixapi_TexturePatch;
 
   // A batch entry groups one or more patches targeting the same texture.
-  // Auto-generated textures accept mip 0 and regenerate affected mip regions.
+  // Auto-generated textures regenerate affected mip regions from mip 0 and
+  // apply alpha patches at their specified levels before generating coarser mips.
   // Authored mip chains accept explicit levels and never regenerate them.
   typedef struct remixapi_TextureBatchEntry {
     remixapi_TextureHandle        handle;

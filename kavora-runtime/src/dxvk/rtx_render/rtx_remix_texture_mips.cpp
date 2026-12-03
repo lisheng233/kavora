@@ -31,14 +31,16 @@ namespace dxvk {
       return;
     }
     ScopedGpuProfileZone((&ctx), "API texture dirty mips");
+    const size_t tileBytes = plan.tiles.size() * sizeof(remixapiTexture::MipTile);
     DxvkBufferCreateInfo bufferInfo {};
-    bufferInfo.size = plan.tiles.size() * sizeof(remixapiTexture::MipTile);
+    bufferInfo.size = tileBytes + plan.alpha.size() * sizeof(uint32_t);
     bufferInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     bufferInfo.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     bufferInfo.access = VK_ACCESS_SHADER_READ_BIT;
     auto tiles = ctx.getDevice()->createBuffer(bufferInfo, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
       DxvkMemoryStats::Category::RTXBuffer, "API texture dirty mip tiles");
-    memcpy(tiles->mapPtr(0), plan.tiles.data(), size_t(bufferInfo.size));
+    memcpy(tiles->mapPtr(0), plan.tiles.data(), tileBytes);
+    if (!plan.alpha.empty()) memcpy(tiles->mapPtr(tileBytes), plan.alpha.data(), plan.alpha.size() * sizeof(uint32_t));
     ctx.bindResourceBuffer(TEXTURE_MIP_TILES, DxvkBufferSlice(tiles));
     ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, ApiTextureMipShader::getShader());
     ctx.setPushConstantBank(DxvkPushConstantBank::RTX);
@@ -46,7 +48,8 @@ namespace dxvk {
       const auto source = info.levels[dispatch.mip - 1];
       const auto target = info.levels[dispatch.mip];
       TextureMipArgs args { source.width, source.height, target.width, target.height,
-        dispatch.firstTile, dispatch.tileCount, std::min(dispatch.tileCount, 65535u), info.format, info.purpose };
+        dispatch.firstTile, dispatch.tileCount, std::min(dispatch.tileCount, 65535u), info.format, info.purpose,
+        uint32_t(tileBytes / sizeof(uint32_t)) };
       ctx.bindResourceView(TEXTURE_MIP_SOURCE, views[dispatch.mip - 1], nullptr);
       ctx.bindResourceView(TEXTURE_MIP_OUTPUT, views[dispatch.mip], nullptr);
       ctx.pushConstants(0, sizeof(args), &args);

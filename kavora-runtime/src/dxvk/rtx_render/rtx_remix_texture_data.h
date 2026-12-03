@@ -145,13 +145,18 @@ namespace dxvk::remixapiTexture {
       }
     }
 
+    bool alphaPatch(uint32_t mip, uint32_t patchFormat) const {
+      return !authored && mip != 0 && format <= 3 && purpose == 0 && patchFormat == 4;
+    }
+
     bool validPatch(uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t rowPitch, uint32_t patchFormat) const {
-      if (isBlockCompressed(format) || mip >= levels.size() || (!authored && mip)) {
+      const bool alpha = alphaPatch(mip, patchFormat);
+      if (isBlockCompressed(format) || mip >= levels.size() || (!authored && mip && !alpha)) {
         return false;
       }
       const auto& level = levels[mip];
-      return patchFormat == format && width && height && x <= level.width && y <= level.height
-        && width <= level.width - x && height <= level.height - y && uint64_t(rowPitch) >= uint64_t(width) * pixelSize(format);
+      return (patchFormat == format || alpha) && width && height && x <= level.width && y <= level.height
+        && width <= level.width - x && height <= level.height - y && uint64_t(rowPitch) >= uint64_t(width) * pixelSize(patchFormat);
     }
   };
 }

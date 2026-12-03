@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.IntFunction;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -49,14 +50,16 @@ public final class AtlasAnimationForwarder {
     private static final List<PatchRecord> pendingPatches = new ArrayList<>();
     private static Map<String, BlockTextureManager.AnimatedSpriteLabPBR> labPBRMap;
     private static Set<Identifier> blockAtlasSpriteIds;
+    private static Map<Identifier, BlockAtlasAlphaMips.SpriteMips> alphaMips;
 
     private static final class PatchRecord {
         final Identifier id;
         final int dstX, dstY, width, height, rowPitch, paddingX, paddingY;
         final ByteBuffer ownedPixels;
         final FrameSampling sampling;
+        final int currentFrame, nextFrame;
         PatchRecord(Identifier id, int dstX, int dstY, int width, int height,
-                int paddingX, int paddingY, ByteBuffer pixels, FrameSampling sampling) {
+                int paddingX, int paddingY, ByteBuffer pixels, FrameSampling sampling, int currentFrame, int nextFrame) {
             this.id = id;
             this.dstX = dstX;
             this.dstY = dstY;
@@ -67,6 +70,8 @@ public final class AtlasAnimationForwarder {
             this.paddingY = paddingY;
             this.ownedPixels = pixels;
             this.sampling = sampling;
+            this.currentFrame = currentFrame;
+            this.nextFrame = nextFrame;
         }
     }
 
@@ -94,9 +99,11 @@ public final class AtlasAnimationForwarder {
 
     public static void init(
             Map<String, BlockTextureManager.AnimatedSpriteLabPBR> labPBR,
-            Set<Identifier> blockAtlasSprites) {
+            Set<Identifier> blockAtlasSprites,
+            Map<Identifier, BlockAtlasAlphaMips.SpriteMips> animatedAlphaMips) {
         labPBRMap = labPBR;
         blockAtlasSpriteIds = Set.copyOf(blockAtlasSprites);
+        alphaMips = animatedAlphaMips;
         discardPatches();
         // Flip active on LAST so any addAnimationPatch probe that races initialization
         // sees a fully constructed forwarder (or no forwarder at all).
@@ -131,7 +138,8 @@ public final class AtlasAnimationForwarder {
         int contentX = SpriteAtlasContent.x(sprite), contentY = SpriteAtlasContent.y(sprite);
         pendingPatches.add(new PatchRecord(sprite.contents().name(), contentX, contentY,
                 width, height, contentX - sprite.getX(), contentY - sprite.getY(), pixels,
-                new FrameSampling(new FrameOrigin(srcX, srcY), new FrameOrigin(nextX, nextY), blend)));
+                new FrameSampling(new FrameOrigin(srcX, srcY), new FrameOrigin(nextX, nextY), blend),
+                currentFrame, nextFrame));
     }
 
     private static void discardPatches() {
@@ -162,15 +170,19 @@ public final class AtlasAnimationForwarder {
         }
 
         List<ByteBuffer> ownedBuffers = new ArrayList<>(count * 2);
+        IntFunction<ByteBuffer> allocateAlpha = size -> {
+            ByteBuffer buffer = DirectBufferPool.acquire(size);
+            ownedBuffers.add(buffer);
+            return buffer;
+        };
 
         try {
-            TexturePatch[] albedoPatches = new TexturePatch[count];
+            List<TexturePatch> albedoPatches = new ArrayList<>(count);
             List<TexturePatch> roughnessMetallicPatches = new ArrayList<>();
             List<TexturePatch> emissivePatches = new ArrayList<>();
             List<TexturePatch> sssPatches = new ArrayList<>();
 
-            for (int i = 0; i < count; i++) {
-                PatchRecord p = pendingPatches.get(i);
+            for (PatchRecord p : pendingPatches) {
                 BlockTextureManager.AnimatedSpriteLabPBR pbr =
                     (labPBRMap != null) ? labPBRMap.get(p.id.toString()) : null;
 
@@ -187,7 +199,11 @@ public final class AtlasAnimationForwarder {
                 AnimatedTexturePatches.compose(p.ownedPixels, p.rowPitch, p.width, p.height, pbr,
                         sampling.current.x, sampling.current.y, sampling.next.x, sampling.next.y, sampling.nextBlend,
                         mask, p.paddingX, p.paddingY, albedo, emissive, roughnessMetallic, thickness);
-                albedoPatches[i] = albedo;
+                albedoPatches.add(albedo);
+                var mips = alphaMips.get(p.id);
+                if (mips != null) {
+                    mips.append(p.currentFrame, p.nextFrame, sampling.nextBlend, albedoPatches, allocateAlpha);
+                }
                 if (roughnessMetallic != null) roughnessMetallicPatches.add(roughnessMetallic);
                 if (thickness != null) sssPatches.add(thickness);
                 if (emissive != null) {
@@ -257,6 +273,7 @@ public final class AtlasAnimationForwarder {
         discardPatches();
         labPBRMap = null;
         blockAtlasSpriteIds = null;
+        alphaMips = null;
         LOGGER.info("AtlasAnimationForwarder cleared");
     }
 

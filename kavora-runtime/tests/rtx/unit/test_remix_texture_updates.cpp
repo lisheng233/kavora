@@ -38,6 +38,31 @@ int main() {
   require(authored.validPatch(1, 0, 0, 3, 2, 12, 0), "authored mip patch");
   require(!atlas.validPatch(1, 0, 0, 1, 1, 4, 0), "generated mip patch rejected");
   require(!atlas.validPatch(0, 4095, 0, 2, 1, 8, 0), "out of bounds patch rejected");
+  require(atlas.validPatch(1, 0, 0, 2, 2, 2, 4), "R8 supplies alpha for a generated color mip");
+  require(!atlas.validPatch(0, 0, 0, 2, 2, 2, 4), "R8 cannot replace color mip zero");
+  require(!authored.validPatch(1, 0, 0, 2, 2, 2, 4), "authored RGBA mips still require RGBA patches");
+  const TextureInfo scalar(16, 16, 4, 1);
+  require(!scalar.validPatch(1, 0, 0, 2, 2, 2, 4), "generated non-color textures keep base-only updates");
+
+  const TextureInfo oddColor(15, 13, 0, 0);
+  auto odd = planMips(oddColor, {{ 2, 2, 3, 3 }});
+  require(odd.tiles.front().maskLo == (1u << 9) && odd.tiles.front().maskHi == 0,
+          "odd source dimensions update only the pixel whose footprint changed");
+
+  const TextureInfo color(32, 32, 0, 0);
+  const uint8_t firstAlpha[] = { 0, 255 };
+  const uint8_t secondAlpha[] = { 173 };
+  auto firstOverride = snapshotPatch(1, { 2, 0, 4, 1 }, 4, firstAlpha, 2);
+  auto secondOverride = snapshotPatch(1, { 3, 0, 4, 1 }, 4, secondAlpha, 1);
+  firstOverride.alphaOnly = secondOverride.alphaOnly = true;
+  auto masked = planMips(color, { { 0, 0, 2, 2 } }, { firstOverride, secondOverride });
+  const auto tile = masked.tiles.front();
+  require(tile.maskLo == 0b1101 && tile.maskHi == 0, "shared tile leaves unchanged sprite alpha alone");
+  require(masked.alpha[tile.alphaOffset] == 0, "base-generated pixel has no explicit alpha");
+  require(masked.alpha[tile.alphaOffset + 1] == (1u | (174u << 16)), "zero is valid alpha and later patch wins");
+  const auto coarser = masked.tiles[masked.dispatches[1].firstTile];
+  require(coarser.maskLo == 0b11 && coarser.alphaOffset == UINT32_MAX, "explicit alpha feeds coarser mip filtering");
+
   std::vector<uint8_t> pitched(80);
   for (size_t i = 0; i < pitched.size(); i++) pitched[i] = uint8_t(i);
   auto patch = snapshotPatch(0, { 3, 4, 6, 6 }, 0, pitched.data() + 7, 19);

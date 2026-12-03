@@ -8,6 +8,7 @@ namespace dxvk::remixapiTexture {
     Rect rect;
     uint32_t rowPitch;
     std::vector<uint8_t> pixels;
+    bool alphaOnly = false;
   };
 
   inline Upload snapshotPatch(uint32_t mip, Rect rect, uint32_t format, const uint8_t* pPixels, uint32_t sourcePitch) {
@@ -48,40 +49,114 @@ namespace dxvk::remixapiTexture {
   }
 
   constexpr uint32_t kMipTileSize = 8;
-  struct MipTile { uint32_t x; uint32_t y; };
+  struct MipTile {
+    uint32_t x, y;
+    uint32_t maskLo, maskHi;
+    uint32_t alphaOffset = UINT32_MAX;
+  };
+  static_assert(sizeof(MipTile) == 5 * sizeof(uint32_t));
   struct MipDispatch { uint32_t mip; uint32_t firstTile; uint32_t tileCount; };
   struct MipPlan {
     std::vector<MipTile> tiles;
     std::vector<MipDispatch> dispatches;
+    // Two 16-bit entries per word. Zero leaves the generated alpha intact.
+    std::vector<uint32_t> alpha;
   };
 
-  // Every destination tile appears once, even when dirty sprite rectangles overlap.
-  inline MipPlan planMips(const TextureInfo& info, std::vector<Rect> dirty) {
+  template<typename Visitor>
+  void visitMipTiles(Rect rect, Visitor visit) {
+    for (uint32_t y = rect.top / kMipTileSize * kMipTileSize; y < rect.bottom; y += kMipTileSize) {
+      for (uint32_t x = rect.left / kMipTileSize * kMipTileSize; x < rect.right; x += kMipTileSize) {
+        visit(x, y, Rect { std::max(rect.left, x), std::max(rect.top, y),
+          std::min(rect.right, x + kMipTileSize), std::min(rect.bottom, y + kMipTileSize) });
+      }
+    }
+  }
+
+  // The inverse of the shader's source footprint on each axis, including odd sizes.
+  inline uint32_t mipCeil(uint32_t coordinate, uint32_t sourceSize, uint32_t targetSize) {
+    return uint32_t((uint64_t(coordinate) * targetSize + sourceSize - 1) / sourceSize);
+  }
+
+  inline MipPlan planMips(const TextureInfo& info, std::vector<Rect> dirty, const std::vector<Upload>& uploads = {}) {
     MipPlan plan;
-    if (info.authored || dirty.empty()) {
+    if (info.authored) {
       return plan;
     }
+    std::vector<std::vector<const Upload*>> alphaByMip;
+    for (const auto& upload : uploads) {
+      if (!upload.alphaOnly) continue;
+      if (alphaByMip.empty()) alphaByMip.resize(info.levels.size());
+      alphaByMip[upload.mip].push_back(&upload);
+    }
+    if (dirty.empty() && alphaByMip.empty()) return plan;
+
     for (uint32_t mip = 1; mip < info.levels.size(); mip++) {
       const auto source = info.levels[mip - 1];
       const auto target = info.levels[mip];
       const uint32_t columns = (target.width + kMipTileSize - 1) / kMipTileSize;
-      std::vector<uint32_t> indices;
       for (auto& rect : dirty) {
-        rect = { uint32_t(uint64_t(rect.left) * target.width / source.width),
-          uint32_t(uint64_t(rect.top) * target.height / source.height),
-          std::min(target.width, uint32_t((uint64_t(rect.right) * target.width + source.width - 1) / source.width)),
-          std::min(target.height, uint32_t((uint64_t(rect.bottom) * target.height + source.height - 1) / source.height)) };
-        for (uint32_t y = rect.top / kMipTileSize; y < (rect.bottom + kMipTileSize - 1) / kMipTileSize; y++) {
-          for (uint32_t x = rect.left / kMipTileSize; x < (rect.right + kMipTileSize - 1) / kMipTileSize; x++) {
-            indices.push_back(y * columns + x);
+        rect = { mipCeil(rect.left + 1, source.width, target.width) - 1,
+          mipCeil(rect.top + 1, source.height, target.height) - 1,
+          mipCeil(rect.right, source.width, target.width), mipCeil(rect.bottom, source.height, target.height) };
+      }
+      if (!alphaByMip.empty()) {
+        for (const Upload* upload : alphaByMip[mip]) dirty.push_back(upload->rect);
+      }
+      if (dirty.empty()) continue;
+
+      const auto tileIndex = [columns](uint32_t x, uint32_t y) {
+        return y / kMipTileSize * columns + x / kMipTileSize;
+      };
+      const uint32_t firstTile = uint32_t(plan.tiles.size());
+      for (const Rect rect : dirty) {
+        visitMipTiles(rect, [&](uint32_t x, uint32_t y, Rect intersection) {
+          uint64_t mask = 0;
+          const uint32_t row = ((1u << (intersection.right - intersection.left)) - 1) << (intersection.left - x);
+          for (uint32_t r = intersection.top; r < intersection.bottom; r++) {
+            mask |= uint64_t(row) << ((r - y) * kMipTileSize);
           }
+          plan.tiles.push_back({ tileIndex(x, y), 0, uint32_t(mask), uint32_t(mask >> 32) });
+        });
+      }
+      const auto compareIndex = [](const MipTile& a, const MipTile& b) { return a.x < b.x; };
+      auto first = plan.tiles.begin() + firstTile;
+      std::sort(first, plan.tiles.end(), compareIndex);
+      auto end = first;
+      for (auto tile = first; tile != plan.tiles.end(); ++tile) {
+        if (end == first || (end - 1)->x != tile->x) {
+          *end++ = *tile;
+        } else {
+          (end - 1)->maskLo |= tile->maskLo;
+          (end - 1)->maskHi |= tile->maskHi;
         }
       }
-      std::sort(indices.begin(), indices.end());
-      indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
-      plan.dispatches.push_back({ mip, uint32_t(plan.tiles.size()), uint32_t(indices.size()) });
-      for (uint32_t index : indices) {
-        plan.tiles.push_back({ (index % columns) * kMipTileSize, (index / columns) * kMipTileSize });
+      plan.tiles.erase(end, plan.tiles.end());
+      const auto last = plan.tiles.end();
+      if (!alphaByMip.empty()) {
+        for (const Upload* upload : alphaByMip[mip]) {
+          visitMipTiles(upload->rect, [&](uint32_t x, uint32_t y, Rect intersection) {
+            auto tile = std::lower_bound(first, last, MipTile { tileIndex(x, y), 0, 0, 0 }, compareIndex);
+            if (tile->alphaOffset == UINT32_MAX) {
+              tile->alphaOffset = uint32_t(plan.alpha.size());
+              plan.alpha.resize(plan.alpha.size() + kMipTileSize * kMipTileSize / 2);
+            }
+            for (uint32_t row = intersection.top; row < intersection.bottom; row++) {
+              for (uint32_t col = intersection.left; col < intersection.right; col++) {
+                const uint32_t pixel = (row - y) * kMipTileSize + col - x;
+                const uint32_t shift = (pixel % 2) * 16;
+                const uint32_t alpha = upload->pixels[(row - upload->rect.top) * upload->rowPitch + col - upload->rect.left] + 1u;
+                auto& word = plan.alpha[tile->alphaOffset + pixel / 2];
+                word = (word & ~(0xffffu << shift)) | (alpha << shift);
+              }
+            }
+          });
+        }
+      }
+      plan.dispatches.push_back({ mip, firstTile, uint32_t(last - first) });
+      for (auto tile = first; tile != last; ++tile) {
+        tile->y = (tile->x / columns) * kMipTileSize;
+        tile->x = (tile->x % columns) * kMipTileSize;
       }
     }
     return plan;

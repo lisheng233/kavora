@@ -282,7 +282,8 @@ public class BlockTextureManager {
                 buildAnimatedSpriteLabPBRMap(labPBRVariants, spriteAtlas);
             buildAtlasMaterials(api, spriteAtlas, labPBRVariants, labPBRMap, stainedGlassEdges);
             buildWaterMaterials(api);
-            AtlasAnimationForwarder.init(labPBRMap, Set.copyOf(spriteById.keySet()));
+            var alphaMips = BlockAtlasAlphaMips.uploadInitial(api, spriteAtlas, handle(atlasAlbedo));
+            AtlasAnimationForwarder.init(labPBRMap, Set.copyOf(spriteById.keySet()), alphaMips);
 
             albedoRGBA = null;
             initialized = true;
@@ -300,7 +301,7 @@ public class BlockTextureManager {
             LOGGER.warn("Atlas dimensions are zero");
             return;
         }
-        albedoRGBA = stitchAtlasRGBA(atlas);
+        albedoRGBA = stitchAtlasRGBA(atlas, true);
         LOGGER.info("Atlas {}x{} (stitched from {} sprites)",
                 atlasW, atlasH, ((SpriteAtlasAccessor) atlas).getSprites().size());
     }
@@ -1160,6 +1161,10 @@ public class BlockTextureManager {
 
     /** Reads per-sprite NativeImages and stitches into an RGBA byte[] atlas buffer. */
     public static byte[] stitchAtlasRGBA(TextureAtlas atlas) {
+        return stitchAtlasRGBA(atlas, false);
+    }
+
+    private static byte[] stitchAtlasRGBA(TextureAtlas atlas, boolean useAnimationOrder) {
         SpriteAtlasAccessor acc = (SpriteAtlasAccessor) atlas;
         int w = acc.getWidth(), h = acc.getHeight();
         byte[] buf = new byte[w * h * 4];
@@ -1168,9 +1173,12 @@ public class BlockTextureManager {
             if (img == null) continue;
             int sx = SpriteAtlasContent.x(sprite), sy = SpriteAtlasContent.y(sprite);
             int sw = sprite.contents().width(), sh = sprite.contents().height();
+            int frame = useAnimationOrder ? BlockAtlasAlphaMips.firstFrame(sprite.contents()) : 0;
+            int columns = img.getWidth() / sw;
+            int srcX = (frame % columns) * sw, srcY = (frame / columns) * sh;
             for (int y = 0; y < sh; y++)
                 for (int x = 0; x < sw; x++) {
-                    int abgr = NativeImagePixels.abgr(img, x, y);
+                    int abgr = NativeImagePixels.abgr(img, srcX + x, srcY + y);
                     int idx = ((sy + y) * w + (sx + x)) * 4;
                     buf[idx]     = (byte) (abgr & 0xFF);
                     buf[idx + 1] = (byte) ((abgr >> 8) & 0xFF);

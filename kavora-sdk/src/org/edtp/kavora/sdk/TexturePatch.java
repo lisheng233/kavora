@@ -7,7 +7,8 @@ package org.edtp.kavora.sdk;
 import java.nio.ByteBuffer;
 
 /**
- * Describes a rectangular update. Nonzero mip levels require an authored mip-chain texture.
+ * Describes a rectangular update to an authored mip or a generated texture's base image.
+ * An R8_UNORM patch above level zero replaces only alpha in a generated RGBA/BGRA color mip.
  */
 public class TexturePatch {
     public int dstX;

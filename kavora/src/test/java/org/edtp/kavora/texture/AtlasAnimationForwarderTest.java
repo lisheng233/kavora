@@ -86,7 +86,7 @@ class AtlasAnimationForwarderTest {
     void acceptsOnlySpritesFromTheCapturedBlockAtlas() {
         Identifier block = Identifier.withDefaultNamespace("block/lava_still");
         Identifier gui = Identifier.withDefaultNamespace("gui/sprites/icon");
-        AtlasAnimationForwarder.init(Map.of(), Set.of(block));
+        AtlasAnimationForwarder.init(Map.of(), Set.of(block), Map.of());
         org.junit.jupiter.api.Assertions.assertTrue(AtlasAnimationForwarder.acceptsAnimation(BlockTextureManager.BLOCK_ATLAS_ID, block));
         org.junit.jupiter.api.Assertions.assertFalse(AtlasAnimationForwarder.acceptsAnimation(BlockTextureManager.BLOCK_ATLAS_ID, gui));
         org.junit.jupiter.api.Assertions.assertFalse(AtlasAnimationForwarder.acceptsAnimation(
@@ -95,7 +95,7 @@ class AtlasAnimationForwarderTest {
     @Test
     void aPausedOrClearedForwarderAcceptsNoUpdates() {
         Identifier sprite = Identifier.withDefaultNamespace("block/lava_still");
-        AtlasAnimationForwarder.init(Map.of(), Set.of(sprite));
+        AtlasAnimationForwarder.init(Map.of(), Set.of(sprite), Map.of());
         AtlasAnimationForwarder.pause();
         org.junit.jupiter.api.Assertions.assertFalse(AtlasAnimationForwarder.acceptsAnimation(BlockTextureManager.BLOCK_ATLAS_ID, sprite));
         AtlasAnimationForwarder.resume();

@@ -16,4 +16,5 @@ struct TextureMipArgs {
   uint groupsX;
   uint format;
   uint purpose;
+  uint firstAlphaWord;
 };
