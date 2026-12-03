@@ -57,13 +57,8 @@ struct SceneAtmosphereFog : IAtmosphereFog
     return fogSegmentMedium(args, ValueNoiseSampler, from, to, distance, fogSegmentDensity(args, from, to, distance));
   }
 
-  override static float3 lightControlTransmission(VolumeArgs args, float3 origin, float3 direction)
-  {
-    return fogLightControlTransmission(args, ValueNoiseSampler, origin, direction);
-  }
-
   [ForceInline]
-  static float3 transmittance(VolumeArgs args, float3 origin, float3 direction, float distance)
+  static float3 beamTransmission(VolumeArgs args, float3 origin, float3 direction, float distance, uint mistBudget)
   {
     float2 range;
     if (!interval(args, origin, direction, distance, range))
@@ -73,6 +68,18 @@ struct SceneAtmosphereFog : IAtmosphereFog
     const float span = range.y - range.x;
     const float3 start = origin + direction * range.x;
     const float3 end = origin + direction * range.y;
-    return exp(-sampleMedium(args, start, end, span).extinction * span);
+    const FogMedium medium = fogSegmentMedium(args, ValueNoiseSampler, start, end, span,
+      fogSegmentDensity(args, start, end, span), mistBudget);
+    return exp(-medium.extinction * span);
+  }
+
+  override static float3 directionalTransmission(VolumeArgs args, float3 origin, float3 direction)
+  {
+    return beamTransmission(args, origin, direction, floatMax, 2u);
+  }
+
+  static float3 transmittance(VolumeArgs args, float3 origin, float3 direction, float distance)
+  {
+    return beamTransmission(args, origin, direction, distance, 16u);
   }
 };

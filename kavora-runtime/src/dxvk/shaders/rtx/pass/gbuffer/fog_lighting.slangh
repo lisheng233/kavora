@@ -17,12 +17,12 @@ ByteAddressBuffer FogWeights;
 layout(binding = GBUFFER_BINDING_VOLUME_NRC_ENCODING)
 Sampler3D<float2> FogEncoding;
 
-float3 resolveFogLighting<let CameraColumns : bool = false>(float3 position, float3 direction, bool water)
+float3 resolveFogLighting<let CameraColumns : bool = false>(float3 position, float3 direction, bool water, uint lights = 3u)
 {
   const VolumeArgs volume = cb.volumeArgs;
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
   float3 incident = volume.air.enable
-    ? sampleFogDirectLight<SceneAtmosphereFog, SceneAirVisibility>(volume, air, direction, position, water) : float3(0);
+    ? sampleFogDirectLight<SceneAtmosphereFog, SceneAirVisibility>(volume, air, direction, position, water, lights) : float3(0);
   if (CameraColumns)
   {
     return incident;

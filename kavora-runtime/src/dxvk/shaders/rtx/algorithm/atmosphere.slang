@@ -3,6 +3,7 @@ module atmosphere;
 
 import "rtx/algorithm/fog_radiance_cache.slang";
 import "rtx/algorithm/fog_medium.slang";
+import "rtx/algorithm/fog_shadow.slang";
 import "rtx/algorithm/clouds.slang";
 import "rtx/algorithm/cloud_view_transport.slang";
 import "rtx/algorithm/cloud_lighting_cache.slang";
@@ -51,7 +52,7 @@ public interface IAtmosphereFog
   static bool interval(VolumeArgs args, float3 origin, float3 direction, float distance, out float2 range);
   static FogMedium sampleMedium(VolumeArgs args, float3 from, float3 to, float distance);
   static float3 transmittance(VolumeArgs args, float3 origin, float3 direction, float distance);
-  static float3 lightControlTransmission(VolumeArgs args, float3 origin, float3 direction)
+  static float3 directionalTransmission(VolumeArgs args, float3 origin, float3 direction)
   {
     return This.transmittance(args, origin, direction, floatMax);
   }
@@ -253,14 +254,14 @@ float fogPhase(float g, float cosine)
 }
 
 public float3 sampleFogDirectLight<Fog : IAtmosphereFog, Visibility : IAirLightVisibility>(
-  VolumeArgs args, AirTables airTables, float3 direction, float3 position, bool water = false)
+  VolumeArgs args, AirTables airTables, float3 direction, float3 position, bool water = false, uint lights = 3u)
 {
   float3 result = 0;
   [unroll]
   for (uint light = 0; light < 2; light++)
   {
     const AirLight celestial = args.air.lights[light];
-    if (!any(celestial.irradiance > 0))
+    if ((lights & (1u << light)) == 0 || !any(celestial.irradiance > 0))
     {
       continue;
     }
@@ -334,7 +335,7 @@ public struct FogScatterEstimate
   float2 segment;
   float3 extinction;
   float3 normalizedScattering;
-  public float3 controlRadiance;
+  public uint lightIndex;
   // Integrals of visible scattering and distance times visible scattering in the cache slab.
   public float3 localMass;
   float3 localFirstMoment;
@@ -346,7 +347,7 @@ public struct FogScatterEstimate
     segment = 0;
     extinction = 0;
     normalizedScattering = 0;
-    controlRadiance = 0;
+    lightIndex = 0;
     localMass = 0;
     localFirstMoment = 0;
   }
@@ -400,12 +401,15 @@ public struct FogScatterEstimate
     return { sumWeight * normalizedScattering * sample.weight, segment.x + sample.distance };
   }
 
-  // Apply the sampled subtraction at the same anchors as the deterministic
-  // integral. Interpolating signed anchor radiance also cancels the control
-  // in expectation for an interior receiver, including a gap in the density.
-  public float3 compensatedPrefix(float3 radiance, float endpoint, FogScatterSample sample)
+  [mutating] public void addLight(uint light, float start, float2 span, BeerBeam beer,
+    float3 scattering, float importance)
   {
-    return sample.distance <= endpoint ? radiance - sample.weight * controlRadiance : radiance;
+    if (span.y <= span.x || importance <= 0.0f) return;
+    const float length = span.y - span.x;
+    const float3 integral = length == beer.length ? beer.integral :
+      volumeSourceIntegral(beer.extinction, length, exp(-beer.extinction * length));
+    const float3 entry = span.x == 0.0f ? float3(1) : exp(-beer.extinction * span.x);
+    if (add(start + span, beer.extinction, scattering * entry, integral, importance)) lightIndex = light;
   }
 };
 
@@ -421,14 +425,6 @@ struct HazeRayGrid
   float2 cloudShadowRange[2];
 };
 
-float3 sourcePrefix(float distance, float length, float3 extinction, float3 integral)
-{
-  if (distance <= 0.0f) return 0;
-  if (distance >= length) return integral;
-  const float3 t = exp(-extinction * distance);
-  return volumeSourceIntegral(extinction, distance, t);
-}
-
 // One ray owns these four quadrature values (two strata per celestial light).
 // A fog, cloud or transparent-surface boundary can split a cell repeatedly.
 // Only overlapping strata need illumination, and their nodes never move.
@@ -438,8 +434,9 @@ struct AirCloudShadowQuadrature
   uint valid;
   float4 transmission;
 
-  [mutating] float3 integrate<Visibility : IAirLightVisibility>(uint airCell, uint light, float2 support,
-    AtmosphereRay ray, float rayEnd, float begin, float end, float3 extinction, float3 full)
+  [mutating] float3 integrate<Visibility : IAirLightVisibility, Kernel : IBeamKernel>(
+    uint airCell, uint light, float2 support, AtmosphereRay ray, float rayEnd, float begin, float end,
+    Kernel kernel, float3 full)
   {
     if (cell != airCell)
     {
@@ -447,7 +444,6 @@ struct AirCloudShadowQuadrature
       valid = 0;
     }
     const float middle = 0.5f * (support.x + support.y);
-    const float length = end - begin;
     float3 illuminated = full;
     [unroll]
     for (uint stratumIndex = 0; stratumIndex < 2; stratumIndex++)
@@ -465,8 +461,8 @@ struct AirCloudShadowQuadrature
         valid |= bit;
       }
       if (begin >= stratum.x && end <= stratum.y) return transmission[index] * full;
-      const float3 before = sourcePrefix(stratum.x - begin, length, extinction, full);
-      const float3 after = sourcePrefix(stratum.y - begin, length, extinction, full);
+      const float3 before = kernel.prefix(stratum.x - begin);
+      const float3 after = kernel.prefix(stratum.y - begin);
       illuminated -= (1.0f - transmission[index]) * (after - before);
     }
     return max(illuminated, 0.0f);
@@ -488,7 +484,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
   const FogTransportGrid fogGrid = grid.fog;
   const AirRayGrid airGrid = grid.air;
   const float2 fog = fogGrid.range;
-  const bool controlDirect = CollectFogLighting && IntegrateFogSources;
+  const bool cameraDirect = CollectFogLighting && IntegrateFogSources;
   const float limit = min(rangeEnd, max(fog.y, airGrid.interval.y));
   const AirOpticalDepthRay airOptics = grid.airOpticalDepth;
   float3 previousAirDepth = 0;
@@ -576,7 +572,6 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
       }
       const float3 airDensityCorrection = airExtinction / max(airMedium.extinction, 1e-20f);
       float3 incoming = airMedium.diffuseSource * airDensityCorrection * integral;
-      bool selectedFogCell = false;
       if (scatteringFog)
       {
         incoming += fogMedium.scattering * integral * grid.fogAmbient;
@@ -595,7 +590,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
             if (!CollectFogLighting)
             {
               // This path samples only the published indirect source.
-              selectedFogCell = fogEstimate.add(float2(near, far), extinction,
+              fogEstimate.add(float2(near, far), extinction,
                 prefixTransmission * (result.transmittance * entry) * fogMedium.scattering, inside, proposalScale);
             }
             const float3 visibleWeight = prefixTransmission * result.transmittance * fogMedium.scattering * kernel;
@@ -626,89 +621,81 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
           }
           if (CollectFogLighting || IntegrateFogSources) incoming += fogMedium.scattering * incidentIntegral;
         }
-        if (CollectFogLighting)
+        if (CollectFogLighting && !cameraDirect)
         {
           // Direct light can illuminate the entire fog cell, including outside the learned cascade.
-          selectedFogCell = fogEstimate.add(float2(previous, next), extinction,
+          fogEstimate.add(float2(previous, next), extinction,
             prefixTransmission * result.transmittance * fogMedium.scattering, integral, proposalScale);
         }
       }
-      float3 projectedFogIntegral = 0;
       if (airActive && length > 0)
       {
-        // The projected fog control represents this cell's visible scattering mass.
-        // Its shadow and incident beam must refer to the same position as each other.
-        float3 fogPosition = lightPosition;
-        if (controlDirect && scatteringFog && proposalScale > 0.0f)
+        const BeerBeam beer = { length, extinction, integral };
+        float center = 0.0f;
+        if (cameraDirect && scatteringFog && proposalScale > 0.0f)
         {
           const float rate = min(extinction.x, min(extinction.y, extinction.z));
-          const float t = volumeSourceCentroid(rate * length, max(stepTransmittance.x, max(stepTransmittance.y, stepTransmittance.z)));
-          fogPosition = from + direction * (t * length);
+          center = length * volumeSourceCentroid(rate * length, max(stepTransmittance.x, max(stepTransmittance.y, stepTransmittance.z)));
         }
         [unroll]
         for (uint light = 0; light < 2; light++)
         {
           const AirLight celestial = args.air.lights[light];
           const float3 directAir = airMedium.directSource[light] * airDensityCorrection;
-          const bool deterministicFog = (!CollectFogLighting || (controlDirect && proposalScale > 0.0f)) && scatteringFog;
+          const bool deterministicFog = (!CollectFogLighting || (cameraDirect && proposalScale > 0.0f)) && scatteringFog;
           if (!any(directAir > 0.0f) && !(deterministicFog && any(celestial.irradiance > 0.0f)))
           {
             continue;
           }
-          if (projectedVisibility[light] < 0.0f && (any(directAir > 0.0f) || !controlDirect))
+          if (projectedVisibility[light] < 0.0f && (any(directAir > 0.0f) || !cameraDirect))
           {
             projectedVisibility[light] = Visibility.projectedVisibility(args.air, light, lightPosition);
           }
           const float visible = max(0.0f, projectedVisibility[light]);
-          const float fogVisible = controlDirect && deterministicFog
-            ? Visibility.projectedVisibility(args.air, light, fogPosition) : visible;
-          if (visible <= 0.0f && fogVisible <= 0.0f)
-          {
-            continue;
-          }
           const uint lightMask = 1u << light;
-          float3 illuminated = integral;
           const float2 support = grid.cloudShadowRange[light];
-          if (next > support.x && previous < support.y)
+          const bool crossesCloudShadow = next > support.x && previous < support.y;
+          const float2 span = float2(max(airGrid.boundary(airCell), support.x), min(nextAir, support.y));
+          if (cameraDirect && deterministicFog)
           {
-            const float2 span = float2(max(airGrid.boundary(airCell), support.x), min(nextAir, support.y));
-            illuminated = cloudShadow.integrate<Visibility>(airCell, light, span, ray,
-              grid.airEnd, previous, next, extinction, integral);
-          }
-          if (deterministicFog && fogVisible > 0.0f && (controlDirect || (fogLightsEvaluated & lightMask) == 0))
-          {
-            const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, fogPosition);
-            fogDirect[light] = 0;
-            if (any(irradiance > 0.0f))
+            const float3 position = from + direction * center;
+            const FogShadowFootprint shadow = Visibility.fogShadow(args.air, light, from, direction, length, center);
+            const float phase = fogPhase(args.volumetricFogAnisotropy, ray.airPhase.cosine[light]);
+            // The deferred part has disjoint support from projected sunlight.
+            // Source selection uses extraterrestrial irradiance so atmospheric
+            // attenuation at this quadrature node cannot exclude a lit path.
+            fogEstimate.addLight(light, previous, shadow.queryRange, beer,
+              prefixTransmission * result.transmittance * fogMedium.scattering,
+              proposalScale * phase * max(celestial.irradiance.x, max(celestial.irradiance.y, celestial.irradiance.z)));
+            const ProjectedFogBeam beam = { beer, shadow };
+            float3 lit = beam.prefix(length);
+            if (any(lit > 0.0f))
             {
-              const float3 beam = controlDirect ? Fog.lightControlTransmission(args, fogPosition, celestial.directionToLight)
-                : Fog.transmittance(args, fogPosition, celestial.directionToLight, floatMax);
-              fogDirect[light] = irradiance * fogPhase(args.volumetricFogAnisotropy, ray.airPhase.cosine[light]) * beam;
+              if (crossesCloudShadow)
+                lit = cloudShadow.integrate<Visibility, ProjectedFogBeam>(airCell, light, span, ray,
+                  grid.airEnd, previous, next, beam, lit);
+              const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, position);
+              if (any(irradiance > 0.0f))
+                incoming += fogMedium.scattering * lit * irradiance * phase *
+                  Fog.directionalTransmission(args, position, celestial.directionToLight);
             }
+          }
+          if (visible <= 0.0f) continue;
+          if (!CollectFogLighting && scatteringFog && (fogLightsEvaluated & lightMask) == 0)
+          {
+            const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, lightPosition);
+            fogDirect[light] = any(irradiance > 0.0f) ? irradiance *
+              fogPhase(args.volumetricFogAnisotropy, ray.airPhase.cosine[light]) *
+              Fog.transmittance(args, lightPosition, celestial.directionToLight, floatMax) : float3(0);
             fogLightsEvaluated |= lightMask;
           }
-          if (controlDirect)
+          const float3 source = directAir + (!CollectFogLighting ? fogMedium.scattering * fogDirect[light] : float3(0));
+          if (any(source > 0.0f))
           {
-            incoming += directAir * illuminated * visible;
-            if (deterministicFog && fogVisible > 0.0f)
-            {
-              projectedFogIntegral += fogDirect[light] * illuminated * fogVisible;
-            }
+            const float3 illuminated = crossesCloudShadow ? cloudShadow.integrate<Visibility, BeerBeam>(
+              airCell, light, span, ray, grid.airEnd, previous, next, beer, integral) : integral;
+            incoming += source * illuminated * visible;
           }
-          else
-          {
-            incoming += (directAir + fogMedium.scattering * fogDirect[light]) * illuminated * visible;
-          }
-        }
-      }
-      if (controlDirect)
-      {
-        incoming += fogMedium.scattering * projectedFogIntegral;
-        if (selectedFogCell)
-        {
-          // A constant chosen by its RGB integral includes the same filtered
-          // cloud shadow and Beer attenuation as the deterministic baseline.
-          fogEstimate.controlRadiance = projectedFogIntegral / max(integral, 1e-30f);
         }
       }
       result.radiance += result.transmittance * incoming;

@@ -803,7 +803,7 @@ namespace dxvk {
     if (!m_airShadowDepth.isValid()) {
       Rc<DxvkContext> resourceContext = ctx;
       m_airShadowDepth = Resources::createImageResource(resourceContext, "Air shadow depth", extent,
-        VK_FORMAT_R32_SFLOAT, 2, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
+        VK_FORMAT_R32G32_SFLOAT, 2, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY);
     }
     ctx->bindCommonRayTracingResources();
     ctx->bindResourceView(AIR_SHADOW_BUILD_BINDING, m_airShadowDepth.view, nullptr);

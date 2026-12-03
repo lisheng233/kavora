@@ -4,6 +4,7 @@
 import "rtx/algorithm/air_medium.slang";
 import "rtx/algorithm/atmosphere.slang";
 import "rtx/algorithm/fog_medium.slang";
+import "rtx/algorithm/fog_shadow.slang";
 import "rtx/algorithm/fog_radiance_cache.slang";
 import "rtx/algorithm/cloud_lighting_cache.slang";
 import "rtx/algorithm/volume_optical_sampling.slang";
@@ -30,11 +31,8 @@ float3 MediumExtinction;
 float3 DiffuseBoundary;
 #endif
 
-// Five vectors per joint cell: bounds/proposal, extinction, scattering, proxy and true incident light.
 StructuredBuffer<float4> ControlCells;
-StructuredBuffer<float4> ControlAnchors;
 StructuredBuffer<float4> ControlQueries;
-uint ControlCellCount;
 uint ControlQueryCount;
 
 [shader("compute")]
@@ -49,94 +47,47 @@ void heightFogSamples(uint index : SV_DispatchThreadID)
   Results[index] = float4(t, density, 0, 0);
 }
 
-float3 controlPrefixAt(float distance, float3 radiance[8], float3 transmission[8])
-{
-  float previous = 0;
-  float3 fromRadiance = 0;
-  float3 fromTransmission = 1;
-  for (uint i = 0; i < 8; ++i)
-  {
-    const float end = ControlAnchors[i].x;
-    if (distance <= end)
-    {
-      const float fraction = saturate((distance - previous) / (end - previous));
-      const float3 ratio = saturate(transmission[i] / max(fromTransmission, 1e-30f));
-      const float3 partial = pow(max(ratio, 1e-30f), fraction);
-      const float3 weight = select(ratio < 0.9999f,
-        (1.0f - partial) / max(1.0f - ratio, 1e-30f), fraction.xxx);
-      return lerp(fromRadiance, radiance[i], weight);
-    }
-    previous = end;
-    fromRadiance = radiance[i];
-    fromTransmission = transmission[i];
-  }
-  return fromRadiance;
-}
-
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void fogControlPrefix(uint index : SV_DispatchThreadID)
+void fogShadowPrefix(uint index : SV_DispatchThreadID)
 {
   if (index >= Count) return;
   FogScatterEstimate estimate = FogScatterEstimate(Origins[index].x);
-  float3 baseline[8];
-  float3 transmission[8];
-  for (uint i = 0; i < 8; ++i)
+  const float length = ControlCells[14].w;
+  const float3 extinction = ControlCells[14].xyz;
+  const float3 scattering = ControlCells[15].xyz;
+  const BeerBeam beer = { length, extinction, volumeSourceIntegral(extinction, length, exp(-extinction * length)) };
+  ProjectedFogBeam beam[2];
+  for (uint light = 0; light < 2; ++light)
   {
-    baseline[i] = 0;
-    transmission[i] = 1;
-  }
-  float3 prefix = 1;
-  for (uint cell = 0; cell < ControlCellCount; ++cell)
-  {
-    const float4 bounds = ControlCells[5 * cell];
-    const float3 extinction = ControlCells[5 * cell + 1].xyz;
-    const float3 scattering = ControlCells[5 * cell + 2].xyz;
-    const float3 proxy = ControlCells[5 * cell + 3].xyz;
-    const float length = bounds.y - bounds.x;
-    const float3 t = exp(-extinction * length);
-    const float3 integral = volumeSourceIntegral(extinction, length, t);
-    if (estimate.add(bounds.xy, extinction, prefix * scattering, integral, bounds.z))
-    {
-      estimate.controlRadiance = proxy;
-    }
-    for (uint i = 0; i < 8; ++i)
-    {
-      const float span = clamp(ControlAnchors[i].x - bounds.x, 0.0f, length);
-      const float3 partT = exp(-extinction * span);
-      baseline[i] += prefix * scattering * volumeSourceIntegral(extinction, span, partT) * proxy;
-      transmission[i] *= partT;
-    }
-    prefix *= t;
+    const uint base = 7 * light;
+    const float4 view = ControlCells[base + 3];
+    const FogShadowFootprint shadow = FogShadowFootprint.fromDepths(ControlCells[base],
+      ControlCells[base + 1], ControlCells[base + 2], view.x, view.y, length);
+    beam[light] = { beer, shadow };
+    estimate.addLight(light, 0, shadow.queryRange, beer, scattering, view.z);
   }
   const FogScatterSample sample = estimate.sample();
-  float3 incident = 0;
-  for (uint cell = 0; cell < ControlCellCount; ++cell)
-  {
-    const float2 bounds = ControlCells[5 * cell].xy;
-    if (sample.distance >= bounds.x && sample.distance < bounds.y)
-    {
-      incident = ControlCells[5 * cell + 4].xyz;
-    }
-  }
-  float3 corrected[8];
-  float minimum = 0;
-  for (uint i = 0; i < 8; ++i)
-  {
-    corrected[i] = estimate.compensatedPrefix(baseline[i], ControlAnchors[i].x, sample);
-    minimum = min(minimum, min(corrected[i].x, min(corrected[i].y, corrected[i].z)));
-  }
+  const uint selected = 7 * estimate.lightIndex;
+  const float2 aperture = ControlCells[selected + 6].xy;
+  const float3 incident = sample.distance >= aperture.x && sample.distance < aperture.y
+    ? ControlCells[selected + 5].xyz : float3(0);
   for (uint query = 0; query < ControlQueryCount; ++query)
   {
     const float4 request = ControlQueries[query];
     const float3 exact = sample.distance <= request.x ? sample.weight * incident : float3(0);
-    const float3 atEnd = controlPrefixAt(request.x, corrected, transmission) + exact;
-    const float3 atCloud = controlPrefixAt(request.y, corrected, transmission)
-      + (sample.distance <= request.y ? sample.weight * incident : float3(0));
+    float3 known = 0, front = 0;
+    for (uint light = 0; light < 2; ++light)
+    {
+      const float3 source = scattering * ControlCells[7 * light + 4].xyz;
+      known += source * beam[light].prefix(request.x);
+      front += source * beam[light].prefix(request.y);
+    }
+    const float3 atEnd = known + exact;
+    const float3 atCloud = front + (sample.distance <= request.y ? sample.weight * incident : float3(0));
     const uint offset = 3 * (index * ControlQueryCount + query);
     Results[offset] = float4(atEnd, sample.distance);
-    Results[offset + 1] = float4(exact, minimum);
-    // Prefix subtraction is signed. The cloud attenuates only the contribution behind it.
+    Results[offset + 1] = float4(known, estimate.lightIndex);
     Results[offset + 2] = float4(atCloud + request.z * (atEnd - atCloud), 0);
   }
 }
@@ -348,6 +299,8 @@ void integrate(uint index : SV_DispatchThreadID) { probeTransport<UnobstructedAi
 struct Roof : IAirLightVisibility
 {
   static float projectedVisibility(AirArgs args, uint light, float3 position) { return float(position.x >= 32); }
+  static FogShadowFootprint fogShadow(AirArgs args, uint light, float3 origin, float3 direction, float length, float center)
+  { return FogShadowFootprint.fromDepths(32.0f, -1e20f, float4(1, 0, 0, 0), origin.x, direction.x * length, length); }
   static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end) { return 0; }
   static float3 directFogTransmission(AirArgs args, uint light, float3 position, float3 transmission, bool water)
   { return transmission * projectedVisibility(args, light, position); }
@@ -364,6 +317,8 @@ void underRoof(uint index : SV_DispatchThreadID) { probeTransport<Roof>(index); 
 struct ShadowBand : IAirLightVisibility
 {
   static float projectedVisibility(AirArgs args, uint light, float3 position) { return 1; }
+  static FogShadowFootprint fogShadow(AirArgs args, uint light, float3 origin, float3 direction, float length, float center)
+  { return FogShadowFootprint.clear(); }
   static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end) { return float2(2, 10); }
   static float cloudTransmission(uint light, float3 position, float3 direction) { return position.x < 6 ? 0.25f : 0.75f; }
   static float cloudBeam(uint light, float3 position, float3 span)

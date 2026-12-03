@@ -73,24 +73,6 @@ public bool fogInterval(VolumeArgs args, float3 origin, float3 direction, float 
   return interval.y > interval.x;
 }
 
-// Deterministic sun/moon beam for the camera's direct-light control variate.
-// The exact connection resolves geometry and uses the full density budget.
-public float3 fogLightControlTransmission(VolumeArgs args, Sampler3D<float4> noise,
-  float3 origin, float3 direction)
-{
-  float2 range;
-  if (!fogInterval(args, origin, direction, 3.402823466e+38f, range))
-  {
-    return 1;
-  }
-  const float span = range.y - range.x;
-  const float3 start = origin + range.x * direction;
-  const float3 end = start + span * direction;
-  const float density = heightFogBetween(args, start, end);
-  const float mist = groundMistSegmentDensity(args, noise, start, end, span, 2u);
-  return exp(-(args.attenuationCoefficient * density + args.groundMistExtinction * mist) * span);
-}
-
 // The budget changes only quadrature accuracy, not the sampled medium.
 public float groundMistSegmentDensity(VolumeArgs args, Sampler3D<float4> noise,
   float3 fromWorld, float3 toWorld, float distance, uint sampleBudget)
@@ -127,15 +109,10 @@ public float groundMistSegmentDensity(VolumeArgs args, Sampler3D<float4> noise,
   return density * (sum / float(steps));
 }
 
-public float groundMistSegmentDensity(VolumeArgs args, Sampler3D<float4> noise,
-  float3 fromWorld, float3 toWorld, float distance)
+public FogMedium fogSegmentMedium(VolumeArgs args, Sampler3D<float4> noise, float3 fromWorld, float3 toWorld,
+  float distance, float baseDensity, uint mistBudget = 16u)
 {
-  return groundMistSegmentDensity(args, noise, fromWorld, toWorld, distance, 16u);
-}
-
-public FogMedium fogSegmentMedium(VolumeArgs args, Sampler3D<float4> noise, float3 fromWorld, float3 toWorld, float distance, float baseDensity)
-{
-  float mistExtinction = args.groundMistExtinction * groundMistSegmentDensity(args, noise, fromWorld, toWorld, distance);
+  float mistExtinction = args.groundMistExtinction * groundMistSegmentDensity(args, noise, fromWorld, toWorld, distance, mistBudget);
   FogMedium medium;
   medium.extinction = args.attenuationCoefficient * baseDensity + mistExtinction;
   medium.scattering = args.scatteringCoefficient * baseDensity + mistExtinction * 0.98f;

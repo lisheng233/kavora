@@ -51,6 +51,14 @@ FogScatterSample loadHazeScatterQuery(uint offset)
     asfloat(PathStorage[offset + 3]) };
 }
 
+// Only the unresolved air query needs a light index. Its nonnegative distance
+// has a free sign bit until Resolve Haze Radiance publishes the physical depth.
+void storeHazeLightQuery(uint offset, FogScatterSample sample, uint light)
+{
+  sample.distance = asfloat(asuint(sample.distance) | (light << 31u));
+  storeHazeScatterQuery(offset, sample);
+}
+
 void storeHazeRadiance(uint offset, float3 radiance)
 {
   PathStorage[offset + 1] = asuint(radiance.x);

@@ -5,6 +5,7 @@
 module air_medium;
 
 import "rtx/pass/air_parameters.slang";
+import "rtx/algorithm/fog_shadow.slang";
 
 static const float kAirPi = 3.141592653589793f;
 public static const uint kAirViewSteps = 8;
@@ -228,6 +229,7 @@ public AirRayPhase createAirRayPhase(AirArgs args, float3 direction)
 public interface IAirLightVisibility
 {
   static float projectedVisibility(AirArgs args, uint light, float3 position);
+  static FogShadowFootprint fogShadow(AirArgs args, uint light, float3 origin, float3 direction, float length, float center);
   static float cloudTransmission(uint light, float3 position, float3 direction);
   static float cloudBeam(uint light, float3 position, float3 span);
   static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end);
@@ -239,6 +241,8 @@ public interface IAirLightVisibility
 public struct UnobstructedAir : IAirLightVisibility
 {
   public static float projectedVisibility(AirArgs args, uint light, float3 position) { return 1; }
+  public static FogShadowFootprint fogShadow(AirArgs args, uint light, float3 origin, float3 direction, float length, float center)
+  { return FogShadowFootprint.clear(); }
   public static float cloudTransmission(uint light, float3 position, float3 direction) { return 1; }
   public static float cloudBeam(uint light, float3 position, float3 span) { return 1; }
   public static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end) { return 0; }

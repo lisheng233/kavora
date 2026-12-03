@@ -2,6 +2,7 @@
 #pragma once
 
 import "rtx/algorithm/air_medium.slang";
+import "rtx/algorithm/fog_shadow.slang";
 import "rtx/algorithm/cloud_shadow.slang";
 import "rtx/concept/camera/camera.slang";
 #include "rtx/algorithm/air_shadow_grid.slangh"
@@ -12,22 +13,38 @@ import "rtx/concept/camera/camera.slang";
 
 struct SceneAirVisibility : IAirLightVisibility
 {
-  static float projectedVisibility(AirArgs args, uint light, float3 position)
+  static void shadowTaps(uint light, float2 pixel, out float4 opaque, out float4 material, out float4 weights)
   {
-    const AirShadowGrid grid = AirShadowGrid(args, light);
-    const float3 offset = position - cameraGetWorldPosition(cb.camera);
-    const float2 pixel = grid.pixel(offset);
     const int2 base = int2(floor(pixel));
     const float2 f = frac(pixel);
-    const float depth = dot(offset, grid.light);
-    float4 visibility;
+    weights = float4(1.0f - f.x, f.x, 1.0f - f.x, f.x) * float4(1.0f - f.yy, f.yy);
     [unroll]
     for (uint i = 0; i < 4; i++)
     {
       const int2 tap = clamp(base + int2(i & 1, i >> 1), 0, AIR_SHADOW_RESOLUTION - 1);
-      visibility[i] = float(depth >= AirShadowDepth.Load(int4(tap, light, 0)));
+      const float2 depth = AirShadowDepth.Load(int4(tap, light, 0));
+      opaque[i] = depth.x;
+      material[i] = depth.y;
     }
-    return lerp(lerp(visibility.x, visibility.y, f.x), lerp(visibility.z, visibility.w, f.x), f.y);
+  }
+
+  static float projectedVisibility(AirArgs args, uint light, float3 position)
+  {
+    const AirShadowGrid grid = AirShadowGrid(args, light);
+    const float3 offset = position - cameraGetWorldPosition(cb.camera);
+    float4 opaque, material, weights;
+    shadowTaps(light, grid.pixel(offset), opaque, material, weights);
+    return dot(weights, select(dot(offset, grid.light) >= opaque, 1.0f, 0.0f));
+  }
+
+  static FogShadowFootprint fogShadow(AirArgs args, uint light, float3 origin, float3 direction, float length, float center)
+  {
+    const AirShadowGrid grid = AirShadowGrid(args, light);
+    const float3 offset = origin - cameraGetWorldPosition(cb.camera);
+    float4 opaque, material, weights;
+    shadowTaps(light, grid.pixel(offset + direction * center), opaque, material, weights);
+    return FogShadowFootprint.fromDepths(opaque, material, weights, dot(offset, grid.light),
+      dot(direction, grid.light) * length, length);
   }
 
   static float3 directFogTransmission(AirArgs args, uint light, float3 position, float3 fogTransmission, bool water)
