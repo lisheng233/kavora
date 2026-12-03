@@ -54,8 +54,7 @@ int main() {
     }
   }
 
-  // Sparse scheduling must visit all frame phases at every pixel. The joint
-  // distribution of camera and lighting samples is checked on the GPU.
+  // Sparse scheduling must visit all frame phases at every pixel.
   for (uint32_t k : { 25u, 29u, 64u, 128u }) {
     dxvk::SparseRankSequence sequence;
     std::array<std::bitset<256>, 256> frameStrata = {};
@@ -76,11 +75,11 @@ int main() {
   // intervals that wrap and budgets that do not divide the rank tile.
   for (uint32_t k : { 1u, 17u, 25u, 29u, 34u, 64u, 128u, 171u, 255u, 256u }) {
     for (uint32_t start = 0; start < 256; ++start) {
-      const uint32_t sweep = 0xe0000000u + start * 71u;
+      const uint32_t opticalShift = dxvk::sparseOpticalShift(0xe0000000u + start * 71u);
       std::array<uint32_t, 256> counts = {};
       for (uint32_t relativeRank = 0; relativeRank < k; ++relativeRank) {
         const uint32_t rank = (start + relativeRank) & 255u;
-        const float q = sparseOpticalQuantile(rank, rank * 747796405u, sweep);
+        const float q = sparseOpticalQuantile(rank, rank * 747796405u, opticalShift);
         if (!(q >= 0.0f && q < 1.0f)) {
           std::fprintf(stderr, "Sparse optical quantile is outside [0, 1)\n");
           return 1;
@@ -110,9 +109,10 @@ int main() {
       for (uint32_t frame = 0; ; ++frame) {
         const uint32_t k = budget ? budget : (frame * 31) % 256 + 1;
         const auto interval = sequence.next(k);
+        const uint32_t opticalShift = dxvk::sparseOpticalShift(interval.sweep);
         for (uint32_t r = 0; r < k; ++r) {
           const uint32_t rank = (interval.start + r) & 255u;
-          const float q = sparseOpticalQuantile(rank, rank * 2891336453u, interval.sweep);
+          const float q = sparseOpticalQuantile(rank, rank * 2891336453u, opticalShift);
           sampled[rank].set(uint32_t(q * float(strata)));
         }
         coveredRanks += k;
@@ -135,10 +135,37 @@ int main() {
     }
   }
 
+  // At each phase of the camera's 64-frame Halton cycle, every active rank
+  // must reach all eight optical strata selected by the three leading bits.
+  constexpr uint32_t kCameraPhases = 64;
+  constexpr uint32_t kOpticalStrata = 8;
+  for (uint32_t k : { 34u, 32u, 64u, 256u }) {
+    dxvk::SparseRankSequence sequence;
+    std::array<std::array<std::bitset<kOpticalStrata>, kCameraPhases>, 256> sampled = {};
+    for (uint32_t frame = 0; frame < 65536; ++frame) {
+      const auto interval = sequence.next(k);
+      const uint32_t opticalShift = dxvk::sparseOpticalShift(interval.sweep);
+      for (uint32_t i = 0; i < k; ++i) {
+        const uint32_t rank = (interval.start + i) & 255u;
+        const float q = sparseOpticalQuantile(rank, rank * 2891336453u, opticalShift);
+        sampled[rank][frame % kCameraPhases].set(uint32_t(q * kOpticalStrata));
+      }
+    }
+    for (uint32_t rank = 0; rank < sampled.size(); ++rank) {
+      for (uint32_t phase = 0; phase < kCameraPhases; ++phase) {
+        const auto& visits = sampled[rank][phase];
+        if (!visits.all()) {
+          std::fprintf(stderr, "Sparse budget %u, rank %u, camera phase %u covered %zu of %u optical strata\n",
+            k, rank, phase, visits.count(), kOpticalStrata);
+          return 1;
+        }
+      }
+    }
+  }
+
   // The largest integer mantissa still converts to a value strictly below one.
-  constexpr uint32_t digitalShift = 0x0d73e62bu;
-  if (sparseOpticalQuantile(0, 0, sparseReverseBits(~digitalShift)) != 0.9999999403953552f ||
-      sparseOpticalQuantile(0, 0, sparseReverseBits(digitalShift)) != 0.0f) {
+  if (sparseOpticalQuantile(255, ~0u, 0) != 0.9999999403953552f ||
+      sparseOpticalQuantile(0, 0, 0) != 0.0f) {
     std::fprintf(stderr, "Sparse optical conversion rounded out of the half-open interval\n");
     return 1;
   }

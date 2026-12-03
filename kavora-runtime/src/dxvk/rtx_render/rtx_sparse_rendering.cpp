@@ -576,12 +576,12 @@ namespace dxvk {
     args.pixelSamplingRate = isActive() ? selectionProbability(level, args.perPixelRateNoiseSource) : 1.0f;
     args.activeRankCount = level + 1;
     args.blueNoiseStartRank = 0;
-    args.blueNoiseSweep = 0;
+    args.blueNoiseOpticalShift = sparseOpticalShift(0);
     if (isActive() && args.perPixelRateNoiseSource == PerPixelRateNoiseSource::BlueNoise &&
         RtxOptions::rngSeedWithFrameIndex()) {
       const SparseRankInterval interval = m_blueNoiseRanks.next(args.activeRankCount);
       args.blueNoiseStartRank = interval.start;
-      args.blueNoiseSweep = interval.sweep;
+      args.blueNoiseOpticalShift = sparseOpticalShift(interval.sweep);
     }
 
     // The compacted GBuffer builds the albedo guides itself with prepare RR's settings.

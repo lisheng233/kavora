@@ -53,7 +53,7 @@ float trySampleSparseOpticalQuantile(inout RNG rng, uvec2 pixelCoordinate, Spars
       // is fixed per pixel so frame-to-frame jitter cannot undo the sweep stratification.
       ++rng.seed;
       const uint jitter = uintHash(pixelCoordinate ^ uint2(0x7a8c374du, 0xb842dd28u));
-      return sparseOpticalQuantile(rank, jitter, args.blueNoiseSweep);
+      return sparseOpticalQuantile(rank, jitter, args.blueNoiseOpticalShift);
     }
   }
 #endif

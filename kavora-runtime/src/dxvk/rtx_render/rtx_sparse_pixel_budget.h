@@ -6,7 +6,14 @@
 #include <cstdint>
 #include <span>
 
+#include "../shaders/rtx/utility/sobol.h"
+
 namespace dxvk {
+  inline uint32_t sparseOpticalShift(uint32_t sweep) {
+    // Higher sweep bits also vary the leading optical strata at a fixed camera phase.
+    return Sobol::secondCoordinateBits(sweep) ^ 0x0d73e62bu;
+  }
+
   struct SparseRankInterval {
     uint32_t start;
     uint32_t sweep;

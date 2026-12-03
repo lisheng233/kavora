@@ -21,6 +21,8 @@
 */
 #pragma once
 
+#include "../../utility/sobol.h"
+
 enum class SparseRenderingMode : uint32_t {
   Off = 0,
   Uniform = 1,
@@ -39,25 +41,13 @@ inline bool sparseRankIsActive(uint32_t rank, uint32_t start, uint32_t count) {
   return sparseRelativeRank(rank, start) < count;
 }
 
-inline uint32_t sparseReverseBits(uint32_t bits) {
-#ifdef __cplusplus
-  bits = ((bits >> 1) & 0x55555555u) | ((bits & 0x55555555u) << 1);
-  bits = ((bits >> 2) & 0x33333333u) | ((bits & 0x33333333u) << 2);
-  bits = ((bits >> 4) & 0x0f0f0f0fu) | ((bits & 0x0f0f0f0fu) << 4);
-  bits = ((bits >> 8) & 0x00ff00ffu) | ((bits & 0x00ff00ffu) << 8);
-  return (bits >> 16) | (bits << 16);
-#else
-  return reversebits(bits);
-#endif
-}
-
-inline float sparseOpticalQuantile(uint32_t rank, uint32_t pixelJitter, uint32_t sweep) {
+inline float sparseOpticalQuantile(uint32_t rank, uint32_t pixelJitter, uint32_t opticalShift) {
   // A cyclic active interval is balanced in the low rank bits. Reversing them makes
   // those the leading bits of the spatial strata, regardless of the interval length.
-  const uint32_t spatial = sparseReverseBits(rank) | (pixelJitter & 0x00ffffffu);
+  const uint32_t spatial = Sobol::reverseBits(rank) | (pixelJitter & 0x00ffffffu);
   // The digital shift permutes the spatial strata. For a fixed pixel, each aligned
   // block of sweeps visits every matching stratum even as the activity rate changes.
-  const uint32_t bits = spatial ^ sparseReverseBits(sweep) ^ 0x0d73e62bu;
+  const uint32_t bits = spatial ^ opticalShift;
   return float(bits >> 8) * (1.0f / 16777216.0f);
 }
 
@@ -92,7 +82,7 @@ struct SparseRenderingArgs
 
   uint enableSparseAwareAlphaBlendSearch;
   // Complete sweeps share one optical phase, including ranks revisited by the final interval.
-  uint blueNoiseSweep;
+  uint blueNoiseOpticalShift;
 };
 
 #ifdef __cplusplus
