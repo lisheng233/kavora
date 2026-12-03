@@ -541,12 +541,17 @@ namespace dxvk {
       prewarmGbufferRayQueryComputeShaders(true, isNrcSupported);
     } else {
       const bool nrcEnabled = isNrcSupported;
-      const bool useDefaultFeatures = RtxOptions::RaytracedRenderTarget::enable() ||
-        CompositePass::enableStochasticAlphaBlend();
-      prewarmPSR(selectPsrFeatureVariant(
-        DebugView::debugViewIdx() != 0, false,
-        RtxOptions::isRayReconstructionEnabled(), useDefaultFeatures),
-        nrcEnabled, serEnabled);
+      const bool debugView = DebugView::debugViewIdx() != 0;
+      const bool useRR = RtxOptions::isRayReconstructionEnabled();
+      const uint32_t sceneFeatures = selectPsrFeatureVariant(
+        debugView, false, useRR, CompositePass::enableStochasticAlphaBlend());
+      prewarmPSR(sceneFeatures, nrcEnabled, serEnabled);
+      // A render-to-texture camera is active only in frames that actually use one.
+      if (RtxOptions::RaytracedRenderTarget::enable() && !RtxOptions::raytracedRenderTargetTextures().empty()) {
+        const uint32_t targetFeatures = selectPsrFeatureVariant(debugView, false, useRR, true);
+        if (targetFeatures != sceneFeatures)
+          prewarmPSR(targetFeatures, nrcEnabled, serEnabled);
+      }
 
       prewarmGbufferRayQueryComputeShaders(false, nrcEnabled);
     }
