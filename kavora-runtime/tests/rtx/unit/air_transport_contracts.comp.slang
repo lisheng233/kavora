@@ -200,6 +200,21 @@ struct ColumnFog : IAtmosphereFog
   { return volumeTransmittance(args.attenuationCoefficient, distance); }
 };
 
+// The projected footprint is fully covered. A narrow opening can only
+// contribute through the scene query; the independent SH source is unchanged.
+struct CoveredColumn : IAirLightVisibility
+{
+  static float projectedVisibility(AirArgs args, uint light, float3 position) { return 0; }
+  static FogShadowFootprint fogShadow(AirArgs args, uint light, float3 origin, float3 direction, float length, float center)
+  { return FogShadowFootprint.fromDepths(1e20f, -1e20f, float4(1, 0, 0, 0), 0, 0, length); }
+  static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end) { return 0; }
+  static float cloudTransmission(uint light, float3 position, float3 direction) { return 1; }
+  static float cloudBeam(uint light, float3 position, float3 span) { return 1; }
+  static float3 directFogTransmission(AirArgs args, uint light, float3 position, float3 transmission, bool water)
+  { return transmission; }
+  static float3 diffuseIncident(float3 exterior, float3 position) { return exterior; }
+};
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cameraFogColumn(uint index : SV_DispatchThreadID)
@@ -222,7 +237,7 @@ void cameraFogColumn(uint index : SV_DispatchThreadID)
   }
   const AirTables tables = { Texture2D<float4>(Transmission), Texture2D<float4>(Scattering), SamplerState(TableSampler), 0 };
   const AtmosphereRay ray = createAtmosphereRay<ColumnFog>(volume, float3(0), float3(1, 0, 0), depths.z);
-  var haze = IntegratedAtmosphereHaze<ColumnFog, NeuralFogRadiance, UnobstructedAir, true, true>(
+  var haze = IntegratedAtmosphereHaze<ColumnFog, NeuralFogRadiance, CoveredColumn, true, true>(
     NeuralFogRadiance(Sampler3D<float4>(Volume)), volume, ray, depths.z, tables);
   FogScatterEstimate estimate = FogScatterEstimate(proposal.w);
   AtmosphereSegment prefix = emptyAtmosphereSegment();

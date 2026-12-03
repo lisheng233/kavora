@@ -296,8 +296,8 @@ def check_camera_fog_column(probe):
     incident = dc + first * (.5 * .48860251190291992)
     args = parameters(groundReference=[0, 0, 0], rayleighExtinction=(1000 * air).tolist(),
                       rayleighHeight=1e20, mieHeight=1e20, mieExtinction=0)
-    for light in args["lights"]:
-        light["irradiance"] = [0, 0, 0]
+    args["lights"][0]["irradiance"] = [1, 1, 1]
+    args["lights"][1]["irradiance"] = [0, 0, 0]
     front, window, far = 1.75, 1.8125, 12.75
     count = 8192
     scales = np.array([.5, 1, .125])
