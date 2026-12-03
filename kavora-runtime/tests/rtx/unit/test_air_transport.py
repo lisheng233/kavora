@@ -127,14 +127,16 @@ class Probe:
         self.bindings["Transmission"] = self.texture2d(data).descriptor_handle_ro
         args["transmittanceExtent"] = [width, height]
 
-    def run(self, entry, args, origins, directions, medium_extinction=(0, 0, 0), diffuse_boundary=(0, 0, 0)):
+    def run(self, entry, args, origins, directions, medium_extinction=(0, 0, 0),
+            diffuse_boundary=(0, 0, 0), shadow_depth=None):
         origins = np.asarray(origins, np.float32).reshape(-1, 4)
         directions = np.asarray(directions, np.float32).reshape(-1, 4)
         if entry not in self.kernels:
             program = self.device.load_program("air_transport_contracts.comp.slang", [entry])
             self.kernels[entry] = self.device.create_compute_kernel(program)
         transport = entry in ("integrate", "underRoof", "crossedShadow")
-        camera_column = entry in ("cameraFogColumn", "crossedFogColumn")
+        camera_column = entry in ("cameraFogColumn", "crossedFogColumn",
+                                  "clearCenterFogColumn", "fogColumnRefinementBudget")
         stride = 5 if transport else 3 if camera_column else 1
         output = self.device.create_buffer(element_count=len(origins) * stride, struct_size=16,
                                           usage=spy.BufferUsage.unordered_access)
@@ -149,6 +151,8 @@ class Probe:
             bindings["Volume"] = self.bindings["Volume"]
         elif camera_column:
             bindings.update({key: self.bindings[key] for key in ("Volume", "Transmission", "Scattering", "TableSampler")})
+        if shadow_depth is not None:
+            bindings["ShadowAtlas"] = shadow_depth.descriptor_handle_ro
         self.kernels[entry].dispatch(thread_count=[len(origins), 1, 1], vars=bindings)
         return output.to_numpy().view(np.float32).reshape(len(origins), stride, 4)
 
@@ -312,6 +316,8 @@ def check_camera_fog_column(probe):
         thin = probe.run("cameraFogColumn", args, [[front, window, far, 1]] * count, queries)
         baseline = probe.run("cameraFogColumn", args, [[front, window, far, 0]] * count, uniform)
         crossed = probe.run("crossedFogColumn", args, [[front, window, far, 0]] * count, uniform)
+        clear_center = probe.run("clearCenterFogColumn", args, [[front, window, far, 0]] * count, uniform)
+        budget = probe.run("fogColumnRefinementBudget", args, [[front, window, far, 0]] * count, uniform)
     finally:
         probe.bindings["Volume"] = default_volume
 
@@ -326,6 +332,22 @@ def check_camera_fog_column(probe):
     assert not np.any((sample[:, 3] > 1.5) & (sample[:, 3] < 3.5))
     mass = scatter * (integral(far) - integral(3.5) + integral(1.5))
     np.testing.assert_allclose(sample[:, :3].mean(axis=0), mass, atol=.0002)
+    # The first cell overlaps an occluder at its edge despite a clear optical centroid.
+    edge = .25
+    clear_mass = scatter * (integral(front) - integral(edge))
+    air_source = (3 / (16 * np.pi)) * air * integral(front)
+    np.testing.assert_allclose(clear_center[0, 0, :3] - baseline[0, 0, :3],
+                               air_source + phase * clear_mass, atol=3e-7)
+    sample = clear_center[:, 2]
+    assert np.all((sample[:, 3] > 0) & (sample[:, 3] < edge))
+    np.testing.assert_allclose(sample[:, :3].mean(axis=0, dtype=np.float64), scatter * integral(edge), atol=5e-7)
+    # Eight half-metre crossings exhaust one light's budget across the three collects.
+    budget_end = 4.
+    sample = budget[:, 2]
+    assert np.all((sample[:, 3] >= budget_end) & (sample[:, 3] <= far))
+    np.testing.assert_allclose(sample[:, :3].mean(axis=0),
+                               scatter * (integral(far) - integral(budget_end)), atol=2e-4)
+    print("PASS clear optical centroid retains an occluded edge, and the refinement budget spans the whole ray")
     np.testing.assert_allclose(full[:, :2], np.broadcast_to(
         [[*(front_mass * incident), luma @ (fog * integral(front))],
          [*np.exp(-extinction * front), luma @ front_mass]], full[:, :2].shape), atol=3e-7, rtol=3e-6)
@@ -374,6 +396,31 @@ def check_shadow_grid(probe):
     actual = probe.run("shadowGridExit", args, paths, intervals)[:, 0, 0]
     np.testing.assert_allclose(actual, expected, atol=.00008)
     print("PASS light-space cell exits for forward, reverse, diagonal, stationary and border rays")
+
+    resolution, tile_size = 256, 8
+    tiles = resolution // tile_size
+    depth = np.full((2, resolution + tiles ** 2 // resolution, resolution, 2),
+                    -np.finfo(np.float32).max, np.float32)
+    depth[0, 100, 121, 0] = 1.
+    depth[0, 110, 121, 1] = 1.
+    base = depth[:, :resolution].reshape(2, tiles, tile_size, tiles, tile_size, 2)
+    maxima = base.max(axis=(2, 4, 5)).reshape(2, -1, resolution)
+    depth[:, resolution:] = maxima[..., None]
+    texture = probe.device.create_texture(type=spy.TextureType.texture_2d_array,
+                                          format=spy.Format.rg32_float,
+                                          width=resolution, height=depth.shape[1], array_length=2,
+                                          usage=spy.TextureUsage.shader_resource)
+    for layer in range(len(depth)):
+        texture.copy_from_numpy(depth[layer], layer=layer)
+    paths = [[120.25, 130.25, row, 0] for row in (100.25, 110.25, 120.25)]
+    paths.append([120.25, 130.25, 100.25, 8])
+    actual = probe.run("sceneFogShadowSpan", args, paths, np.zeros_like(paths), shadow_depth=texture)[:, 0]
+    np.testing.assert_allclose(actual[:, 3], 1, rtol=0, atol=1e-7)
+    np.testing.assert_array_equal(actual[:2, 0], 0)
+    assert np.all((actual[:2, 1] > 0) & (actual[:2, 1] <= actual[:2, 2]))
+    np.testing.assert_array_equal(actual[2, :3], [0, 0, 1])
+    np.testing.assert_array_equal(actual[3, :3], [0, 1, 1])
+    print("PASS production fog spans retain off-center opaque and glass taps despite clear center visibility")
 
 
 def check_fog_light_support(probe):
@@ -425,47 +472,46 @@ def check_fog_shadow_prefix(probe):
                                np.full(len(endpoints), .17), np.zeros(len(endpoints))))
     far = np.finfo(np.float32).max
     for case in ("clear", "cutout", "glass", "opening", "parallel", "border", "empty"):
-        cells = np.zeros((16, 4), np.float32)
-        cells[14] = [.13, .025, .001, length]
-        cells[15, :3] = [.025, .012, .0008] if case != "empty" else 0.
-        for light, rows in enumerate((cells[:7], cells[7:14])):
-            rows[0] = [-14, -4, 2, 9] if case != "clear" else -far
-            rows[1] = -far
-            rows[2] = [.125, .375, .375, .125]
-            rows[3] = [-16, 32, 1, 0] if not light else [16, -32, .2, 0]
-            rows[4, :3] = [4, 2, 1] if not light else [.2, .3, .45]
-            rows[5, :3] = rows[4, :3] * [.15, .8, .35]
-            rows[6, :2] = [0, length]
+        cells = np.zeros((12, 4), np.float32)
+        cells[10] = [.13, .025, .001, length]
+        cells[11, :3] = [.025, .012, .0008] if case != "empty" else 0.
+        for light, rows in enumerate((cells[:5], cells[5:10])):
+            rows[0, :2] = [2, -far] if case != "clear" else -far
+            rows[1] = [-16, 16, 1, 0] if not light else [16, -16, .2, 0]
+            rows[2, :3] = [4, 2, 1] if not light else [.2, .3, .45]
+            rows[3, :3] = rows[2, :3]
+            rows[4, :2] = [0, length]
+            if case == "cutout":
+                rows[4, :2] = [2.3, 17.3]
             if case == "glass":
-                rows[1, 2] = 5
+                rows[0, :2] = [-far, 5]
+                rows[3, :3] *= [.15, .8, .35]
             if case == "parallel":
-                rows[3, 1] = 0
-                rows[2] = [1, 0, 0, 0]
-                rows[1, 1:] = far  # taps with zero weight must not create a query
+                rows[1, 1] = rows[1, 0]
             if case == "opening":
-                rows[0] = far
-                rows[6, :2] = [5.171, 5.239]  # an opening absent from every projected tap
+                rows[0, 0] = far
+                rows[4, :2] = [5.171, 5.239]  # The projected cell misses this opening.
             if case == "border":
-                rows[1] = far
+                rows[0, 1] = far
 
         def integral_at(depth):
-            extinction = cells[14, :3].astype(float)
+            extinction = cells[10, :3].astype(float)
             known, traced = np.zeros(3), np.zeros(3)
-            for i in (0, 7):
-                opaque, material, weight, view, light, exact, aperture = cells[i:i+7].astype(float)
-                z, dz = view[:2]
-                valid = weight > 0
-                threshold = max(opaque[valid].min(), material[valid].max())
+            for i in (0, 5):
+                depth_bounds, view, light, exact, aperture = cells[i:i+5].astype(float)
+                z = view[0]
+                dz = view[1] - z
+                threshold = max(depth_bounds[:2])
                 cuts = [0., depth, *np.clip(aperture[:2], 0, depth)]
                 if dz:
-                    cuts.extend(np.clip((np.r_[opaque, threshold] - z) / dz * length, 0, depth))
+                    cuts.append(np.clip((threshold - z) / dz * length, 0, depth))
                 cuts = np.unique(cuts)
                 for a, b in zip(cuts[:-1], cuts[1:]):
                     mid = (a + b) / 2
                     height = z + dz * mid / length
-                    kernel = cells[15, :3] * np.exp(-extinction * a) * -np.expm1(-extinction * (b-a)) / extinction
+                    kernel = cells[11, :3] * np.exp(-extinction * a) * -np.expm1(-extinction * (b-a)) / extinction
                     if height >= threshold:
-                        known += kernel * light[:3] * np.sum(weight[height >= opaque])
+                        known += kernel * light[:3]
                     elif aperture[0] <= mid < aperture[1]:
                         traced += kernel * exact[:3]
             return known, known + traced

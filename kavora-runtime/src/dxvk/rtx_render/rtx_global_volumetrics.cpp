@@ -799,7 +799,7 @@ namespace dxvk {
       return;
     }
     ScopedGpuProfileZone(ctx, "Air shadow depth");
-    constexpr VkExtent3D extent { AIR_SHADOW_RESOLUTION, AIR_SHADOW_RESOLUTION, 1 };
+    constexpr VkExtent3D extent { AIR_SHADOW_RESOLUTION, AIR_SHADOW_RESOLUTION + AIR_SHADOW_BOUND_ROWS, 1 };
     if (!m_airShadowDepth.isValid()) {
       Rc<DxvkContext> resourceContext = ctx;
       m_airShadowDepth = Resources::createImageResource(resourceContext, "Air shadow depth", extent,
@@ -808,7 +808,7 @@ namespace dxvk {
     ctx->bindCommonRayTracingResources();
     ctx->bindResourceView(AIR_SHADOW_BUILD_BINDING, m_airShadowDepth.view, nullptr);
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, AirShadowShader::getShader());
-    ctx->dispatch(AIR_SHADOW_RESOLUTION / 8, AIR_SHADOW_RESOLUTION / 8, 2);
+    ctx->dispatch(AIR_SHADOW_TILE_COUNT, AIR_SHADOW_TILE_COUNT, 2);
   }
 
   void RtxGlobalVolumetrics::dispatchCloudSky(RtxContext* ctx, const VolumeArgs& volume) {

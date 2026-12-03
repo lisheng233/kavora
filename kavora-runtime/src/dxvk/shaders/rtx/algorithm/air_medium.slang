@@ -247,14 +247,9 @@ public AirRayPhase createAirRayPhase(AirArgs args, float3 direction)
 public interface IAirLightVisibility
 {
   static float projectedVisibility(AirArgs args, uint light, float3 position);
-  static FogShadowFootprint fogShadow(AirArgs args, uint light, float3 origin, float3 direction, float length, float center);
-  // Refine a previously unresolved interval up to the next projection boundary.
-  static float fogShadowCell(AirArgs args, uint light, float3 origin, float3 direction,
-    float begin, float end, float center, out FogShadowFootprint shadow)
-  {
-    shadow = FogShadowFootprint.unresolved(end - begin);
-    return end;
-  }
+  // Return the end of a covered span, and the part of it that needs scene visibility.
+  static float fogShadowSpan(AirArgs args, uint light, float3 origin, float3 direction,
+    float begin, float end, inout uint refinements, out float2 queryRange);
   static float cloudTransmission(uint light, float3 position, float3 direction);
   static float cloudBeam(uint light, float3 position, float3 span);
   static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end);
@@ -266,8 +261,12 @@ public interface IAirLightVisibility
 public struct UnobstructedAir : IAirLightVisibility
 {
   public static float projectedVisibility(AirArgs args, uint light, float3 position) { return 1; }
-  public static FogShadowFootprint fogShadow(AirArgs args, uint light, float3 origin, float3 direction, float length, float center)
-  { return FogShadowFootprint.clear(); }
+  public static float fogShadowSpan(AirArgs args, uint light, float3 origin, float3 direction,
+    float begin, float end, inout uint refinements, out float2 queryRange)
+  {
+    queryRange = float2(begin, begin);
+    return end;
+  }
   public static float cloudTransmission(uint light, float3 position, float3 direction) { return 1; }
   public static float cloudBeam(uint light, float3 position, float3 span) { return 1; }
   public static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end) { return 0; }

@@ -37,37 +37,56 @@ struct SceneAirVisibility : IAirLightVisibility
     return dot(weights, select(dot(offset, grid.light) >= opaque, 1.0f, 0.0f));
   }
 
-  static FogShadowFootprint fogShadow(AirArgs args, uint light, float3 origin, float3 direction, float length, float center)
+  static float tileMaximum(uint light, int2 tile)
   {
-    const AirShadowGrid grid = AirShadowGrid(args, light);
-    const float3 offset = origin - cameraGetWorldPosition(cb.camera);
-    float4 opaque, material, weights;
-    shadowTaps(light, grid.pixel(offset + direction * center), opaque, material, weights);
-    return FogShadowFootprint.fromDepths(opaque, material, weights, dot(offset, grid.light),
-      dot(direction, grid.light) * length, length);
+    return AirShadowDepth.Load(int4(AirShadowGrid.tileAddress(uint2(tile)), light, 0)).x;
   }
 
-  static override float fogShadowCell(AirArgs args, uint light, float3 origin, float3 direction,
-    float begin, float end, float center, out FogShadowFootprint shadow)
+  static float footprintMaximum(uint light, float2 pixel)
+  {
+    float4 opaque, material, weights;
+    shadowTaps(light, pixel, opaque, material, weights);
+    const float4 highest = max(opaque, material);
+    return max(max(highest.x, highest.y), max(highest.z, highest.w));
+  }
+
+  static float fogShadowSpan(AirArgs args, uint light, float3 origin, float3 direction,
+    float begin, float end, inout uint refinements, out float2 queryRange)
   {
     const AirShadowGrid grid = AirShadowGrid(args, light);
     const float3 offset = origin - cameraGetWorldPosition(cb.camera);
     const float2 plane = float2(dot(offset, grid.u), dot(offset, grid.v));
     const float2 slope = float2(dot(direction, grid.u), dot(direction, grid.v));
+    const float2 p0 = grid.project(plane + slope * begin);
+    const float2 p1 = grid.project(plane + slope * end);
+    const float dz = dot(direction, grid.light);
+    const float z = dot(offset, grid.light);
+    const float zBegin = z + dz * begin;
+    const float zEnd = z + dz * end;
+    if (all(floor(p0) == floor(p1)))
+    {
+      queryRange = fogShadowQueryRange(footprintMaximum(light, p0), zBegin, zEnd, begin, end);
+      return end;
+    }
+
+    int2 first, last;
+    queryRange = float2(begin, end);
+    if (AirShadowGrid.tileRectangle(p0, p1, first, last))
+    {
+      float highest = tileMaximum(light, first);
+      if (last.x != first.x) highest = max(highest, tileMaximum(light, int2(last.x, first.y)));
+      if (last.y != first.y) highest = max(highest, tileMaximum(light, int2(first.x, last.y)));
+      if (all(last != first)) highest = max(highest, tileMaximum(light, last));
+      queryRange = fogShadowQueryRange(highest, zBegin, zEnd, begin, end);
+    }
+    if (queryRange.x == queryRange.y || refinements >= kFogShadowRefinements) return end;
+
+    // Never apply the four depths of this cell beyond its next lateral edge.
+    // Further covered or unvisited cells remain eligible for the ray's scene query.
+    refinements++;
     const float next = grid.cellExit(plane, slope, begin, end);
     const float2 pixel = grid.project(plane + slope * (0.5f * (begin + next)));
-    if (all(floor(pixel) == floor(grid.project(plane + slope * center))))
-    {
-      shadow = FogShadowFootprint.unresolved(next - begin);
-    }
-    else
-    {
-      float4 opaque, material, weights;
-      shadowTaps(light, pixel, opaque, material, weights);
-      const float dz = dot(direction, grid.light);
-      shadow = FogShadowFootprint.fromDepths(opaque, material, weights, dot(offset, grid.light) + dz * begin,
-        dz * (next - begin), next - begin);
-    }
+    queryRange = fogShadowQueryRange(footprintMaximum(light, pixel), zBegin, z + dz * next, begin, next);
     return next;
   }
 

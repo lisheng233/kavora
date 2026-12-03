@@ -40,10 +40,14 @@ float2 directionalShadowDepths(Ray ray, float lightEnd)
   return float2(opaqueDepth, materialDepth > opaqueDepth ? materialDepth : -floatMax);
 }
 
+groupshared uint tileMaximum;
+
 [shader("compute")]
-[numthreads(8, 8, 1)]
-void main(uint3 cell : SV_DispatchThreadID)
+[numthreads(AIR_SHADOW_TILE_SIZE, AIR_SHADOW_TILE_SIZE, 1)]
+void main(uint3 cell : SV_DispatchThreadID, uint index : SV_GroupIndex)
 {
+  if (index == 0) tileMaximum = 0;
+  GroupMemoryBarrierWithGroupSync();
   const AirArgs air = cb.volumeArgs.air;
   // Border taps leave the finite projection. Such fog can query the actual scene.
   float2 depth = float2(-floatMax, floatMax);
@@ -64,4 +68,18 @@ void main(uint3 cell : SV_DispatchThreadID)
     }
   }
   ShadowDepth[cell] = depth;
+  const float highest = WaveActiveMax(max(depth.x, depth.y));
+  if (WaveIsFirstLane())
+  {
+    // Flip the IEEE sign ordering for an unsigned atomic maximum (depths are signed).
+    const uint bits = asuint(highest);
+    InterlockedMax(tileMaximum, bits ^ ((bits & 0x80000000u) != 0 ? 0xffffffffu : 0x80000000u));
+  }
+  GroupMemoryBarrierWithGroupSync();
+  if (index == 0)
+  {
+    const uint bits = tileMaximum ^ ((tileMaximum & 0x80000000u) != 0 ? 0x80000000u : 0xffffffffu);
+    const uint2 address = AirShadowGrid.tileAddress(cell.xy / AIR_SHADOW_TILE_SIZE);
+    ShadowDepth[uint3(address, cell.z)] = asfloat(bits);
+  }
 }

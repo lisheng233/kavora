@@ -40,6 +40,21 @@ struct AirShadowGrid
     return u * plane.x + v * plane.y;
   }
 
+  static uint2 tileAddress(uint2 tile)
+  {
+    const uint index = tile.x + tile.y * AIR_SHADOW_TILE_COUNT;
+    return uint2(index % AIR_SHADOW_RESOLUTION, AIR_SHADOW_RESOLUTION + index / AIR_SHADOW_RESOLUTION);
+  }
+
+  // Monotonic projection makes the two endpoints bound both transverse
+  // coordinates. Include the far bilinear neighbor even at the atlas border.
+  static bool tileRectangle(float2 p0, float2 p1, out int2 first, out int2 last)
+  {
+    first = clamp(int2(floor(min(p0, p1))), 0, AIR_SHADOW_RESOLUTION - 1) / AIR_SHADOW_TILE_SIZE;
+    last = clamp(int2(floor(max(p0, p1))) + 1, 0, AIR_SHADOW_RESOLUTION - 1) / AIR_SHADOW_TILE_SIZE;
+    return all(last - first <= 1);
+  }
+
   // The projection is nonlinear but its integer grid lines have planar preimages.
   // Solve crossings in world units against the original ray, including reverse travel.
   float cellExit(float2 plane, float2 slope, float begin, float end)

@@ -472,54 +472,48 @@ struct AirCloudShadowQuadrature
   }
 };
 
+float3 integrateClearFogSpan<Visibility : IAirLightVisibility>(uint light, uint airCell, AtmosphereRay ray,
+  float start, float begin, float end, BeerBeam beer, float2 cloudSpan, float airEnd, bool crossesCloud,
+  inout AirCloudShadowQuadrature cloud)
+{
+  const float length = end - begin;
+  if (length <= 0.0f) return 0;
+  const BeerBeam part = { length, beer.extinction, beer.prefix(length) };
+  const float3 lit = crossesCloud ? cloud.integrate<Visibility, BeerBeam>(airCell, light, cloudSpan, ray, airEnd,
+    start + begin, start + end, part, part.integral) : part.integral;
+  return begin == 0.0f ? lit : exp(-beer.extinction * begin) * lit;
+}
+
 float3 integrateCameraFogBeam<Visibility : IAirLightVisibility>(AirArgs air, uint light, uint airCell,
-  AtmosphereRay ray, float start, float center, BeerBeam beer, float2 cloudSpan, float airEnd, bool crossesCloud,
+  AtmosphereRay ray, float start, BeerBeam beer, float2 cloudSpan, float airEnd, bool crossesCloud,
   float3 visibleScattering, float importance, inout FogScatterEstimate estimate, inout AirCloudShadowQuadrature cloud)
 {
   const float3 origin = ray.origin + ray.direction * start;
-  const FogShadowFootprint shadow = Visibility.fogShadow(air, light, origin, ray.direction, beer.length, center);
-  const ProjectedFogBeam beam = { beer, shadow };
-  float3 lit = beam.prefix(beer.length);
-  if (crossesCloud && any(lit > 0))
-    lit = cloud.integrate<Visibility, ProjectedFogBeam>(airCell, light, cloudSpan, ray, airEnd,
-      start, start + beer.length, beam, lit);
-
-  // A dark stencil at the optical centroid can straddle several sunlit gaps
-  // along the view ray. Integrate those gaps at their actual light-space cells.
-  // All unvisited, covered and material intervals still share one scene query.
-  const float end = shadow.queryRange.y;
-  float pending = shadow.queryRange.x;
-  float cursor = pending;
-  static const uint maxCellsPerLightRay = 8;
+  float3 lit = 0;
+  float2 pending = 0;
+  // Merge adjacent unknown intervals before sampling, and adjacent clear
+  // intervals before Beer integration. Both retain their actual receiver depth.
   [loop]
-  while (cursor < end && estimate.refinedShadowCells[light] < maxCellsPerLightRay)
+  for (float cursor = 0; cursor < beer.length;)
   {
-    FogShadowFootprint local;
-    const float next = Visibility.fogShadowCell(air, light, origin, ray.direction, cursor, end, center, local);
-    const float length = next - cursor;
-    if (length <= 0.0f) break;
-    // An unchanged stencil containing the original node needs no refinement.
-    if (cursor <= center && center <= next && next == end && local.queryRange.y - local.queryRange.x == length) break;
-    estimate.refinedShadowCells[light]++;
-    if (local.queryRange.y - local.queryRange.x < length)
+    float2 unknown;
+    cursor = Visibility.fogShadowSpan(air, light, origin, ray.direction, cursor, beer.length,
+      estimate.refinedShadowCells[light], unknown);
+    if (unknown.y > unknown.x)
     {
-      const float resolvedBegin = cursor + (local.rising ? local.queryRange.y : 0.0f);
-      const float resolvedEnd = local.rising ? next : cursor + local.queryRange.x;
-      estimate.addLight(light, start, float2(pending, resolvedBegin), beer, visibleScattering, importance);
-      pending = resolvedEnd;
-      const BeerBeam subBeer = { length, beer.extinction,
-        volumeSourceIntegral(beer.extinction, length, exp(-beer.extinction * length)) };
-      const ProjectedFogBeam subBeam = { subBeer, local };
-      float3 subLit = subBeam.prefix(length);
-      if (crossesCloud && any(subLit > 0))
-        subLit = cloud.integrate<Visibility, ProjectedFogBeam>(airCell, light, cloudSpan, ray, airEnd,
-          start + cursor, start + next, subBeam, subLit);
-      lit += exp(-beer.extinction * cursor) * subLit;
+      if (unknown.x > pending.y)
+      {
+        estimate.addLight(light, start, pending, beer, visibleScattering, importance);
+        lit += integrateClearFogSpan<Visibility>(light, airCell, ray, start, pending.y, unknown.x,
+          beer, cloudSpan, airEnd, crossesCloud, cloud);
+        pending.x = unknown.x;
+      }
+      pending.y = unknown.y;
     }
-    cursor = next;
   }
-  estimate.addLight(light, start, float2(pending, end), beer, visibleScattering, importance);
-  return lit;
+  estimate.addLight(light, start, pending, beer, visibleScattering, importance);
+  return lit + integrateClearFogSpan<Visibility>(light, airCell, ray, start, pending.y, beer.length,
+    beer, cloudSpan, airEnd, crossesCloud, cloud);
 }
 
 // Air and fog share the view transmittance. Cloud shadow queries are anchored
@@ -716,7 +710,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
             const float phase = fogPhase(args.volumetricFogAnisotropy, ray.airPhase.cosine[light]);
             const float importance = proposalScale * phase *
               max(celestial.irradiance.x, max(celestial.irradiance.y, celestial.irradiance.z));
-            const float3 lit = integrateCameraFogBeam<Visibility>(args.air, light, airCell, ray, previous, center, beer,
+            const float3 lit = integrateCameraFogBeam<Visibility>(args.air, light, airCell, ray, previous, beer,
               span, grid.airEnd, crossesCloudShadow, prefixTransmission * result.transmittance * fogMedium.scattering,
               importance, fogEstimate, cloudShadow);
             if (any(lit > 0.0f))
