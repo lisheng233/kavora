@@ -66,16 +66,28 @@ vec3 guideAdjustBaseReflectivity(vec3 baseReflectivity, float opacity)
   return guideMathAdjustBaseReflectivity(baseReflectivity, opacity);
 }
 
-// Derives specular albedo the way demodulate does and scales it as prepare_ray_reconstruction does.
-vec3 guideSpecularAlbedo(
+// Directional-hemispherical reflectance under unit white incident radiance.
+vec3 opticalSpecularReflectance(
   uvec2 pixelCoordinate, vec3 baseReflectivity, float perceptualRoughness, vec3 virtualShadingNormal)
 {
   const vec3 cameraDirection = cameraPixelCoordinateToDirection(cb.camera, ivec2(pixelCoordinate)).worldDirection;
-  const vec3 specularAlbedo = evalSpecularAlbedoGGXSchlick(
+  return evalSpecularAlbedoGGXSchlick(
     baseReflectivity, calcRoughness(perceptualRoughness), dot(virtualShadingNormal, -cameraDirection));
+}
+
+vec3 scaleGuideSpecularAlbedo(vec3 specularAlbedo, float perceptualRoughness)
+{
   return guideMathScaleSpecularAlbedo(specularAlbedo, perceptualRoughness,
     cb.sparseRenderingArgs.guideRoughnessDemodulationMultiplier,
     cb.sparseRenderingArgs.guideRoughnessDemodulationOffset);
+}
+
+vec3 guideSpecularAlbedo(
+  uvec2 pixelCoordinate, vec3 baseReflectivity, float perceptualRoughness, vec3 virtualShadingNormal)
+{
+  return scaleGuideSpecularAlbedo(
+    opticalSpecularReflectance(pixelCoordinate, baseReflectivity, perceptualRoughness, virtualShadingNormal),
+    perceptualRoughness);
 }
 
 vec3 guideSpecularAlbedo(
@@ -87,12 +99,8 @@ vec3 guideSpecularAlbedo(
   return guideSpecularAlbedo(pixelCoordinate, baseReflectivity, perceptualRoughness, virtualShadingNormal);
 }
 
-void guidesWriteOpticalAlbedo(uvec2 pixelCoordinate, GBufferMemoryPolymorphicSurfaceMaterialInteraction materialMemory,
-  vec3 virtualNormal, vec3 tint, float endpointFraction = 1.0f)
+void guidesWriteOpticalAlbedo(uvec2 pixelCoordinate, vec3 diffuse, vec3 specular, float endpointFraction)
 {
-  const vec3 baseReflectivity = guideAdjustBaseReflectivity(vec3(materialMemory.baseReflectivity), guideOpacity(materialMemory));
-  vec3 diffuse = vec3(materialMemory.albedo) * tint;
-  vec3 specular = guideSpecularAlbedo(pixelCoordinate, baseReflectivity, materialMemory.perceptualRoughness, virtualNormal) * tint;
   if (endpointFraction < 1.0f)
   {
     diffuse = lerp(PrimaryAlbedoDLSSRR[pixelCoordinate].rgb, diffuse, endpointFraction);

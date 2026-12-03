@@ -61,18 +61,24 @@ uint waterSurfaceEndpointKey(Surface surface)
 }
 
 // Both optical lobes resolve at dense pixel coordinates. The transmitted
-// lobe compares its final throughput after the reflected lobe has finished.
-bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, float weight, float depth,
+// lobe chooses the guide once both endpoint responses are available. Throughput
+// remains separate for combining albedos and for paths that end in the environment.
+bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, float weight, float response, float depth,
   WaterOpticalMotion optical, float3 normal, float roughness, float3 albedo, bool sky)
 {
   // Compare both lobes at the precision retained in the winner record.
   const uint weightRank = (asuint(weight) + 4u) & kOpticalWeightMagnitudeMask;
+  const uint responseRank = f32tof16(clamp(response, 0.0f, 65504.0f));
   if (transmission)
   {
     const uint2 endpoints = WaterEndpointCurrent[pixel];
     const uint2 reflection = RrReflectionGuide[pixel].xy;
     const uint reflectionRank = reflection.x & kOpticalWeightMagnitudeMask;
-    if (weightRank < reflectionRank)
+    const bool bothReceivers = !sky && asint(reflection.x) >= 0 && reflectionRank != 0 && weightRank != 0;
+    const uint reflectionResponse = endpoints.y >> 2;
+    const bool preferReflection = bothReceivers && responseRank != reflectionResponse
+      ? reflectionResponse > responseRank : reflectionRank > weightRank;
+    if (preferReflection)
     {
       WaterEndpointCurrent[pixel] = uint2(endpoints.x, optical.endpoint);
       return false;
@@ -94,7 +100,9 @@ bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, float weight, f
   else
   {
     RayReconstructionSpecularMotion[pixel] = optical.matched() ? optical.motion : float2(-2.0f * cb.camera.resolution.x, 0.0f);
-    WaterEndpointCurrent[pixel] = uint2(optical.endpoint | kWaterGuideDominantBit, 0u);
+    // The transmission slot is unused until that lobe runs. Its temporary score
+    // has neither an endpoint key nor a validity bit, including on reflection-only paths.
+    WaterEndpointCurrent[pixel] = uint2(optical.endpoint | kWaterGuideDominantBit, responseRank << 2);
   }
 
   const uint2 history = packOpticalGuideHistory(optical.history);

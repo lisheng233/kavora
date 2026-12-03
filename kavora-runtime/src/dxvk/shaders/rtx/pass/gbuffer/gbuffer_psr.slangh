@@ -326,7 +326,7 @@ void geometryPSRResolverVertex(
       const float3 guideThroughput = lerp(float3(geometryPSRResolverState.attenuation),
         incomingThroughput, saturate(segment.cloudMoments.y));
       const bool dominant = resolveWaterReflectionGuide(pixel, geometryPSRResolverState.isTransmissionPSR,
-        calcBt709Luminance(guideThroughput), depth, optical, float3(0), 0.0f, sky * rrPathTint(guideThroughput), true);
+        calcBt709Luminance(guideThroughput), 0.0f, depth, optical, float3(0), 0.0f, sky * rrPathTint(guideThroughput), true);
       if (geometryPSRResolverState.primarySurface)
       {
         if (optical.matched())

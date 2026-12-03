@@ -546,6 +546,10 @@ void geometryResolverOutputSurfaceDynamic(
       directionAltered && cb.enableCalculateVirtualShadingNormals);
     const vec3 tint = rrPathTint(attenuation);
     const float weight = calcBt709Luminance(attenuation);
+    const vec3 baseReflectivity = guideAdjustBaseReflectivity(vec3(rrMaterial.baseReflectivity), guideOpacity(rrMaterial));
+    const vec3 specular = opticalSpecularReflectance(pixelCoordinate, baseReflectivity, rrMaterial.perceptualRoughness, normal);
+    const vec3 diffuse = vec3(rrMaterial.albedo);
+    const float response = calcBt709Luminance(attenuation * (diffuse + specular + polymorphicSurfaceMaterialInteraction.emissiveRadiance));
     float endpointFraction = 1.0f;
     if (waterTransmission)
     {
@@ -559,15 +563,16 @@ void geometryResolverOutputSurfaceDynamic(
       }
     }
     const bool dominant = resolveWaterReflectionGuide(pixelCoordinate, waterTransmission,
-      weight, projection.hardwareDepth(), optical,
-      normal, rrMaterial.perceptualRoughness, vec3(rrMaterial.albedo) * tint, false);
+      weight, response, projection.hardwareDepth(), optical,
+      normal, rrMaterial.perceptualRoughness, diffuse * tint, false);
     if (hasBothWaterReceivers && dominant)
     {
       dominantWaterGuide = vec4(normal, rrMaterial.perceptualRoughness);
     }
     if ((dominant || hasBothWaterReceivers) && cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
     {
-      guidesWriteOpticalAlbedo(pixelCoordinate, rrMaterial, normal, tint, endpointFraction);
+      guidesWriteOpticalAlbedo(pixelCoordinate, diffuse * tint,
+        scaleGuideSpecularAlbedo(specular, rrMaterial.perceptualRoughness) * tint, endpointFraction);
     }
 
     if (optical.matched())
