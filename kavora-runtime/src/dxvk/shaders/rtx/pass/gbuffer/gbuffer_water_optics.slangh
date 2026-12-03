@@ -60,27 +60,53 @@ uint waterSurfaceEndpointKey(Surface surface)
   return 3 + ((hash ^ (hash >> 15)) % ((1u << (32 - kWaterEndpointDepthBits)) - 3));
 }
 
-// Both optical lobes resolve at dense pixel coordinates. The transmitted
-// lobe chooses the guide once both endpoint responses are available. Throughput
-// remains separate for combining albedos and for paths that end in the environment.
-bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, float weight, float response, float depth,
-  WaterOpticalMotion optical, float3 normal, float roughness, float3 albedo, bool sky)
+// Reflection runs first at every pixel. Transmission combines its colors with the reflected guide.
+bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, bool primarySurface, float3 throughput, float response, float depth,
+  WaterOpticalMotion optical, float4 normalRoughness, float3 diffuse, float3 specular, bool sky)
 {
   // Compare both lobes at the precision retained in the winner record.
+  const float weight = calcBt709Luminance(throughput);
   const uint weightRank = (asuint(weight) + 4u) & kOpticalWeightMagnitudeMask;
   const uint responseRank = f32tof16(clamp(response, 0.0f, 65504.0f));
+  const float peak = max(throughput.x, max(throughput.y, throughput.z));
+  const float3 tint = rrPathTint(throughput);
+  diffuse *= tint;
+  specular *= tint;
+  uint materialFlags = sky ? 0u : kOpticalGuideHasSurface;
+
+  uint2 geometry;
   if (transmission)
   {
     const uint2 endpoints = WaterEndpointCurrent[pixel];
-    const uint2 reflection = RrReflectionGuide[pixel].xy;
+    const uint4 reflection = RrReflectionGuide[pixel];
+    const bool hasReflection = hasWaterOpticalGuide(reflection);
     const uint reflectionRank = reflection.x & kOpticalWeightMagnitudeMask;
     const bool bothReceivers = !sky && asint(reflection.x) >= 0 && reflectionRank != 0 && weightRank != 0;
-    const uint reflectionResponse = endpoints.y >> 2;
+    const uint reflectionResponse = (endpoints.y >> 2) & 0x7fffu;
     const bool preferReflection = bothReceivers && responseRank != reflectionResponse
-      ? reflectionResponse > responseRank : reflectionRank > weightRank;
+      ? reflectionResponse > responseRank : hasReflection && reflectionRank > weightRank;
+
+    if (hasReflection)
+    {
+      const float reflectionPeak = f16tof32(endpoints.y >> 17);
+      const float totalPeak = reflectionPeak + peak;
+      if (totalPeak > 0.0f)
+      {
+        // Each stored color already carries the hue of its path throughput.
+        // Weighting by its peak restores that path's RGB throughput before normalization.
+        const float transmissionFraction = peak / totalPeak;
+        diffuse = lerp(unpackOpticalGuideColor(reflection.z), diffuse, transmissionFraction);
+        specular = lerp(unpackOpticalGuideColor(reflection.w), specular, transmissionFraction);
+      }
+      materialFlags |= reflection.z & kOpticalGuideHasSurface;
+    }
+
     if (preferReflection)
     {
       WaterEndpointCurrent[pixel] = uint2(endpoints.x, optical.endpoint);
+      RrReflectionGuide[pixel] = uint4(reflection.xy,
+        packOpticalGuideColor(diffuse) | kOpticalGuideValid | materialFlags,
+        packOpticalGuideColor(specular));
       return false;
     }
     WaterEndpointCurrent[pixel] = uint2(endpoints.x & ~kWaterGuideDominantBit, optical.endpoint | kWaterGuideDominantBit);
@@ -89,27 +115,36 @@ bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, float weight, f
       // The finite transmission already owns main motion. Reuse its verified
       // motion for specular history when reflection has no usable motion.
       if (reflectionRank != 0 && waterOpticalHistoryVisible(optical.history) &&
-          !waterOpticalEndpointMatched(unpackOpticalGuideHistory(reflection)))
+          !waterOpticalEndpointMatched(unpackOpticalGuideHistory(reflection.xy)))
       {
         RayReconstructionSpecularMotion[pixel] = optical.motion;
       }
-      RrReflectionGuide[pixel] = uint4(0u, kOpticalFiniteTransmission | uint(optical.history), reflectionRank, asuint(weight));
-      return true;
     }
   }
   else
   {
     RayReconstructionSpecularMotion[pixel] = optical.matched() ? optical.motion : float2(-2.0f * cb.camera.resolution.x, 0.0f);
-    // The transmission slot is unused until that lobe runs. Its temporary score
-    // has neither an endpoint key nor a validity bit, including on reflection-only paths.
-    WaterEndpointCurrent[pixel] = uint2(optical.endpoint | kWaterGuideDominantBit, responseRank << 2);
+    // Reflection is secondary when a transmission pass is scheduled. The low
+    // endpoint flags stay zero while that slot holds the two positive half values.
+    const uint reflectionData = primarySurface ? 0u : (responseRank << 2) | (f32tof16(peak) << 17);
+    WaterEndpointCurrent[pixel] = uint2(optical.endpoint | kWaterGuideDominantBit, reflectionData);
   }
 
-  const uint2 history = packOpticalGuideHistory(optical.history);
-  const uint weightWord = weightRank | (sky ? 0x80000000u : 0u) | history.x;
-  const uint depthWord = asuint(depth) | history.y;
-  const uint normalWord = sky ? (transmission ? kOpticalSkyTransmission : 0u) : sphereDirectionToSnorm2x16(normal);
-  RrReflectionGuide[pixel] = uint4(weightWord, depthWord, normalWord, float4x32ToUnorm4x8(float4(albedo, roughness)));
+  if (transmission && !sky)
+  {
+    geometry = uint2(0u, kOpticalFiniteTransmission | uint(optical.history));
+  }
+  else
+  {
+    const uint2 history = packOpticalGuideHistory(optical.history);
+    geometry = uint2(weightRank | (sky ? 0x80000000u : 0u) | history.x, asuint(depth) | history.y);
+  }
+
+  const uint motionFlags = sky && transmission ? kOpticalSkyTransmission : 0u;
+  RrReflectionGuide[pixel] = uint4(geometry,
+    packOpticalGuideColor(diffuse) | kOpticalGuideValid | materialFlags,
+    packOpticalGuideColor(specular) | motionFlags);
+  PrimaryWorldShadingNormalDLSSRR[pixel] = normalRoughness;
   return true;
 }
 

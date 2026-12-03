@@ -65,7 +65,7 @@ namespace dxvk {
         TEXTURE2D(RAY_RECONSTRUCTION_SECONDARY_VIRTUAL_WORLD_SHADING_NORMAL_INPUT)
 
         TEXTURE2D(RAY_RECONSTRUCTION_SHARED_FLAGS_INPUT)
-        RW_TEXTURE2D(RAY_RECONSTRUCTION_NORMALS_DLSSRR_INPUT)
+        TEXTURE2D(RAY_RECONSTRUCTION_NORMALS_DLSSRR_INPUT)
         RW_TEXTURE2D(RAY_RECONSTRUCTION_DEPTHS_INPUT)
         TEXTURE2D(RAY_RECONSTRUCTION_MOTION_VECTOR_INPUT)
         TEXTURE2D(RAY_RECONSTRUCTION_INPUT_COLOR_INPUT)
@@ -232,7 +232,7 @@ namespace dxvk {
 
       ctx->bindResourceView(RAY_RECONSTRUCTION_SHARED_FLAGS_INPUT, resources.get<&RaytracingFrame::m_sharedFlags>().view, nullptr);
       // DLSSRR data
-      ctx->bindResourceView(RAY_RECONSTRUCTION_NORMALS_DLSSRR_INPUT, primaryWorldShadingNormalDLSSRR.view(Resources::AccessType::ReadWrite), nullptr);
+      ctx->bindResourceView(RAY_RECONSTRUCTION_NORMALS_DLSSRR_INPUT, primaryWorldShadingNormalDLSSRR.view(Resources::AccessType::Read), nullptr);
       ctx->bindResourceView(RAY_RECONSTRUCTION_DEPTHS_INPUT, depthInput->view, nullptr);
       ctx->bindResourceView(RAY_RECONSTRUCTION_MOTION_VECTOR_INPUT, motionVectorInput->view, nullptr);
       // Color fed into DLSS-RR (composite output), for the input-color debug view.

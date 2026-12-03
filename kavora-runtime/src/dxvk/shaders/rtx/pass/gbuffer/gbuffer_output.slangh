@@ -47,15 +47,20 @@ void resolveRRSpecularMotion(uvec2 pixel, bool primarySurface, vec2 motion)
   }
 }
 
-void writeRRSurfaceGuide<let Primary : bool>(uvec2 pixel, vec4 guide, vec3 throughput, bool waterOpticalPath = false)
+void writeRRSurfaceGuide<let Primary : bool>(uvec2 pixel, vec4 guide, vec3 throughput)
 {
 #ifdef GBUFFER_PSR
+  if (push.psrTransmission && (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) &&
+      hasWaterOpticalGuide(RrReflectionGuide[pixel]))
+  {
+    return;
+  }
   const float weight = saturate(calcBt709Luminance(throughput));
   if (!Primary)
   {
     guide.xyz *= weight;
   }
-  else if (push.psrTransmission && !waterOpticalPath)
+  else if (push.psrTransmission)
   {
     guide = rrCombineSurfaceGuides(PrimaryWorldShadingNormalDLSSRR[pixel], guide, weight);
   }
@@ -301,15 +306,13 @@ void geometryResolverOutputSurface<
     imageStore(SecondaryHitDistance, compactedCoordinate, virtualHitDistance);
   }
 
-  if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR)
+  if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && !waterOpticalPath)
   {
     const GBufferMemoryPolymorphicSurfaceMaterialInteraction rrMaterial =
       gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
     const vec3 rrNormal = rrVirtualNormal(vec3(rrMaterial.worldShadingNormal), accumulatedRotation,
       directionAltered && cb.enableCalculateVirtualShadingNormals);
-    // A water reflection winner supplies its own geometry in prepare RR. A
-    // transmitted winner consumes this primary endpoint's normal and roughness directly.
-    writeRRSurfaceGuide<PRIMARY_SURFACE>(pixelCoordinate, vec4(rrNormal, rrMaterial.perceptualRoughness), attenuation, waterOpticalPath);
+    writeRRSurfaceGuide<PRIMARY_SURFACE>(pixelCoordinate, vec4(rrNormal, rrMaterial.perceptualRoughness), attenuation);
   }
 
   // Output Motion Vector (Primary/secondary surface coherent)
@@ -536,44 +539,25 @@ void geometryResolverOutputSurfaceDynamic(
     }
   }
 
-  bool hasBothWaterReceivers = false;
-  vec4 dominantWaterGuide = vec4(0.0f);
   if (waterOpticalPath)
   {
     const GBufferMemoryPolymorphicSurfaceMaterialInteraction rrMaterial =
       gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
     const float3 normal = rrVirtualNormal(float3(rrMaterial.worldShadingNormal), accumulatedRotation,
       directionAltered && cb.enableCalculateVirtualShadingNormals);
-    const vec3 tint = rrPathTint(attenuation);
-    const float weight = calcBt709Luminance(attenuation);
     const vec3 baseReflectivity = guideAdjustBaseReflectivity(vec3(rrMaterial.baseReflectivity), guideOpacity(rrMaterial));
     const vec3 specular = opticalSpecularReflectance(pixelCoordinate, baseReflectivity, rrMaterial.perceptualRoughness, normal);
     const vec3 diffuse = vec3(rrMaterial.albedo);
     const float response = calcBt709Luminance(attenuation * (diffuse + specular + polymorphicSurfaceMaterialInteraction.emissiveRadiance));
-    float endpointFraction = 1.0f;
-    if (waterTransmission)
+    if (primarySurface && cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
     {
-      const uint4 reflectionGuide = RrReflectionGuide[pixelCoordinate];
-      const float reflectionWeight = asfloat(reflectionGuide.x & kOpticalWeightMagnitudeMask);
-      if (asint(reflectionGuide.x) >= 0 && reflectionWeight > 0.0f && weight > 0.0f)
-      {
-        hasBothWaterReceivers = true;
-        dominantWaterGuide = vec4(snorm2x16ToSphereDirection(reflectionGuide.z), unorm4x8ToFloat4x32(reflectionGuide.w).w);
-        endpointFraction = weight / (reflectionWeight + weight);
-      }
+      // RTXDI rebuilds inactive primary receivers before Prepare RR publishes the combined optical colors.
+      PrimaryAlbedoDLSSRR[pixelCoordinate] = vec4(diffuse, 1.0f);
     }
-    const bool dominant = resolveWaterReflectionGuide(pixelCoordinate, waterTransmission,
-      weight, response, projection.hardwareDepth(), optical,
-      normal, rrMaterial.perceptualRoughness, diffuse * tint, false);
-    if (hasBothWaterReceivers && dominant)
-    {
-      dominantWaterGuide = vec4(normal, rrMaterial.perceptualRoughness);
-    }
-    if ((dominant || hasBothWaterReceivers) && cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
-    {
-      guidesWriteOpticalAlbedo(pixelCoordinate, diffuse * tint,
-        scaleGuideSpecularAlbedo(specular, rrMaterial.perceptualRoughness) * tint, endpointFraction);
-    }
+    const bool dominant = resolveWaterReflectionGuide(pixelCoordinate, waterTransmission, primarySurface,
+      attenuation, response, projection.hardwareDepth(), optical,
+      vec4(normal, rrMaterial.perceptualRoughness), diffuse,
+      scaleGuideSpecularAlbedo(specular, rrMaterial.perceptualRoughness), false);
 
     if (optical.matched())
     {
@@ -628,11 +612,5 @@ void geometryResolverOutputSurfaceDynamic(
         virtualMotion, projection,
         useAlternateDisocclusionThreshold, isViewModel, waterOpticalPath);
     }
-  }
-  if (hasBothWaterReceivers)
-  {
-    // Depth and motion identify one receiver. Its normal and roughness must follow the same choice.
-    // Prepare RR removes the paired-material tag before the SDK reads roughness.
-    PrimaryWorldShadingNormalDLSSRR[pixelCoordinate] = vec4(dominantWaterGuide.xyz, -1.0f - dominantWaterGuide.w);
   }
 }

@@ -99,17 +99,6 @@ vec3 guideSpecularAlbedo(
   return guideSpecularAlbedo(pixelCoordinate, baseReflectivity, perceptualRoughness, virtualShadingNormal);
 }
 
-void guidesWriteOpticalAlbedo(uvec2 pixelCoordinate, vec3 diffuse, vec3 specular, float endpointFraction)
-{
-  if (endpointFraction < 1.0f)
-  {
-    diffuse = lerp(PrimaryAlbedoDLSSRR[pixelCoordinate].rgb, diffuse, endpointFraction);
-    specular = lerp(PrimarySpecularAlbedoDLSSRR[pixelCoordinate].rgb, specular, endpointFraction);
-  }
-  PrimaryAlbedoDLSSRR[pixelCoordinate] = vec4(diffuse, 1.0f);
-  PrimarySpecularAlbedoDLSSRR[pixelCoordinate] = vec4(specular, 0.0f);
-}
-
 // Adds a surface that a PSR pass resolved into the albedo guides.
 void guidesAccumulateAlbedo<let PRIMARY_SURFACE : bool>(
   uvec2 pixelCoordinate,

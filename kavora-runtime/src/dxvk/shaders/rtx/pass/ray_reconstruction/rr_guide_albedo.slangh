@@ -36,11 +36,29 @@ WaterOpticalHistory unpackOpticalGuideHistory(uint2 guide)
 {
   return WaterOpticalHistory((guide.x & 3u) | ((guide.x & 4u) << 2) | ((guide.y >> 30) << 2));
 }
-static const uint kOpticalSkyTransmission = 1u;
-// A finite transmission uses the primary GBuffer. Its capture has x = 0, the history code
-// tagged in y, and the competing reflection and transmission weights in zw.
-// The tag's lower 30 bits exceed the largest possible packed hardware depth.
+// The finite transmission winner uses primary depth and motion. Its tag is outside the hardware depth range.
 static const uint kOpticalFiniteTransmission = 0xfffffff0u;
+
+// The color words hold R10G10B10 in the low bits.
+static const uint kOpticalGuideValid = 1u << 30;
+static const uint kOpticalGuideHasSurface = 1u << 31;
+static const uint kOpticalSkyTransmission = 1u << 30;
+
+bool hasWaterOpticalGuide(uint4 guide)
+{
+  return (guide.z & kOpticalGuideValid) != 0;
+}
+
+uint packOpticalGuideColor(float3 color)
+{
+  const uint3 rgb = uint3(round(saturate(color) * 1023.0f));
+  return rgb.x | (rgb.y << 10) | (rgb.z << 20);
+}
+
+float3 unpackOpticalGuideColor(uint packed)
+{
+  return float3(uint3(packed, packed >> 10, packed >> 20) & 1023u) / 1023.0f;
+}
 
 // Path throughput supplies the guide's tint. The input color already carries its magnitude.
 vec3 rrPathTint(vec3 throughput)

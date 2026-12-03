@@ -55,7 +55,7 @@ layout(r16ui, binding = RAY_RECONSTRUCTION_SHARED_FLAGS_INPUT)
 Texture2D<uint16_t> SharedFlags;
 
 layout(rgba16f, binding = RAY_RECONSTRUCTION_NORMALS_DLSSRR_INPUT)
-RWTexture2D<float4> InNormalsDLSSRR;
+Texture2D<float4> InNormalsDLSSRR;
 
 layout(r32f, binding = RAY_RECONSTRUCTION_DEPTHS_INPUT)
 RWTexture2D<float> InDepth;
@@ -246,49 +246,17 @@ void writeDebugViewOutputs(uint2 pixelCoordinate)
   }
 }
 
-void preprocessInputsForRR(uint2 pixelCoordinate, uint4 opticalGuide, bool pairedWater)
+void preprocessInputsForRR(uint2 pixelCoordinate)
 {
   const GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(pixelCoordinate, SharedFlags);
   const bool hasSecondary = geometryFlags.hasSecondarySurface();
-  const bool finiteReflection = (opticalGuide.x & kOpticalWeightMagnitudeMask) != 0;
-  const bool finiteTransmission = (opticalGuide.y & kOpticalFiniteTransmission) == kOpticalFiniteTransmission;
-
-  if (finiteReflection && hasSecondary && !pairedWater)
-  {
-    const vec3 attenuation = unpackSceneAttenuation(SecondaryAttenuation[pixelCoordinate], cb.enableRaytracedRenderTarget);
-    const float roughness = SecondaryVirtualWorldNormalPerceptualRoughness[pixelCoordinate].w;
-    PrimarySpecularAlbedo[pixelCoordinate] = vec4(
-      SecondarySpecularAlbedo[pixelCoordinate].rgb * getRoughnessFactor(roughness) * rrPathTint(attenuation), 0.0f);
-    return;
-  }
 
   const vec3 primaryAttenuation = unpackSceneAttenuation(PrimaryAttenuation[pixelCoordinate], cb.enableRaytracedRenderTarget);
   const float primaryRoughness = PrimaryVirtualWorldNormalPerceptualRoughness[pixelCoordinate].w;
   const vec3 primaryTint = rrPathTint(primaryAttenuation);
   vec3 specularGuide = PrimarySpecularAlbedo[pixelCoordinate].rgb * getRoughnessFactor(primaryRoughness) * primaryTint;
 
-  if (pairedWater)
-  {
-    // Both terminal surfaces have dense lighting G-buffers. Their throughput
-    // determines the mix and the hue of each response, without applying its magnitude twice.
-    const vec3 secondaryAttenuation = unpackSceneAttenuation(SecondaryAttenuation[pixelCoordinate], cb.enableRaytracedRenderTarget);
-    const float secondaryRoughness = SecondaryVirtualWorldNormalPerceptualRoughness[pixelCoordinate].w;
-    const vec3 secondaryTint = rrPathTint(secondaryAttenuation);
-    const float primaryWeight = calcBt709Luminance(primaryAttenuation);
-    const float totalWeight = primaryWeight + calcBt709Luminance(secondaryAttenuation);
-    const float transmissionFraction = totalWeight > 0.0f ? primaryWeight / totalWeight : 0.5f;
-    const vec3 diffuse = lerp(SecondaryAlbedo[pixelCoordinate].rgb * secondaryTint,
-      PrimaryAlbedo[pixelCoordinate].rgb * primaryTint, transmissionFraction);
-    const vec3 reflectedSpecular = SecondarySpecularAlbedo[pixelCoordinate].rgb * getRoughnessFactor(secondaryRoughness) * secondaryTint;
-    PrimaryAlbedo[pixelCoordinate] = vec4(diffuse, 1.0f);
-    specularGuide = lerp(reflectedSpecular, specularGuide, transmissionFraction);
-  }
-  else if (finiteTransmission)
-  {
-    const vec4 diffuseGuide = PrimaryAlbedo[pixelCoordinate];
-    PrimaryAlbedo[pixelCoordinate] = vec4(diffuseGuide.rgb * primaryTint, diffuseGuide.a);
-  }
-  else if (!finiteReflection && hasSecondary)
+  if (hasSecondary)
   {
     const float secondaryRoughness = SecondaryVirtualWorldNormalPerceptualRoughness[pixelCoordinate].w;
     specularGuide += rrReflectedAlbedo(SecondaryAlbedo[pixelCoordinate].rgb,
@@ -299,32 +267,33 @@ void preprocessInputsForRR(uint2 pixelCoordinate, uint4 opticalGuide, bool paire
   PrimarySpecularAlbedo[pixelCoordinate] = vec4(specularGuide, 0.0f);
 }
 
-bool resolveOpticalGuide(uint2 pixel, uint4 guide, bool pairedWater)
+bool resolveOpticalGuide(uint2 pixel, uint4 guide)
 {
   if (!cb.enableOpticalGuide)
   {
     return false;
   }
 
-  const bool sky = asint(guide.x) < 0;
-  if (!sky && (guide.x & kOpticalWeightMagnitudeMask) == 0)
+  if (hasWaterOpticalGuide(guide))
   {
-    // Ordinary primary hits and finite transmitted winners already own the primary guides.
-    ResolvedMotion[pixel] = InMotionVector[pixel];
-    return false;
+    const bool hasSurface = (guide.z & kOpticalGuideHasSurface) != 0;
+    PrimaryAlbedo[pixel] = vec4(unpackOpticalGuideColor(guide.z), hasSurface ? 1.0f : 0.0f);
+    PrimarySpecularAlbedo[pixel] = vec4(unpackOpticalGuideColor(guide.w), 0.0f);
+
+    if ((guide.y & kOpticalFiniteTransmission) != kOpticalFiniteTransmission)
+    {
+      const float2 motion = (guide.w & kOpticalSkyTransmission) != 0 ? InMotionVector[pixel] : ReflectionMotion[pixel];
+      const bool rejected = motion.x < -float(cb.camera.resolution.x);
+      InDepth[pixel] = asfloat(guide.y & kOpticalDepthMask);
+      ResolvedMotion[pixel] = motion;
+      DisocclusionMaskOutput[pixel] = rejected || !waterOpticalHistoryVisible(unpackOpticalGuideHistory(guide.xy)) ? 10000.0f : 0.0f;
+      return true;
+    }
   }
-  const float2 motion = sky && guide.z == kOpticalSkyTransmission ? InMotionVector[pixel] : ReflectionMotion[pixel];
-  const bool rejected = motion.x < -float(cb.camera.resolution.x);
-  InDepth[pixel] = asfloat(guide.y & kOpticalDepthMask);
-  if (!pairedWater)
-  {
-    const float4 material = unorm4x8ToFloat4x32(guide.w);
-    InNormalsDLSSRR[pixel] = float4(sky ? float3(0.0f) : snorm2x16ToSphereDirection(guide.z), material.w);
-    PrimaryAlbedo[pixel] = float4(material.xyz, sky ? 0.0f : 1.0f);
-  }
-  ResolvedMotion[pixel] = motion;
-  DisocclusionMaskOutput[pixel] = rejected || !waterOpticalHistoryVisible(unpackOpticalGuideHistory(guide.xy)) ? 10000.0f : 0.0f;
-  return true;
+
+  // A finite transmission or ordinary primary hit already owns primary depth and motion.
+  ResolvedMotion[pixel] = InMotionVector[pixel];
+  return false;
 }
 
 [shader("compute")]
@@ -341,36 +310,14 @@ void main(uint2 threadId : SV_DispatchThreadID)
   // Read before the optical winner replaces this pixel with its motion vector.
   const float2 foreground = cb.useCameraFogGuide ? ResolvedMotion[pixelCoordinate] : float2(0);
 
-  uint4 opticalGuide = 0;
-  bool pairedWater = false;
-  if (cb.enableOpticalGuide)
+  const uint4 opticalGuide = cb.enableOpticalGuide ? ReflectionGuide[pixelCoordinate] : uint4(0u);
+  if (!hasWaterOpticalGuide(opticalGuide) && cb.sparseRenderingArgs.mode == SparseRenderingMode::Off)
   {
-    opticalGuide = ReflectionGuide[pixelCoordinate];
-    const bool finiteOpticalGuide = asint(opticalGuide.x) >= 0 &&
-      ((opticalGuide.x & kOpticalWeightMagnitudeMask) != 0 ||
-        (opticalGuide.y & kOpticalFiniteTransmission) == kOpticalFiniteTransmission);
-    if (finiteOpticalGuide)
-    {
-      float4 surfaceGuide = InNormalsDLSSRR[pixelCoordinate];
-      pairedWater = surfaceGuide.w < 0.0f;
-      if (pairedWater)
-      {
-        surfaceGuide.w = -1.0f - surfaceGuide.w;
-        InNormalsDLSSRR[pixelCoordinate] = surfaceGuide;
-      }
-    }
-  }
-  if (asint(opticalGuide.x) < 0)
-  {
-    PrimarySpecularAlbedo[pixelCoordinate] = vec4(0.0f);
-  }
-  else if (cb.sparseRenderingArgs.mode == SparseRenderingMode::Off)
-  {
-    // The compacted GBuffer already wrote the optical albedo guides.
-    preprocessInputsForRR(pixelCoordinate, opticalGuide, pairedWater);
+    // Dense material inputs still need preprocessing for ordinary and non-water PSR hits.
+    preprocessInputsForRR(pixelCoordinate);
   }
 
-  if (!resolveOpticalGuide(pixelCoordinate, opticalGuide, pairedWater))
+  if (!resolveOpticalGuide(pixelCoordinate, opticalGuide))
   {
     if (cb.enableDisocclusionMaskBlur)
     {
