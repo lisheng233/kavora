@@ -112,4 +112,5 @@ struct CompositeArgs {
   uint stochasticAlphaBlendAverageSearchMatches;
   uint enableCoverageAov;
   uint enableRaytracedRenderTarget;
+  uint enableOpticalNrc;
 };

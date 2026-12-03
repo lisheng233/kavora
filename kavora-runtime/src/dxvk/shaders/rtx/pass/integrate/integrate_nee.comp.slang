@@ -37,6 +37,32 @@
 #include "rtx/algorithm/integrator.slangh"
 #include "rtx/pass/nrc/nrc_utilities.slangh"
 #include "rtx/pass/nrc/nrc_debug_view_utilities.slangh"
+#include "rtx/pass/nrc/nrc_surface_queries.slangh"
+#include "rtx/pass/volumetrics/volume_nrc.h"
+import "rtx/concept/surface_material/optical_direct_material.slang";
+
+// The traced paths have finished reserving SDK entries. A rough companion can now
+// terminate at its actual first surface without competing with a camera or training path.
+void queueOpticalReceiver(uint2 launch, uint2 slot, bool primarySelected)
+{
+  const uint4 record = OpticalReceiverData[slot];
+  const float4 material = unorm4x8ToFloat4x32(record.w);
+  if (material.w == 0.0f) return;
+  const uint2 pixel = loadLaunchPixelCoordinate(launch, ActivePixelCoords, cb.sparseRenderingArgs);
+  const Ray cameraRay = rayCreatePrimaryFromPixel(cb.camera, pixel);
+  const MinimalRayInteraction hit = primarySelected
+    ? minimalRayInteractionReadFromGBuffer(cameraRay, slot, OpticalSecondaryView, OpticalSecondaryCone)
+    : minimalRayInteractionReadFromGBuffer(cameraRay, slot, PrimaryViewDirection, PrimaryConeRadius);
+  const float3 normal = snorm2x16ToSphereDirection(primarySelected ? OpticalSecondaryNormal[slot] : PrimaryWorldShadingNormal[slot]);
+  const float3 albedo = primarySelected ? OpticalSecondaryAlbedo[slot].rgb : PrimaryAlbedo[slot].rgb;
+  const NrcRadianceParams params = surfaceNrcParameters(asfloat(record.xyz), material.w, normal, hit.viewDirection, albedo, material.xyz);
+  const SurfaceNrcQueryQueue queue = { OpticalNrcParams, OpticalNrcCounters, OpticalNrcRadiance };
+  // Volume training runs next and can append one surface continuation per root.
+  const uint index = queue.append(params, VOLUME_NRC_FEATURE_COUNT);
+  const float3 reflectance = cb.nrcArgs.nrcConstants.learnIrradiance ? albedo + material.xyz : float3(1);
+  OpticalReceiverData[slot] = index != Nrc::kInvalidQueryBufferIndex
+    ? OpticalIndirectReceiver.query(index, reflectance, SharedIntegrationSurfacePdf[slot]) : uint4(0);
+}
 
 float getLobeAngleFromMaterial(OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction)
 {
@@ -104,6 +130,11 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
   }
 
   const GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(compactedCoordinate, SharedFlags);
+  if (geometryFlags.pairedOpticalDirect && cb.enableNrc && cb.enableSecondaryBounces &&
+      !cb.nrcArgs.nrcConstants.radianceCacheDirect)
+  {
+    queueOpticalReceiver(threadIndex, compactedCoordinate, geometryFlags.primarySelectedIntegrationSurface);
+  }
 
   vec4 indirectDiffuseOutput = vec4(0);
   vec4 indirectSpecularOutput = vec4(0);

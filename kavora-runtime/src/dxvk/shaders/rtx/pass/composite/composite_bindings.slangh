@@ -70,6 +70,8 @@ Texture2D<float4> SecondaryCombinedSpecularRadianceHitDistance;
 
 layout(binding = COMPOSITE_BSDF_FACTOR_INPUT)
 Texture2D<float2> BSDFFactor;
+layout(rgba32ui, binding = COMPOSITE_OPTICAL_RECEIVER_INPUT)
+Texture2D<uint4> OpticalReceiverData;
 layout(binding = COMPOSITE_VOLUME_FILTERED_RADIANCE_INPUT)
 Sampler3D<float4> VolumeFilteredRadiance;
 

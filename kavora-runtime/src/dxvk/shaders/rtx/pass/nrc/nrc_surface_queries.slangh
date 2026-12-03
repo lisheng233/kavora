@@ -4,13 +4,14 @@
 #include "nrc/Include/NrcHelpers.hlsli"
 #include "rtx/pass/nrc/nrc_utilities.slangh"
 
-struct VolumeNrcSurfaceCache
+// Additional surface queries are appended after the integrator has published the SDK's paths.
+struct SurfaceNrcQueryQueue
 {
   RWStructuredBuffer<NrcRadianceParams> parameters;
   RWStructuredBuffer<uint> counters;
   StructuredBuffer<float3> outputRadiance;
 
-  uint append(NrcRadianceParams value)
+  uint append(NrcRadianceParams value, uint reserved = 0)
   {
     uint inputCapacity;
     uint inputStride;
@@ -18,7 +19,8 @@ struct VolumeNrcSurfaceCache
     uint outputCapacity;
     uint outputStride;
     outputRadiance.GetDimensions(outputCapacity, outputStride);
-    const uint capacity = min(inputCapacity, outputCapacity);
+    const uint available = min(inputCapacity, outputCapacity);
+    const uint capacity = available - min(available, reserved);
     const uint lane = WavePrefixCountBits(true);
     const uint requested = WaveActiveCountBits(true);
     uint base = 0;
@@ -53,7 +55,8 @@ struct VolumeNrcSurfaceCache
   }
 };
 
-NrcRadianceParams volumeNrcSurfaceParameters(float3 position, OpaqueSurfaceMaterialInteraction material, float3 view)
+NrcRadianceParams surfaceNrcParameters(float3 position, float perceptualRoughness, float3 normal,
+  float3 view, float3 albedo, float3 specular)
 {
   if (cb.nrcArgs.wrapPositionsToSceneBounds)
   {
@@ -62,10 +65,10 @@ NrcRadianceParams volumeNrcSurfaceParameters(float3 position, OpaqueSurfaceMater
   }
   NrcRadianceParams result;
   result.encodedPosition = NrcEncodePosition(position, cb.nrcArgs.nrcConstants);
-  result.roughness = roughnessToPerceptualRoughness(material.isotropicRoughness);
-  result.normal = NrcSafeCartesianToSphericalUnorm(material.shadingNormal);
+  result.roughness = perceptualRoughness;
+  result.normal = NrcSafeCartesianToSphericalUnorm(normal);
   result.viewDirection = NrcSafeCartesianToSphericalUnorm(view);
-  result.albedo = material.albedo;
-  result.specular = material.baseReflectivity;
+  result.albedo = albedo;
+  result.specular = specular;
   return result;
 }

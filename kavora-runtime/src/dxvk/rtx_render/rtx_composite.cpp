@@ -115,6 +115,7 @@ namespace dxvk {
         TEXTURE2D(COMPOSITE_TILE_ACTIVE_COUNTS_INPUT)
         TEXTURE2D(COMPOSITE_PRIMARY_SURFACE_FLAGS_INPUT)
         TEXTURE2D(COMPOSITE_RR_PRIMARY_MOTION_INPUT)
+        TEXTURE2D(COMPOSITE_OPTICAL_RECEIVER_INPUT)
         TEXTURE2DARRAY(COMPOSITE_BLUE_NOISE_TEXTURE)
         SAMPLER3D(COMPOSITE_VALUE_NOISE_SAMPLER)
         SAMPLER2DARRAY(COMPOSITE_CLOUD_SKY_INPUT)
@@ -338,6 +339,9 @@ namespace dxvk {
     ctx->bindResourceView(COMPOSITE_SECONDARY_COMBINED_SPECULAR_RADIANCE_HIT_DISTANCE_INPUT, resources.get<&RaytracingFrame::m_secondaryCombinedSpecularRadiance>().view(Resources::AccessType::Read), nullptr);
 
     ctx->bindResourceView(COMPOSITE_BSDF_FACTOR_INPUT, resources.get<&RaytracingFrame::m_bsdfFactor>().view, nullptr);
+    const auto& opticalReceiver = resources.get<&RaytracingFrame::m_opticalDirectMaterial>();
+    const bool enableOpticalNrc = opticalReceiver.isValid() && resources.get<&RaytracingFrame::m_raytraceArgs>().enableNrc;
+    ctx->bindResourceView(COMPOSITE_OPTICAL_RECEIVER_INPUT, enableOpticalNrc ? opticalReceiver.view : nullptr, nullptr);
     ctx->bindResourceView(COMPOSITE_ALPHA_GBUFFER_INPUT, resources.get<&RaytracingFrame::m_alphaBlendGBuffer>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_ALPHA_BLEND_TRANSPORT_INPUT, resources.get<&RaytracingFrame::m_alphaBlendTransport>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_ACTIVE_LOCAL_PIXEL_COORDS_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingActiveLocalPixelCoords>().view, nullptr);
@@ -407,6 +411,7 @@ namespace dxvk {
     compositeArgs.sparseRenderingArgs = resources.get<&RaytracingFrame::m_raytraceArgs>().sparseRenderingArgs;
     compositeArgs.volumeArgs = resources.get<&RaytracingFrame::m_raytraceArgs>().volumeArgs;
     compositeArgs.useRayReconstruction = ctx->useRayReconstruction();
+    compositeArgs.enableOpticalNrc = enableOpticalNrc;
     compositeArgs.enableCoverageAov = resources.get<&RaytracingFrame::m_primaryCoverage>().isValid() ? 1u : 0u;
     compositeArgs.estimateRRSpecularMotionFromHitDistance = rayReconstruction.useSpecularHitDistance();
     compositeArgs.enableDlssNrVolumetricControlMask = resources.get<&RaytracingFrame::m_raytraceArgs>().enableDlssNrVolumetricControlMask;

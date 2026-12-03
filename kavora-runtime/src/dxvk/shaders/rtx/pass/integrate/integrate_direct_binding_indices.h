@@ -83,7 +83,7 @@
 #define INTEGRATE_DIRECT_BINDING_NEE_CACHE_SAMPLE                                   100
 #define INTEGRATE_DIRECT_BINDING_SKY_CDF                                            101
 #define INTEGRATE_DIRECT_BINDING_SKY_SAMPLES                                        102
-#define INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_MATERIAL_INPUT                     103
+#define INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_MATERIAL_INPUT_OUTPUT              103
 #define INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_COORDINATES_INPUT                  104
 
 // Aliased Inputs/Outputs

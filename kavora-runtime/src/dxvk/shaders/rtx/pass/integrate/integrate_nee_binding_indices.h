@@ -61,11 +61,19 @@ struct VisualizeNeeArgs
 #define INTEGRATE_NEE_BINDING_ACTIVE_PIXEL_COORDS_INPUT                                 64
 #define INTEGRATE_NEE_BINDING_ACTIVE_PIXEL_COUNT_INPUT                                  65
 #define INTEGRATE_NEE_BINDING_NRC_TRAINING_QUERY_RESERVOIR_INPUT                        66
+#define INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_NORMAL_INPUT                            82
+#define INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_VIEW_INPUT                              83
+#define INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_ALBEDO_INPUT                            84
+#define INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_CONE_INPUT                              85
+#define INTEGRATE_NEE_BINDING_OPTICAL_NRC_RADIANCE_INPUT                                86
 
 // Inputs/Outputs
 
 #define INTEGRATE_NEE_BINDING_PRIMARY_BASE_REFLECTIVITY_INPUT_OUTPUT                    70
 #define INTEGRATE_NEE_BINDING_NRC_TRAINING_PATH_VERTICES_INPUT_OUTPUT                   71
+#define INTEGRATE_NEE_BINDING_OPTICAL_RECEIVER_INPUT_OUTPUT                             72
+#define INTEGRATE_NEE_BINDING_OPTICAL_NRC_PARAMS_INPUT_OUTPUT                           73
+#define INTEGRATE_NEE_BINDING_OPTICAL_NRC_COUNTERS_INPUT_OUTPUT                         74
 
 // Outputs
 

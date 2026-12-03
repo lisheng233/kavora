@@ -75,3 +75,33 @@ public struct OpticalDirectMaterial
     material.i32data1 = words.w;
   }
 };
+
+// Successive users of the same four compact GBuffer words. The position is consumed
+// before SDK inference. Only a resolved outgoing radiance can be read by Composite.
+public struct OpticalIndirectReceiver
+{
+  public static uint4 surface(float3 position, float3 specular, float roughness)
+  {
+    const uint4 material = uint4(round(saturate(float4(specular, roughness)) * 255.0f));
+    return material.w != 0u
+      ? uint4(asuint(position), material.x | (material.y << 8) | (material.z << 16) | (material.w << 24))
+      : uint4(0);
+  }
+
+  public static uint4 query(uint index, float3 reflectance, float selectedPdf)
+  {
+    // The selected PDF already comes from an R16F attachment.
+    return uint4(index, f32tof16(reflectance.x) | (f32tof16(reflectance.y) << 16),
+      f32tof16(reflectance.z) | (f32tof16(selectedPdf) << 16), 2u);
+  }
+
+  public static float3 reflectance(uint4 query)
+  {
+    return float3(f16tof32(query.y & 0xffffu), f16tof32(query.y >> 16), f16tof32(query.z & 0xffffu));
+  }
+
+  public static uint4 resolved(float3 radiance) { return uint4(asuint(radiance), 1u); }
+  public static bool queued(uint4 record) { return record.w == 2u; }
+  public static float selectedPdf(uint4 record) { return f16tof32(record.z >> 16); }
+  public static bool hasRadiance(uint4 record) { return record.w == 1u; }
+};

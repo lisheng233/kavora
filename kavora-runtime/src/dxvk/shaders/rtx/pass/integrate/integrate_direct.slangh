@@ -140,6 +140,9 @@ void integrate_direct_pass(uvec2 threadIndex)
 
   // Shade the companion first. The selected indirect path reuses its GBuffer storage for the ray seed.
   const uint surfaceCount = pair.complete() ? 2u : 1u;
+  bool cacheOther = pair.complete() && cb.enableNrc && cb.enableSecondaryBounces &&
+    !cb.nrcArgs.nrcConstants.radianceCacheDirect;
+  uint4 otherSurface = 0;
   [loop]
   for (uint index = 0; index < surfaceCount; ++index)
   {
@@ -168,7 +171,20 @@ void integrate_direct_pass(uvec2 threadIndex)
     // Denoising uses the opacity-adjusted reflectivity after the last material read.
     if (material.type == surfaceMaterialTypeOpaque)
     {
-      const vec4 reflectivity = vec4(opaqueSurfaceMaterialGetAdjustedBaseReflectivity(opaqueSurfaceMaterialInteractionCreate(material)), 0.0f);
+      const OpaqueSurfaceMaterialInteraction opaque = opaqueSurfaceMaterialInteractionCreate(material);
+      if (cacheOther)
+      {
+        // The learned tail represents broad indirect radiance. Glossy or delta receivers
+        // retain the traced estimator, whichever endpoint the interface selected.
+        const float roughness = roughnessToPerceptualRoughness(opaque.isotropicRoughness);
+        cacheOther = roughness > 0.0f && calcBt709Luminance(opaque.albedo) >= calcBt709Luminance(opaque.baseReflectivity)
+          && any(opaque.albedo > 0.0f);
+        if (companion)
+        {
+          otherSurface = OpticalIndirectReceiver.surface(surface.position, opaque.baseReflectivity, roughness);
+        }
+      }
+      const vec4 reflectivity = vec4(opaqueSurfaceMaterialGetAdjustedBaseReflectivity(opaque), 0.0f);
       if (endpoint.primarySelectedIntegrationSurface)
       {
         PrimaryBaseReflectivity[compactedCoordinate] = reflectivity;
@@ -195,5 +211,9 @@ void integrate_direct_pass(uvec2 threadIndex)
     integrateDirectPath(rng, pixelCoordinate, compactedCoordinate, endpoint,
       pair.complete() ? 1.0f : selectionPdf, !companion && endpoint.primarySelectedIntegrationSurface,
       viewRay, rayHit, surface, packedTbn, material, companion, companionCoordinates);
+  }
+  if (pair.complete())
+  {
+    OpticalDirectMaterialData[compactedCoordinate] = cacheOther ? otherSurface : uint4(0);
   }
 }

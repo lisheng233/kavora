@@ -51,9 +51,6 @@ Texture2D<uint> SharedMaterialData0;
 [[vk::binding(INTEGRATE_DIRECT_BINDING_SHARED_MATERIAL_DATA1_INPUT)]]
 Texture2D<uint> SharedMaterialData1;
 
-[[vk::binding(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_MATERIAL_INPUT)]]
-Texture2D<uint4> OpticalDirectMaterialData;
-
 [[vk::binding(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_COORDINATES_INPUT)]]
 StructuredBuffer<OpticalDirectCoordinates> OpticalDirectCoordinatesData;
 
@@ -76,6 +73,9 @@ StructuredBuffer<uint> ActivePixelCoords;
 StructuredBuffer<uint> ActivePixelCount;
 
 // Shared Inputs/Outputs
+
+layout(rgba32ui, binding = INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_MATERIAL_INPUT_OUTPUT)
+RWTexture2D<uint4> OpticalDirectMaterialData;
 
 [[vk::binding(INTEGRATE_DIRECT_BINDING_SHARED_FLAGS_INPUT_OUTPUT)]]
 RWTexture2D<uint16_t> SharedFlags;

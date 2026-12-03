@@ -34,6 +34,7 @@
 #include "rtx/utility/debug_view_helpers.slangh"
 #include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
+import "rtx/concept/surface_material/optical_direct_material.slang";
 
 // Inputs
 
@@ -71,6 +72,9 @@ RWTexture2D<vec4> PrimarySpecularRadianceHitDistance;
 
 layout(rgba16f, binding = NRC_RESOLVE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
 RWTexture2D<vec4> IndirectRadianceHitDistance;
+
+layout(rgba32ui, binding = NRC_RESOLVE_BINDING_OPTICAL_RECEIVER_INPUT_OUTPUT)
+RWTexture2D<uint4> OpticalReceiverData;
 
 // Outputs
 
@@ -412,5 +416,32 @@ void main(uint2 threadIndex: SV_DispatchThreadID)
     }
   }
 
+  if (geometryFlags.pairedOpticalDirect && cb.enableSecondaryBounces && !cb.nrcArgs.nrcConstants.radianceCacheDirect)
+  {
+    const uint4 receiver = OpticalReceiverData[compactedCoordinate];
+    uint4 result = 0;
+    if (OpticalIndirectReceiver.queued(receiver) && push.addNrcRadiance && push.addPathtracedRadiance)
+    {
+      const float3 other = OpticalIndirectReceiver.reflectance(receiver) *
+        NrcUnpackQueryRadiance(cb.nrcArgs.nrcConstants, QueryRadiance[receiver.x]);
+      if (all(isfinite(other)) && all(other >= 0.0f))
+      {
+        // Both terminals now have an indirect estimate: one traced continuation and
+        // one learned tail. Remove the single-choice 1/pdf exactly once, after NRC.
+        const float pdf = OpticalIndirectReceiver.selectedPdf(receiver);
+        indirectRadiance *= pdf;
+        if (geometryFlags.primarySelectedIntegrationSurface)
+        {
+          // The first-vertex emissive NEE contribution may occupy the other lobe too.
+          if (geometryFlags.firstSampledLobeUsesDiffuseSignal)
+            PrimarySpecularRadianceHitDistance[compactedCoordinate].xyz *= pdf;
+          else
+            PrimaryDiffuseRadianceHitDistance[compactedCoordinate].xyz *= pdf;
+        }
+        result = OpticalIndirectReceiver.resolved(other);
+      }
+    }
+    OpticalReceiverData[compactedCoordinate] = result;
+  }
   storeIndirectRadiance(pixelCoordinate, compactedCoordinate, geometryFlags, indirectRadiance);
 }

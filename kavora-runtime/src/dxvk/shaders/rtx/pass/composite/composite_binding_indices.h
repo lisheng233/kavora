@@ -49,6 +49,7 @@
 #define COMPOSITE_CONSTANTS_INPUT                                   16
 
 #define COMPOSITE_BSDF_FACTOR_INPUT                                 17
+#define COMPOSITE_OPTICAL_RECEIVER_INPUT                            18
 
 #define COMPOSITE_VOLUME_FILTERED_RADIANCE_INPUT                  21
 #define COMPOSITE_ALPHA_GBUFFER_INPUT                               23
