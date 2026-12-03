@@ -12,6 +12,7 @@ import "rtx/pass/cloud_parameters.slang";
 import "rtx/pass/air_parameters.slang";
 import "rtx/pass/volume_parameters.slang";
 #include "rtx/utility/volume_integral.h"
+#include "rtx/utility/height_fog.h"
 
 StructuredBuffer<float4> Origins;
 RWStructuredBuffer<float4> Results;
@@ -35,6 +36,18 @@ StructuredBuffer<float4> ControlAnchors;
 StructuredBuffer<float4> ControlQueries;
 uint ControlCellCount;
 uint ControlQueryCount;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void heightFogSamples(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count) return;
+  const float4 heights = Origins[index];
+  const float2 sample = ControlQueries[index].xy;
+  const float t = heightFogSegmentSample(heights.x, heights.y, heights.z, heights.w, sample.y, sample.x);
+  const float density = heightFogSegmentDensity(heights.x, heights.y, heights.z, heights.w, sample.x);
+  Results[index] = float4(t, density, 0, 0);
+}
 
 float3 controlPrefixAt(float distance, float3 radiance[8], float3 transmission[8])
 {

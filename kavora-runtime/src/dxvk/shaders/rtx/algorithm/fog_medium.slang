@@ -73,9 +73,10 @@ public bool fogInterval(VolumeArgs args, float3 origin, float3 direction, float 
   return interval.y > interval.x;
 }
 
-// Smooth part of the sun/moon beam for the camera's direct-light control
-// variate. The exact connection also sees mist, density noise and dielectrics.
-public float3 heightFogLightTransmission(VolumeArgs args, float3 origin, float3 direction)
+// Deterministic sun/moon beam for the camera's direct-light control variate.
+// The exact connection resolves geometry and uses the full density budget.
+public float3 fogLightControlTransmission(VolumeArgs args, Sampler3D<float4> noise,
+  float3 origin, float3 direction)
 {
   float2 range;
   if (!fogInterval(args, origin, direction, 3.402823466e+38f, range))
@@ -84,32 +85,52 @@ public float3 heightFogLightTransmission(VolumeArgs args, float3 origin, float3 
   }
   const float span = range.y - range.x;
   const float3 start = origin + range.x * direction;
-  const float density = heightFogBetween(args, start, start + span * direction);
-  return exp(-args.attenuationCoefficient * (density * span));
+  const float3 end = start + span * direction;
+  const float density = heightFogBetween(args, start, end);
+  const float mist = groundMistSegmentDensity(args, noise, start, end, span, 2u);
+  return exp(-(args.attenuationCoefficient * density + args.groundMistExtinction * mist) * span);
 }
 
-float groundMistSegmentDensity(VolumeArgs args, Sampler3D<float4> noise, float3 fromWorld, float3 toWorld, float distance)
+// The budget changes only quadrature accuracy, not the sampled medium.
+public float groundMistSegmentDensity(VolumeArgs args, Sampler3D<float4> noise,
+  float3 fromWorld, float3 toWorld, float distance, uint sampleBudget)
 {
   if (args.groundMistExtinction <= 0)
   {
     return 0;
   }
-  uint steps = uint(clamp(ceil(distance / (args.groundMistRegionSize * 0.125f)), 1.0f, 16.0f));
+  const float fromHeight = dot(fromWorld, args.sceneUpDirection);
+  const float toHeight = dot(toWorld, args.sceneUpDirection);
+  const float density = heightFogSegmentDensity(fromHeight, toHeight,
+    args.groundMistBaseHeight, args.groundMistFalloff);
+  if (density <= 0.0f)
+  {
+    return 0;
+  }
+  const float3 displacement = toWorld - fromWorld;
+  const float3 horizontal = displacement - args.sceneUpDirection * dot(displacement, args.sceneUpDirection);
+  const uint steps = all(horizontal == 0) ? 1u
+    : uint(clamp(ceil(distance / (args.groundMistRegionSize * 0.125f)), 1.0f, float(clamp(sampleBudget, 1u, 16u))));
   float sum = 0;
   for (uint i = 0; i < steps; i++)
   {
-    float3 a = lerp(fromWorld, toWorld, float(i) / float(steps));
-    float3 b = lerp(fromWorld, toWorld, float(i + 1) / float(steps));
-    float3 p = (a + b) * (0.5f / args.groundMistRegionSize);
+    const float t = heightFogSegmentSample(fromHeight, toHeight,
+      args.groundMistBaseHeight, args.groundMistFalloff, (float(i) + 0.5f) / float(steps));
+    float3 p = lerp(fromWorld, toWorld, t) / args.groundMistRegionSize;
     p -= args.sceneUpDirection * dot(p, args.sceneUpDirection);
     const float4 phase = args.groundMistNoisePhase;
     float broad = sampleLinearValueNoise(noise, p + float3(phase.x, 0, phase.y) + float3(11.3f, 7.1f, 23.9f)).x * 0.5f + 0.5f;
     float detail = sampleLinearValueNoise(noise, p * kGroundMistDetailFrequency + float3(phase.z, 0, phase.w) + 31.7f).y * 0.5f + 0.5f;
     float patch = smoothstep(0.3f, 0.65f, broad * 0.7f + detail * 0.3f);
-    sum += patch * heightFogSegmentDensity(dot(a, args.sceneUpDirection), dot(b, args.sceneUpDirection),
-      args.groundMistBaseHeight, args.groundMistFalloff);
+    sum += patch;
   }
-  return sum / float(steps);
+  return density * (sum / float(steps));
+}
+
+public float groundMistSegmentDensity(VolumeArgs args, Sampler3D<float4> noise,
+  float3 fromWorld, float3 toWorld, float distance)
+{
+  return groundMistSegmentDensity(args, noise, fromWorld, toWorld, distance, 16u);
 }
 
 public FogMedium fogSegmentMedium(VolumeArgs args, Sampler3D<float4> noise, float3 fromWorld, float3 toWorld, float distance, float baseDensity)

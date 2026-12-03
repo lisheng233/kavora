@@ -51,6 +51,10 @@ public interface IAtmosphereFog
   static bool interval(VolumeArgs args, float3 origin, float3 direction, float distance, out float2 range);
   static FogMedium sampleMedium(VolumeArgs args, float3 from, float3 to, float distance);
   static float3 transmittance(VolumeArgs args, float3 origin, float3 direction, float distance);
+  static float3 lightControlTransmission(VolumeArgs args, float3 origin, float3 direction)
+  {
+    return This.transmittance(args, origin, direction, floatMax);
+  }
 };
 
 public struct ClearAtmosphereFog : IAtmosphereFog
@@ -632,6 +636,15 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
       float3 projectedFogIntegral = 0;
       if (airActive && length > 0)
       {
+        // The projected fog control represents this cell's visible scattering mass.
+        // Its shadow and incident beam must refer to the same position as each other.
+        float3 fogPosition = lightPosition;
+        if (controlDirect && scatteringFog && proposalScale > 0.0f)
+        {
+          const float rate = min(extinction.x, min(extinction.y, extinction.z));
+          const float t = volumeSourceCentroid(rate * length, max(stepTransmittance.x, max(stepTransmittance.y, stepTransmittance.z)));
+          fogPosition = from + direction * (t * length);
+        }
         [unroll]
         for (uint light = 0; light < 2; light++)
         {
@@ -642,13 +655,14 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
           {
             continue;
           }
-          // All fog subdivisions of this air sample share its world-space shadow projection.
-          if (projectedVisibility[light] < 0.0f)
+          if (projectedVisibility[light] < 0.0f && (any(directAir > 0.0f) || !controlDirect))
           {
             projectedVisibility[light] = Visibility.projectedVisibility(args.air, light, lightPosition);
           }
-          const float visible = projectedVisibility[light];
-          if (visible <= 0.0f)
+          const float visible = max(0.0f, projectedVisibility[light]);
+          const float fogVisible = controlDirect && deterministicFog
+            ? Visibility.projectedVisibility(args.air, light, fogPosition) : visible;
+          if (visible <= 0.0f && fogVisible <= 0.0f)
           {
             continue;
           }
@@ -661,25 +675,24 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
             illuminated = cloudShadow.integrate<Visibility>(airCell, light, span, ray,
               grid.airEnd, previous, next, extinction, integral);
           }
-          if (deterministicFog && (fogLightsEvaluated & lightMask) == 0)
+          if (deterministicFog && fogVisible > 0.0f && (controlDirect || (fogLightsEvaluated & lightMask) == 0))
           {
-            const float3 irradiance = controlDirect ? airMedium.irradiance[light]
-              : celestialIrradiance(args.air, airTables, celestial, lightPosition);
+            const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, fogPosition);
+            fogDirect[light] = 0;
             if (any(irradiance > 0.0f))
             {
-              const float3 beam = controlDirect ? heightFogLightTransmission(args, lightPosition, celestial.directionToLight)
-                : Fog.transmittance(args, lightPosition, celestial.directionToLight, floatMax);
+              const float3 beam = controlDirect ? Fog.lightControlTransmission(args, fogPosition, celestial.directionToLight)
+                : Fog.transmittance(args, fogPosition, celestial.directionToLight, floatMax);
               fogDirect[light] = irradiance * fogPhase(args.volumetricFogAnisotropy, ray.airPhase.cosine[light]) * beam;
             }
             fogLightsEvaluated |= lightMask;
           }
           if (controlDirect)
           {
-            const float3 beamIntegral = illuminated * visible;
-            incoming += directAir * beamIntegral;
-            if (deterministicFog)
+            incoming += directAir * illuminated * visible;
+            if (deterministicFog && fogVisible > 0.0f)
             {
-              projectedFogIntegral += fogDirect[light] * beamIntegral;
+              projectedFogIntegral += fogDirect[light] * illuminated * fogVisible;
             }
           }
           else

@@ -3,8 +3,9 @@
 """Read back production air geometry and radiative transfer.
 
 Requires NumPy and SlangPy. Software Vulkan is sufficient. The fog control
-contract also supports --device cpu --fog-control-only. These contracts check
-numerical transport and prefix stability, not sky appearance or timing.
+and height-mass contracts also support --device cpu with --fog-control-only
+or --height-fog-only. These check numerical transport and prefix stability,
+not sky appearance or timing.
 """
 from pathlib import Path
 
@@ -173,6 +174,57 @@ class Probe:
             "ControlCellCount": len(cells), "ControlQueryCount": len(queries),
             "Count": count, "Results": output})
         return output.to_numpy().view(np.float32).reshape(count, len(queries), 3, 4).astype(np.float64)
+
+    def height_samples(self, heights, samples):
+        program = self.device.load_program("air_transport_contracts.comp.slang", ["heightFogSamples"])
+        kernel = self.device.create_compute_kernel(program)
+        output = self.device.create_buffer(element_count=len(heights), struct_size=16,
+                                          usage=spy.BufferUsage.unordered_access)
+        kernel.dispatch(thread_count=[len(heights), 1, 1], vars={
+            "Origins": self.device.create_buffer(data=np.ascontiguousarray(heights, np.float32),
+                                                 usage=spy.BufferUsage.shader_resource),
+            "ControlQueries": self.device.create_buffer(data=np.ascontiguousarray(samples, np.float32),
+                                                        usage=spy.BufferUsage.shader_resource),
+            "Count": len(heights), "Results": output})
+        return output.to_numpy().view(np.float32).reshape(-1, 4).astype(np.float64)
+
+
+def check_height_fog_samples(probe):
+    heights, samples = [], []
+    for scale in (.01, 1, 100):
+        for start in (-2000, 63.999, 64, 64.001, 94, 2000):
+            for end in (-2000, 63.999, 64, 64.001, 94, 2000):
+                for upper, lower in ((12, 0), (12, 12), (0, 12), (0, 0)):
+                    for u in np.linspace(0, 1, 33):
+                        heights.append(np.array([start, end, 64, upper]) * scale)
+                        samples.append([lower * scale, u, 0, 0])
+    heights = np.asarray(heights, np.float32).astype(np.float64)
+    samples = np.asarray(samples, np.float32).astype(np.float64)
+    actual = probe.height_samples(heights, samples)
+    start, end, base, upper = heights.T
+    lower, u = samples[:, :2].T
+
+    def mass(a, b):
+        lo, hi = np.minimum(a, b) - base, np.maximum(a, b) - base
+        below = np.clip(-lo, 0, hi - lo)
+
+        def side(nearest, span, falloff):
+            safe = np.where(falloff > 0, falloff, 1)
+            return np.where(falloff > 0, np.exp(-nearest / safe) * safe * -np.expm1(-span / safe), span)
+
+        return side(np.maximum(-hi, 0), below, lower) + side(np.maximum(lo, 0), hi - lo - below, upper)
+
+    total = mass(start, end)
+    fraction = actual[:, 0]
+    valid = (total > 1e-30) & (start != end)
+    prefix = mass(start, start + (end - start) * fraction)
+    np.testing.assert_allclose(prefix[valid] / total[valid], u[valid], atol=2e-4, rtol=0)
+    np.testing.assert_array_equal(fraction[start == end], u[start == end])
+    assert np.isfinite(actual).all() and np.all((fraction >= 0) & (fraction <= 1))
+    assert np.all(np.diff(fraction.reshape(-1, 33), axis=1) >= 0)
+    np.testing.assert_allclose(actual[valid, 1], total[valid] / abs(end[valid] - start[valid]),
+                               atol=2e-6, rtol=3e-5)
+    print(f"PASS {len(heights)} production height-mass inverse cases: horizontal, reversed, crossing, vanishing and scaled")
 
 
 def check_weather_intervals(probe):
@@ -401,10 +453,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", choices=("vulkan", "cpu"), default="vulkan")
     parser.add_argument("--fog-control-only", action="store_true")
+    parser.add_argument("--height-fog-only", action="store_true")
     options = parser.parse_args()
-    if options.device == "cpu" and not options.fog_control_only:
-        parser.error("The CPU backend supports --fog-control-only; other probes require Vulkan textures.")
-    probe = Probe(getattr(spy.DeviceType, options.device), options.fog_control_only)
+    control_only = options.fog_control_only or options.height_fog_only
+    if options.device == "cpu" and not control_only:
+        parser.error("The CPU backend supports --fog-control-only/--height-fog-only; other probes require Vulkan textures.")
+    probe = Probe(getattr(spy.DeviceType, options.device), control_only)
+    check_height_fog_samples(probe)
+    if options.height_fog_only:
+        return
     check_fog_control_prefix(probe)
     if options.fog_control_only:
         return

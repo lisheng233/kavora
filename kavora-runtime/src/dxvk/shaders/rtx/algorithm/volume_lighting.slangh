@@ -57,6 +57,11 @@ struct SceneAtmosphereFog : IAtmosphereFog
     return fogSegmentMedium(args, ValueNoiseSampler, from, to, distance, fogSegmentDensity(args, from, to, distance));
   }
 
+  override static float3 lightControlTransmission(VolumeArgs args, float3 origin, float3 direction)
+  {
+    return fogLightControlTransmission(args, ValueNoiseSampler, origin, direction);
+  }
+
   [ForceInline]
   static float3 transmittance(VolumeArgs args, float3 origin, float3 direction, float distance)
   {
