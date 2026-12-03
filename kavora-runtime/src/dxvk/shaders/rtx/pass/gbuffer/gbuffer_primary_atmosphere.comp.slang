@@ -20,7 +20,7 @@ ConstantBuffer<GbufferPushConstants> push;
 #include "rtx/pass/gbuffer/primary_haze_cache.slangh"
 #include "rtx/algorithm/environment_radiance.slangh"
 #include "rtx/algorithm/scene_cloud_lighting.slangh"
-#include "rtx/algorithm/cloud_camera_samples.slangh"
+#include "rtx/algorithm/medium_camera_samples.slangh"
 #include "rtx/utility/cloud_noise.slangh"
 
 [shader("compute")]

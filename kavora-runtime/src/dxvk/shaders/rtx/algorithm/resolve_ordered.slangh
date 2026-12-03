@@ -107,7 +107,7 @@ void resolveVertexFinalMiss<let overrideRayInteraction : bool, T : IBasePayloadS
   inout float3 cloudMoments,
   float alreadyAttenuatedDistance,
   uint mediumState,
-  CloudScatteringKey cloudSample)
+  MediumSampleKey sampleKey)
 {
   resolveVertexSetMiss<overrideRayInteraction>(resolveVertexState, rayInteraction);
 
@@ -116,7 +116,7 @@ void resolveVertexFinalMiss<let overrideRayInteraction : bool, T : IBasePayloadS
 #ifdef RESOLVER_USE_VOLUMETRIC_ATTENUATION
   float3 tailMoments = resolveAtmosphere<Consumer>(resolveVertexState.origin + resolveVertexState.direction * alreadyAttenuatedDistance,
     resolveVertexState.direction, floatMax, portalSpaceToVolumeHint(resolveVertexState.portalSpace),
-    radianceAttenuation, emissiveRadiance, mediumState, 0, {}, cloudSample);
+    radianceAttenuation, emissiveRadiance, mediumState, 0, {}, sampleKey);
   tailMoments.x += tailMoments.y * alreadyAttenuatedDistance / max(cloudMaxViewDistance(cb.volumeArgs.clouds), 1e-6f);
   cloudMoments = composeCloudMoments(cloudMoments, tailMoments);
 #else
@@ -168,7 +168,7 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
   inout bool pomOpaqueSurfaceEncountered,
   inout bool isRaytracedRenderTarget,
   inout uint mediumState,
-  CloudScatteringKey cloudSample = {},
+  MediumSampleKey sampleKey = {},
   // Forces enablement of ray portal resolve path regardless of global resolve mask
   // Needed for RayQuery paths for visibility rays from CHS as they don't run material specific hit groups
   // Visibility rays are expected not to start from RayPortal surfaces, and thus only RayPortal path is force enabled
@@ -260,7 +260,7 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
 #endif
     cloudMoments = resolveAtmosphere<Consumer>(ray.origin, ray.direction, hasSurface ? rayHitInfo.hitDistance : floatMax,
       portalSpaceToVolumeHint(resolveVertexState.portalSpace),
-      radianceAttenuation, emissiveRadiance, mediumState, ray.spreadAngle, sky, cloudSample);
+      radianceAttenuation, emissiveRadiance, mediumState, ray.spreadAngle, sky, sampleKey);
   }
 #else
   radianceAttenuation *= volumeTransmittance(materialMediumExtinction(mediumState),
@@ -563,7 +563,7 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
       if (isRayMaskEmpty(resolveVertexState.rayMask))
       {
         resolveVertexFinalMiss<true, T, Consumer>(resolveVertexState, rayInteraction, radianceAttenuation, emissiveRadiance,
-          cloudMoments, rayInteraction.hitDistance, mediumState, cloudSample);
+          cloudMoments, rayInteraction.hitDistance, mediumState, sampleKey);
 
         return 1.0f;
       }

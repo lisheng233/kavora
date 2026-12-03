@@ -25,7 +25,7 @@ void main(inout AtmosphereCallData data)
 {
   FogScatterSample fog;
   uint packedFogIncident;
-  const CloudScatteringKey cameraSample = { data.cameraPixel, 0 };
+  const MediumSampleKey cameraSample = { data.cameraPixel, 0 };
   const AtmosphereSegment segment = resolveSceneAtmosphere<SceneAtmosphereConsumer::OpticalCamera, true>(
     data.origin, data.direction, fog, packedFogIncident, data.distance, data.volumeHint,
     data.cloudAngularFootprint, cameraSample, data.sky, SkyBackgroundSampler);

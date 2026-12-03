@@ -119,13 +119,13 @@ void integratePathVertex(
 
   static const SceneAtmosphereConsumer atmosphereConsumer = ENABLE_NRC
     ? SceneAtmosphereConsumer::IndirectQuery : SceneAtmosphereConsumer::Transport;
-  CloudScatteringKey cloudSample = {};
+  MediumSampleKey sampleKey = {};
 #if ENABLE_NRC
   if (pathState.isNrcQuery)
   {
     // This coordinate follows the camera pixel through compaction and reordering.
-    cloudSample.pixel = pathState.pixelCoordinate;
-    cloudSample.bounce = pathState.bounceIteration;
+    sampleKey.pixel = pathState.pixelCoordinate;
+    sampleKey.bounce = pathState.bounceIteration;
   }
 #endif
 
@@ -144,7 +144,7 @@ void integratePathVertex(
     pathState.coneSpreadAngle,
     isStochasticAlphaBlend, firstRayPortal,
     pomOpaqueSurfaceEncountered,
-    isRaytracedRenderTarget, pathState.mediumState, cloudSample);
+    isRaytracedRenderTarget, pathState.mediumState, sampleKey);
 
 
   if (rayInteractionHasHit(rayInteraction) && !pathState.continueResolving)

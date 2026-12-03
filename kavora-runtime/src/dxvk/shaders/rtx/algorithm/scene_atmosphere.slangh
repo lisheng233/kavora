@@ -8,7 +8,7 @@
 #include "rtx/algorithm/scene_cloud_lighting.slangh"
 #include "rtx/algorithm/environment_radiance.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
-#include "rtx/algorithm/cloud_camera_samples.slangh"
+#include "rtx/algorithm/medium_camera_samples.slangh"
 #include "rtx/algorithm/fog_sky.slangh"
 #include "rtx/utility/noise.slangh"
 #include "rtx/utility/packing.slangh"
@@ -94,19 +94,20 @@ bool findSharedAtmosphereTail(VolumeArgs volume, AtmosphereRay ray, float coneRa
 AtmosphereSegment resolveSceneAtmosphere<let Consumer : SceneAtmosphereConsumer, let DeferFog : bool>(float3 origin, float3 direction,
   out FogScatterSample fogScattering, out uint packedFogIncident,
   float distance, uint volumeHint, float cloudAngularFootprint = 0,
-  CloudScatteringKey cloudSample = {}, SkyPixelFootprint sky = {}, SamplerState skySampler = LinearWrapSampler)
+  MediumSampleKey sampleKey = {}, SkyPixelFootprint sky = {}, SamplerState skySampler = LinearWrapSampler)
 {
-  static const bool opticalCamera = Consumer == SceneAtmosphereConsumer::OpticalCamera;
   static const bool canSampleCloudScattering = Consumer != SceneAtmosphereConsumer::Transport;
   const VolumeArgs volume = cb.volumeArgs;
-  const uint2 lightingPixel = opticalCamera ? cloudSample.pixel : getDispatchRaysIndex().xy;
-  const float lightingOffset = volumeLightingSampleOffset(lightingPixel, cb.frameIdx);
   AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, origin, direction,
-    distance, volumeHint, cloudAngularFootprint, lightingOffset);
+    distance, volumeHint, cloudAngularFootprint);
   float cachedBegin;
   AtmosphereSegment tail;
   const bool useTail = findSharedAtmosphereTail(volume, ray, cloudAngularFootprint, sky, skySampler, cachedBegin, tail);
   const float end = useTail ? cachedBegin : distance;
+  if (min(end, ray.fogInterval.y) > ray.fogInterval.x)
+  {
+    ray.lightingSampleOffset = sampleKey.volumeQuantile<Consumer>(cb.frameIdx);
+  }
   const bool localCloud = ray.firstCloud < end;
   if (localCloud && sky.valid())
   {
@@ -116,12 +117,12 @@ AtmosphereSegment resolveSceneAtmosphere<let Consumer : SceneAtmosphereConsumer,
   const CloudRayLighting cloudLight = sceneCloudRayLighting(volume.clouds, direction, localCloud);
   const AirTables air = sceneAirTables(volume.air, LinearWrapSampler);
   const CloudLightingCache lighting = sceneCloudLightingCache();
-  const bool sampled = canSampleCloudScattering && (opticalCamera || cloudSample.bounce > 0)
+  const bool sampled = sampleKey.fromCamera<Consumer>()
     && cb.enableDLSSRR && !volume.clouds.referenceViewScattering;
   float scatteringQuantile = 0.0f;
   if (sampled && localCloud)
   {
-    scatteringQuantile = cloudScatteringQuantile(cloudSample.pixel, cb.frameIdx, cloudSample.bounce);
+    scatteringQuantile = cloudScatteringQuantile(sampleKey.pixel, cb.frameIdx, sampleKey.bounce);
   }
   const NeuralFogRadiance fog = NeuralFogRadiance(VolumeFilteredRadiance);
   typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true, false, DeferFog>;
@@ -173,10 +174,10 @@ AtmosphereSegment resolveSceneAtmosphere<let Consumer : SceneAtmosphereConsumer,
 
 AtmosphereSegment resolveSceneAtmosphere<let Consumer : SceneAtmosphereConsumer = SceneAtmosphereConsumer::Transport>(
   float3 origin, float3 direction, float distance, uint volumeHint, float cloudAngularFootprint = 0,
-  CloudScatteringKey cloudSample = {})
+  MediumSampleKey sampleKey = {})
 {
   FogScatterSample unused;
   uint unusedIncident;
   return resolveSceneAtmosphere<Consumer, false>(origin, direction, unused, unusedIncident, distance, volumeHint,
-    cloudAngularFootprint, cloudSample);
+    cloudAngularFootprint, sampleKey);
 }

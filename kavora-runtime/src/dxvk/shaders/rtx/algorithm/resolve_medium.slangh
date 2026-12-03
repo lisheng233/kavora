@@ -22,7 +22,7 @@
 #pragma once
 
 import "rtx/algorithm/atmosphere.slang";
-#include "rtx/algorithm/cloud_camera_samples.slangh"
+#include "rtx/algorithm/medium_camera_samples.slangh"
 #include "rtx/algorithm/material_medium.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
 #include "rtx/algorithm/scene_air.slangh"
@@ -88,7 +88,7 @@ AtmosphereSegment primaryCameraTransfer(uint2 pixel, Ray ray, uint medium, float
 float3 resolveAtmosphere<let Consumer : SceneAtmosphereConsumer = SceneAtmosphereConsumer::Transport>(
   float3 origin, float3 direction, float distance, uint volumeHint,
   inout float3 attenuation, inout float3 radiance, uint mediumState = SURFACE_INDEX_INVALID,
-  float cloudAngularFootprint = 0, SkyPixelFootprint sky = {}, CloudScatteringKey cloudSample = {})
+  float cloudAngularFootprint = 0, SkyPixelFootprint sky = {}, MediumSampleKey sampleKey = {})
 {
   if (mediumState != SURFACE_INDEX_INVALID)
   {
@@ -96,7 +96,7 @@ float3 resolveAtmosphere<let Consumer : SceneAtmosphereConsumer = SceneAtmospher
     const float3 transmission = volumeTransmittance(extinction, distance);
     if (isWaterMedium(mediumState, cb.waterMediumMaterialIndex) && any(cb.volumeArgs.waterScattering > 0))
     {
-      const float u = volumeLightingSampleOffset(getDispatchRaysIndex().xy, cb.frameIdx);
+      const float u = sampleKey.volumeQuantile<Consumer>(cb.frameIdx);
       const OpticalSample sample = sampleWaterScattering(extinction, cb.volumeArgs.waterScattering, distance, u);
 #ifdef RESOLVER_ATMOSPHERE_CALLABLE
       const OpticalIntegral control = integrateWaterScattering(extinction, cb.volumeArgs.waterScattering, distance, transmission);
@@ -128,12 +128,12 @@ float3 resolveAtmosphere<let Consumer : SceneAtmosphereConsumer = SceneAtmospher
     data.fogScatterWeight, attenuation, data.packedFogIncident, false);
 #else
 #if defined(RESOLVER_PRECOMPUTED_PRIMARY_ATMOSPHERE) && GBUFFER_FEATURE_DLSSRR
-  const CloudScatteringKey cameraSample = { getDispatchRaysIndex().xy, 0 };
+  const MediumSampleKey cameraSample = { getDispatchRaysIndex().xy, 0 };
   const AtmosphereSegment segment = resolveSceneAtmosphere<SceneAtmosphereConsumer::OpticalCamera>(
     origin, direction, distance, volumeHint, cloudAngularFootprint, cameraSample);
 #else
   const AtmosphereSegment segment = resolveSceneAtmosphere<Consumer>(
-    origin, direction, distance, volumeHint, cloudAngularFootprint, cloudSample);
+    origin, direction, distance, volumeHint, cloudAngularFootprint, sampleKey);
 #endif
 #endif
   radiance += attenuation * segment.radiance;

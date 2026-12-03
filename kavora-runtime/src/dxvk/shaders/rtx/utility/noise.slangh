@@ -289,9 +289,9 @@ float getNextBlueNoiseQuantile(inout RNG rng)
 #endif
 }
 
-float volumeLightingSampleOffset(uint2 pixel, uint frame)
+float volumeLightingSampleOffset(uint2 pixel, uint frame, uint bounce = 0)
 {
-  RNG rng = createRNGStream(pixel, frame, RNGStream::VolumetricLighting);
+  RNG rng = createRNGStream(pixel, frame, RNGStream::VolumetricLighting, bounce);
   return getNextBlueNoiseQuantile(rng);
 }
 

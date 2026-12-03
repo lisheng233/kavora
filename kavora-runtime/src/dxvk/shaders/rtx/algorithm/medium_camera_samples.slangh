@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: MIT */
+#pragma once
+
+#include "rtx/utility/noise.slangh"
+
+enum SceneAtmosphereConsumer
+{
+  Transport,
+  OpticalCamera,
+  IndirectQuery,
+};
+
+struct MediumSampleKey
+{
+  uint2 pixel;
+  // Indirect paths start at bounce one. Zero leaves their source integral dense.
+  uint bounce;
+
+  bool fromCamera<let Consumer : SceneAtmosphereConsumer>()
+  {
+    return Consumer == SceneAtmosphereConsumer::OpticalCamera ||
+      (Consumer == SceneAtmosphereConsumer::IndirectQuery && bounce > 0);
+  }
+
+  float volumeQuantile<let Consumer : SceneAtmosphereConsumer>(uint frame)
+  {
+    // Reordering changes the launch index, but not the originating image sample.
+    const uint2 coord = fromCamera<Consumer>() ? pixel : getDispatchRaysIndex().xy;
+    return volumeLightingSampleOffset(coord, frame, bounce);
+  }
+};
+
+float cloudScatteringQuantile(uint2 pixel, uint frame, uint bounce = 0)
+{
+  RNG rng = createRNGStream(pixel, frame, RNGStream::CloudScattering, bounce);
+  return getNextBlueNoiseQuantile(rng);
+}
