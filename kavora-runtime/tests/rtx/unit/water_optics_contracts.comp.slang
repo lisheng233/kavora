@@ -12,8 +12,23 @@ import "rtx/concept/surface_material/translucent_interface_optics.slang";
 import "rtx/concept/surface_material/translucent_psr.slang";
 import "rtx/concept/surface_material/water_surface.slang";
 import "rtx/pass/gbuffer/gbuffer_motion.slang";
+import "rtx/utility/quaternion.slang";
 
 RWStructuredBuffer<float4> results;
+
+[shader("compute")]
+[numthreads(4, 1, 1)]
+void reflectedGuides(uint index : SV_DispatchThreadID)
+{
+  const float3 normals[4] = { float3(0, 1, 0), float3(0, -1, 0),
+    normalize(float3(1, 4, -2)), normalize(float3(-2, 1, 3)) };
+  const float3 guide = float3(0.25f, -0.5f, 0.75f);
+  const float4 first = quaternionMultiply(getIdentityQuaternion(), getReflectionQuaternion(normals[index]), true);
+  const float4 stored = float4(float16_t4(first));
+  const float4 second = quaternionMultiply(getReflectionQuaternion(normals[(index + 1) % 4]), stored, true);
+  results[index * 2] = float4(quaternionTransformVector(stored, guide, true), isQuatRightHanded(stored.w) ? 1 : 0);
+  results[index * 2 + 1] = float4(quaternionTransformVector(second, guide, true), isQuatRightHanded(second.w) ? 1 : 0);
+}
 
 [shader("compute")]
 [numthreads(4, 1, 1)]

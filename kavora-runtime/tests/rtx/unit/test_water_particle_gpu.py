@@ -188,6 +188,19 @@ def check_water_optics(device):
     np.testing.assert_array_equal(optics[2, 1, 3], 1.0)
     np.testing.assert_array_equal(optics[2, 3], [1, 0, 0, 1])
 
+    kernel(device, "water_optics_contracts.comp.slang", "reflectedGuides").dispatch(
+        thread_count=[4, 1, 1], vars={"results": results})
+    guides = results.to_numpy().view(np.float32).reshape(-1, 4)[:8].reshape(4, 2, 4)
+    normals = np.array([[0., 1, 0], [0, -1, 0], [1, 4, -2], [-2, 1, 3]])
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    for i, n in enumerate(normals):
+        v = np.array([.25, -.5, .75])
+        reflected = v - 2 * np.dot(v, n) * n
+        n2 = normals[(i + 1) % len(normals)]
+        twice = reflected - 2 * np.dot(reflected, n2) * n2
+        np.testing.assert_allclose(guides[i, :, :3], [reflected, twice], atol=.0015)
+        np.testing.assert_array_equal(guides[i, :, 3], [1, 0])
+
     kernel(device, "water_optics_contracts.comp.slang", "motionJacobian").dispatch(
         thread_count=[4, 1, 1], vars={"results": results})
     derivatives = results.to_numpy().view(np.float32).reshape(-1, 4)[:4, :3]

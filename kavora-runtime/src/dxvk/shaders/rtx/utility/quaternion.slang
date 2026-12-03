@@ -21,8 +21,6 @@
 */
 module quaternion;
 
-import "rtx/utility/math_constants.slang";
-
 [ForceInline]
 public bool isQuatRightHanded(float q)
 {
@@ -52,22 +50,10 @@ public float4 quaternionInverse(float4 q)
 [ForceInline]
 public float4 getReflectionQuaternion(float3 normal)
 {
-  // Half-angle for quaternion calculation
-  float halfAngle = pi * 0.5f;
-
-  // Calculate the quaternion components
-  float sinHalfAngle = sin(halfAngle);
-
-  float4 q;
-  q.x = normal.x * sinHalfAngle;
-  q.y = normal.y * sinHalfAngle;
-  q.z = normal.z * sinHalfAngle;
-  q.w = cos(halfAngle);
-
-  // Normalize the quaternion to ensure it's a unit quaternion, also negate the result
-  // Reflection quaternions have a determinant = -1, we'll utilize the q = -q property
-  // of quaternions to encode the accumulated parity of reflections.
-  return -normalize(q);
+  // A mirror is a half-turn around its normal followed by central inversion.
+  // The half-turn has exactly zero scalar part. Its sign stores the inversion
+  // through composition and the PSR queue's FP16 round trip.
+  return float4(normalize(normal), asfloat(0x80000000u));
 }
 
 [ForceInline]
@@ -115,18 +101,11 @@ public float4 quaternionMultiply(float4 q1, float4 q2, bool signBitIsParity = fa
   q.w = q1.w * q2.w - dot(q1.xyz, q2.xyz);
   q.xyz = q1.w * q2.xyz + q2.w * q1.xyz + cross(q1.xyz, q2.xyz);
 
-  // Quaternions returned here are always positive
-  q = isQuatRightHanded(q.w) ? -q : q;
-
-  // In cases where we encode the sign bit of the quaternion representing an improper rotation...
-  if (signBitIsParity)
-  {
-    return (isQuatRightHanded(q1) ? -1.0f : 1.0f) * (isQuatRightHanded(q2.w) ? -1.0f : 1.0f) * q;
-  }
-  else
-  {
-    return q;
-  }
+  // q and -q encode the same rotation. Choose the representation whose scalar
+  // sign is the composed parity, including when its magnitude is exactly zero.
+  const uint signBit = 0x80000000u;
+  const uint parity = signBitIsParity ? ((asuint(q1.w) ^ asuint(q2.w)) & signBit) : 0u;
+  return asfloat(asuint(q) ^ ((asuint(q.w) & signBit) ^ parity));
 }
 
 [ForceInline]
