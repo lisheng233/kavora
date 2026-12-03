@@ -111,11 +111,10 @@ namespace dxvk {
   DxvkPipelineManager::DxvkPipelineManager(
           DxvkDevice*         device,
           DxvkRenderPassPool* passManager)
-  : m_device    (device),
-    m_cache     (new DxvkPipelineCache(device->vkd())) {
-    std::string useStateCache = env::getEnvVar("DXVK_STATE_CACHE");
-    
-    if (useStateCache != "0" && device->config().enableStateCache)
+  : m_device    (device) {
+    const bool persistent = env::getEnvVar("DXVK_STATE_CACHE") != "0" && device->config().enableStateCache;
+    m_cache = new DxvkPipelineCache(device->vkd(), device->properties().core.properties, persistent);
+    if (persistent)
       m_stateCache = new DxvkStateCache(device, this, passManager);
   }
   

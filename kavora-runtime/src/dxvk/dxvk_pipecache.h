@@ -1,14 +1,9 @@
 #pragma once
 
-#include <atomic>
-#include <condition_variable>
-#include <fstream>
+#include <filesystem>
+#include <mutex>
 
 #include "dxvk_include.h"
-
-#include "../util/sha1/sha1_util.h"
-#include "../util/util_env.h"
-#include "../util/util_time.h"
 
 namespace dxvk {
   
@@ -22,8 +17,11 @@ namespace dxvk {
     
   public:
     
-    DxvkPipelineCache(const Rc<vk::DeviceFn>& vkd);
+    DxvkPipelineCache(const Rc<vk::DeviceFn>& vkd,
+      const VkPhysicalDeviceProperties& properties, bool persistent);
     ~DxvkPipelineCache();
+
+    void saveOnShutdown();
     
     /**
      * \brief Pipeline cache handle
@@ -37,7 +35,11 @@ namespace dxvk {
     
     Rc<vk::DeviceFn>        m_vkd;
     VkPipelineCache         m_handle;
-    
+    std::filesystem::path   m_path;
+    uint32_t                m_driverVersion;
+    uint64_t                m_loadedHash = 0;
+    std::once_flag          m_saved;
+
   };
   
 }

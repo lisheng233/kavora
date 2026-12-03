@@ -2248,6 +2248,8 @@ namespace {
       if (dxvk::D3D9SwapchainExternal* presenter = s_dxvkDevice->GetExternalPresenter()) {
         presenter->clearPresentTasks();
       }
+      // Minecraft can retain the shared Vulkan device after releasing the Remix API.
+      s_dxvkDevice->GetDXVKDevice()->getCommon()->pipelineManager().savePipelineCacheOnShutdown();
       dxvk::g_dxvkDeviceNative = nullptr;
       auto* device = std::exchange(s_dxvkDevice, nullptr);
       device->Release();

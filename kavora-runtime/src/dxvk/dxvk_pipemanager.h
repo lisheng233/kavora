@@ -155,6 +155,8 @@ namespace dxvk {
      * \brief Stops async compiler threads
      */
     void stopWorkerThreads() const;
+
+    void savePipelineCacheOnShutdown() const { m_cache->saveOnShutdown(); }
     
   private:
     
