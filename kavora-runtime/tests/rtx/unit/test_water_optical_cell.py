@@ -82,6 +82,14 @@ def check(device):
     ]
     observed = dispatch_raw(device, shader, "coverage", [row for row, _ in coverage])[:, 0, 0]
     np.testing.assert_array_equal(observed, [expected for _, expected in coverage])
+    # Only compatible cloud observations bound the extinction moment. Foreground
+    # geometry, empty coverage and a separated cloud layer cannot validate it.
+    cloud_depths = [
+        ([650., 1., 3, 0], True), ([650., 1., 1, 0], False),
+        ([3201., 2., 4, 0], True), ([3204., 2., 4, 0], False), ([900., 1., 0, 0], False),
+    ]
+    observed = dispatch_raw(device, shader, "cloudDepth", [row for row, _ in cloud_depths])[:, 0, 0]
+    np.testing.assert_array_equal(observed, [expected for _, expected in cloud_depths])
     grid = [(0, 0), (1, 0), (0, 1), (1, 1)]
     # The two folded solutions intersect the same target with different screen histories.
     mappings = [

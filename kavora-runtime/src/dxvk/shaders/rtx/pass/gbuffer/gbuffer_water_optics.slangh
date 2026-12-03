@@ -210,19 +210,32 @@ struct WaterPreviousPath
   WaterOpticalHistory validate(uint4 records, float2 f, float targetDistance)
   {
     const float4 weights = waterCellWeights(f);
-    const float4 matched = weights * float4(((records & kWaterEndpointBit) != 0) & ((records >> kWaterEndpointDepthBits) == key));
+    const bool4 same = ((records & kWaterEndpointBit) != 0) & ((records >> kWaterEndpointDepthBits) == key);
+    const bool4 dominant = (records & kWaterGuideDominantBit) != 0;
+    const float4 matched = weights * float4(same);
     const float coverage = dot(matched, float4(1));
-    if (coverage <= 0.5f)
+    const bool backgroundReflection = !transmission && key <= kWaterCloudEndpoint;
+    if (backgroundReflection ? coverage <= 0.0f : coverage <= 0.5f)
       return WaterOpticalHistory::EndpointCoverage;
     if (key != kWaterSkyEndpoint)
     {
       const float4 depths = asfloat((records & (kWaterEndpointDepthMask & ~kWaterEndpointFlags)) << (31 - kWaterEndpointDepthBits));
-      const float previousDistance = dot(depths, matched) / coverage;
       const float depthTolerance = 2.0f * spread * (currentDistance + targetDistance) + 0.001f * targetDistance;
-      if (abs(previousDistance - targetDistance) > depthTolerance)
+      if (backgroundReflection)
+      {
+        // Cloud depth is an extinction moment, which can vary across the
+        // filter even for the same cloud bank. Opaque taps cannot bound it.
+        if (!waterCloudDepthInFootprint(matched > 0.0f, depths, targetDistance, depthTolerance))
+          return WaterOpticalHistory::EndpointDepth;
+      }
+      else if (abs(dot(depths, matched) / coverage - targetDistance) > depthTolerance)
         return WaterOpticalHistory::EndpointDepth;
     }
-    return dot(matched, float4((records & kWaterGuideDominantBit) != 0)) > 0.5f
+    // A verified optical direction can see sky through a subpixel opening.
+    // Choose the previous lobe on the visible part of that opening.
+    const bool ownsHistory = backgroundReflection ? waterReceiverOwnsFootprint(f, same, dominant)
+      : dot(matched, float4(dominant)) > 0.5f;
+    return ownsHistory
       ? WaterOpticalHistory::Accepted : WaterOpticalHistory::PreviousLobeMismatch;
   }
 
@@ -346,8 +359,13 @@ WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing,
   const bool hasReceiverPlane = finiteReflection && any(endpoint.receiverNormal != 0.0f);
   // Unfold the receiver through the current tangent plane. For a planar mirror
   // this projects its exact virtual position even under camera translation.
-  const float3 virtualOffset = hasReceiverPlane ? reflect(endpoint.previousTarget - current, interfaceNormal) : float3(0);
-  const float4 clip = mul(cb.camera.prevWorldToProjectionJittered, float4((current - eye) + virtualOffset, 0.0f));
+  const bool backgroundReflection = !transmission && endpoint.key <= kWaterCloudEndpoint;
+  float3 anchor = current - eye;
+  if (backgroundReflection && distant)
+    anchor = reflect(endpoint.previousTarget, interfaceNormal);
+  else if (hasReceiverPlane || backgroundReflection)
+    anchor += reflect(endpoint.previousTarget - current, interfaceNormal);
+  const float4 clip = mul(cb.camera.prevWorldToProjectionJittered, float4(anchor, 0.0f));
   if (clip.w <= 0.0f)
   {
     return WaterOpticalHistory::PreviousProjection;

@@ -34,6 +34,16 @@ void coverage(uint i : SV_DispatchThreadID)
 
 [shader("compute")]
 [numthreads(1,1,1)]
+void cloudDepth(uint i : SV_DispatchThreadID)
+{
+  const float4 sample = inputs[i];
+  const bool4 covered = (uint(sample.z) & uint4(1, 2, 4, 8)) != 0;
+  output[2*i] = float4(waterCloudDepthInFootprint(covered, float4(400, 900, 3200, 6100),
+    sample.x, sample.y) ? 1.0f : 0.0f, 0, 0, 0);
+}
+
+[shader("compute")]
+[numthreads(1,1,1)]
 void optical(uint i : SV_DispatchThreadID)
 {
   const uint p = i * 8;

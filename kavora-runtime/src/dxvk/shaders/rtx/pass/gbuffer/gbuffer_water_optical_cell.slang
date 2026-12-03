@@ -28,6 +28,12 @@ public bool waterReceiverOwnsFootprint(float2 f, bool4 visible, bool4 dominant)
   return dot(covered, float4(dominant)) > 0.5f * dot(covered, float4(1.0f));
 }
 
+[ForceInline]
+public bool waterCloudDepthInFootprint(bool4 covered, float4 depths, float target, float tolerance)
+{
+  return any(covered & (depths <= target + tolerance)) && any(covered & (depths >= target - tolerance));
+}
+
 public struct WaterCellRoots
 {
   public float2 first, second;
