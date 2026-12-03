@@ -617,6 +617,16 @@ namespace dxvk {
     }
   }
 
+  bool Resources::canUseOpticalIndirect(const SceneManager& sceneManager) const {
+    const VkDeviceSize bytes = VkDeviceSize(m_compactedStorageExtent.width) * m_compactedStorageExtent.height *
+      OPTICAL_INDIRECT_SEED_WORDS * sizeof(uint32_t);
+    return bytes > 0 && bytes <= device()->properties().core.properties.limits.maxStorageBufferRange &&
+      device()->getCommon()->metaRayReconstruction().useRayReconstruction() &&
+      !RtxOptions::useDenoiserReferenceMode() && RtxOptions::enablePSRR() && RtxOptions::enablePSTR() &&
+      RtxOptions::enableDirectLighting() && RtxOptions::enableSecondaryBounces() && RtxOptions::pathMaxBounces() > 0 &&
+      sceneManager.hasSimulatedWater();
+  }
+
   void Resources::onFrameBegin(
     Rc<DxvkContext> ctx,
     RtxTextureManager& textureManager,
@@ -672,23 +682,39 @@ namespace dxvk {
       opticalDirectMaterial = createImageResource(ctx, "optical direct material", compactedExtent, VK_FORMAT_R32G32B32A32_UINT);
     }
 
-    auto& opticalCoordinates = m_raytracingOutput.m_opticalDirectCoordinates;
-    const bool traceDisplacementShadows = opticalDirectMaterial.isValid() && sceneManager.getActivePOMCount() > 0 &&
-      RtxOptions::Displacement::mode() != DisplacementMode::Off && RtxOptions::Displacement::enableDirectLighting();
-    if (traceDisplacementShadows) {
-      const VkDeviceSize bytes = VkDeviceSize(compactedExtent.width) * compactedExtent.height *
-        GBUFFER_OPTICAL_DIRECT_COORDINATE_WORDS * sizeof(uint32_t);
-      if (opticalCoordinates == nullptr || opticalCoordinates->info().size != bytes) {
+    const bool opticalIndirect = ctx->getCommonObjects()->metaNeuralRadianceCache().isOpticalIndirectReady();
+    const auto updateOpticalBuffer = [&](Rc<DxvkBuffer>& buffer, bool enabled, uint32_t words, const char* name) {
+      if (!enabled) {
+        buffer = nullptr;
+        return;
+      }
+
+      const VkDeviceSize bytes = VkDeviceSize(compactedExtent.width) * compactedExtent.height * words * sizeof(uint32_t);
+      if (buffer == nullptr || buffer->info().size != bytes) {
         DxvkBufferCreateInfo info = {};
         info.size = bytes;
         info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
         info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        opticalCoordinates = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-          DxvkMemoryStats::Category::RTXBuffer, "optical direct displacement coordinates");
+        buffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, name);
+      }
+    };
+
+    const bool needsOpticalCoordinates = opticalDirectMaterial.isValid() && sceneManager.getActivePOMCount() > 0 &&
+      RtxOptions::Displacement::mode() != DisplacementMode::Off &&
+      (RtxOptions::Displacement::enableDirectLighting() || (opticalIndirect && RtxOptions::Displacement::enableIndirectLighting()));
+    updateOpticalBuffer(m_raytracingOutput.m_opticalDirectCoordinates, needsOpticalCoordinates,
+      GBUFFER_OPTICAL_DIRECT_COORDINATE_WORDS, "optical direct displacement coordinates");
+    updateOpticalBuffer(m_raytracingOutput.m_opticalIndirectSeed, opticalIndirect, OPTICAL_INDIRECT_SEED_WORDS,
+      "optical indirect path seed");
+
+    auto& opticalIndirectRadiance = m_raytracingOutput.m_opticalIndirectRadiance;
+    if (opticalIndirect) {
+      if (!opticalIndirectRadiance.isValid() || opticalIndirectRadiance.image->info().extent != compactedExtent) {
+        opticalIndirectRadiance = createImageResource(ctx, "optical indirect radiance", compactedExtent, VK_FORMAT_R16G16B16A16_SFLOAT);
       }
     } else {
-      opticalCoordinates = nullptr;
+      opticalIndirectRadiance.reset();
     }
 
     // A resource with no alias host is kept across frames; constructing it allocates and clears a new image.

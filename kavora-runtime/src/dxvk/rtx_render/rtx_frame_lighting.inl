@@ -100,6 +100,9 @@ namespace dxvk {
       if (rtOutput.m_opticalDirectMaterial.isValid()) {
         ctx.takeScreenshot("opticalDirectMaterial", rtOutput.m_opticalDirectMaterial.image);
       }
+      if (rtOutput.m_opticalIndirectRadiance.isValid()) {
+        ctx.takeScreenshot("opticalIndirectRadiance", rtOutput.m_opticalIndirectRadiance.image);
+      }
       ctx.takeScreenshot("sharedFlags", rtOutput.m_sharedFlags.image);
       if (!rtOutput.m_sharedFlagsDense.empty()) {
         ctx.takeScreenshot("sharedFlagsDense", rtOutput.m_sharedFlagsDense.image(Resources::AccessType::Read));

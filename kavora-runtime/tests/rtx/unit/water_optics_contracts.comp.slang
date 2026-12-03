@@ -12,9 +12,20 @@ import "rtx/concept/surface_material/translucent_interface_optics.slang";
 import "rtx/concept/surface_material/translucent_psr.slang";
 import "rtx/concept/surface_material/water_surface.slang";
 import "rtx/pass/gbuffer/gbuffer_motion.slang";
+import "rtx/pass/integrate/optical_indirect_seed.slang";
 import "rtx/utility/quaternion.slang";
 
 RWStructuredBuffer<float4> results;
+
+[shader("compute")]
+[numthreads(4, 1, 1)]
+void opticalHitDistance(uint index : SV_DispatchThreadID)
+{
+  const float distances[4] = { 0.0f, 0.125f, 1.0f, 1000.0f };
+  const float diffuse = float(float16_t(encodeOpticalHitDistance(distances[index], true)));
+  const float specular = float(float16_t(encodeOpticalHitDistance(distances[index], false)));
+  results[index] = float4(abs(diffuse), abs(specular), opticalHitIsDiffuse(diffuse), opticalHitIsDiffuse(specular));
+}
 
 [shader("compute")]
 [numthreads(4, 1, 1)]

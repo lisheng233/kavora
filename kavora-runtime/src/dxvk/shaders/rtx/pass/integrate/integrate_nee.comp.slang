@@ -257,9 +257,9 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
           cell.insertSlotTask(prefixTask, diffuseLight + specularLight, false);
         }
 
-        // On paired paths this contribution still belongs to the selected indirect estimate.
-        // Cache feedback and NRC training use the physical radiance of the endpoint.
-        const float cameraWeight = geometryFlags.pairedOpticalDirect
+        // Only a sampled receiver needs the inverse selection probability. A traced
+        // pair has a full indirect estimate at each endpoint, including this NEE sample.
+        const float cameraWeight = geometryFlags.pairedOpticalDirect && !cb.enableOpticalIndirect
           ? rcp(SharedIntegrationSurfacePdf[compactedCoordinate]) : 1.0f;
         indirectDiffuseOutput.xyz += diffuseLight * cameraWeight;
         indirectSpecularOutput.xyz += specularLight * cameraWeight;

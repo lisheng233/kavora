@@ -487,17 +487,26 @@ void geometryPSRResolverVertex(
         OpticalDirectMaterial direct = { OpticalDirectMaterialData[slot] };
         if (!geometryPSRResolverState.selectedIntegrationSurface)
         {
-          const bool usesPom = cb.pomEnableDirectLighting && geometryPSRResolverState.pomOpaqueSurfaceEncountered;
+          const bool usesPom = geometryPSRResolverState.pomOpaqueSurfaceEncountered &&
+            (cb.pomEnableDirectLighting || (cb.enableOpticalIndirect && cb.pomEnableIndirectLighting));
           const uint8_t objectMask = primaryRayMaskToObjectMask(geometryPSRResolverState.rayMask, false);
           direct.setOther(gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(material).data0, material, objectMask, usesPom);
+          const uint slotIndex = linearStorageIndex(slot, cb.camera.resolution.x, cb.sparseRenderingArgs);
           if (usesPom)
           {
             static_assert(sizeof(OpticalDirectCoordinates) == GBUFFER_OPTICAL_DIRECT_COORDINATE_WORDS * sizeof(uint),
               "Optical direct coordinates must match the host allocation stride");
-            const uint slotIndex = linearStorageIndex(slot, cb.camera.resolution.x, cb.sparseRenderingArgs);
             OpticalDirectCoordinatesData[slotIndex] = OpticalDirectCoordinates.create(interaction.surfaceIndex,
               surfaceInteraction.textureCoordinates, surfaceInteraction.textureCoordinateBounds);
           }
+#if ENABLE_NRC
+          if (cb.enableOpticalIndirect)
+          {
+            storeOpticalIndirectReceiver(geometryPSRResolverState.pixelCoordinate, slot, slotIndex,
+              geometryPSRResolverState.mediumState, geometryPSRResolverState.accumulatedHitDistance,
+              surfaceInteraction.position, -ray.direction, material);
+          }
+#endif
         }
         direct.setReceiver(geometryPSRResolverState.isTransmissionPSR, surfaceInteraction.shadowTerminatorOffset);
         OpticalDirectMaterialData[slot] = direct.words;

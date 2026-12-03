@@ -101,6 +101,7 @@ namespace dxvk {
         RW_TEXTURE2D(INTEGRATE_DIRECT_BINDING_INDIRECT_THROUGHPUT_CONE_RADIUS_OUTPUT)
         RW_TEXTURE2D(INTEGRATE_DIRECT_BINDING_INDIRECT_FIRST_HIT_PERCEPTUAL_ROUGHNESS_OUTPUT)
         RW_TEXTURE2D(INTEGRATE_DIRECT_BINDING_INDIRECT_FIRST_SAMPLED_LOBE_DATA_OUTPUT)
+        RW_STRUCTURED_BUFFER(INTEGRATE_DIRECT_BINDING_OPTICAL_INDIRECT_SEED_OUTPUT)
       END_PARAMETER()
     };
   }
@@ -203,6 +204,7 @@ namespace dxvk {
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_INDIRECT_RAY_ORIGIN_DIRECTION_OUTPUT, resources.get<&RaytracingFrame::m_indirectRayOriginDirection>().view(Resources::AccessType::Write), nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_INDIRECT_THROUGHPUT_CONE_RADIUS_OUTPUT, resources.get<&RaytracingFrame::m_indirectThroughputConeRadius>().view(Resources::AccessType::Write), nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_INDIRECT_FIRST_HIT_PERCEPTUAL_ROUGHNESS_OUTPUT, resources.get<&RaytracingFrame::m_indirectFirstHitPerceptualRoughness>().view(Resources::AccessType::Write), nullptr);
+    ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_OPTICAL_INDIRECT_SEED_OUTPUT, optionalBufferSlice(resources.get<&RaytracingFrame::m_opticalIndirectSeed>()));
 
     // Aliased resources
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SECONDARY_POSITION_ERROR_INPUT, resources.get<&RaytracingFrame::m_secondaryPositionError>().view(Resources::AccessType::Read), nullptr);

@@ -192,7 +192,7 @@ void integratePathVertex(
       !pathState.continueResolving) {
     const OpaqueSurfaceMaterial material = opaqueSurfaceMaterialCreate(surfaceMaterials[surface.surfaceMaterialIndex]);
     const float coverage = saturate(opaqueSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction).opacity);
-    RNG cameraRng = createRNGStream(pathState.pixelCoordinate, cb.frameIdx, RNGStream::IndirectLighting,
+    RNG cameraRng = createRNGStream(pathState.pixelCoordinate, cb.frameIdx, pathState.indirectRngStream(),
       pathState.calculateRNGOffset(13));
     const bool throughCamera = coverage >= 1.0f || getNextSampleBlueNoise(cameraRng) < coverage;
     const bool emissive = material.emissiveIntensity > 0.0h;
@@ -316,7 +316,7 @@ void integratePathVertex(
 #endif // SURFACE_MATERIAL_RESOLVE_TYPE_RAY_PORTAL
 
     // Construct RNG
-    RNG randomState = createRNGStream(pathState.pixelCoordinate, cb.frameIdx, RNGStream::IndirectLighting,
+    RNG randomState = createRNGStream(pathState.pixelCoordinate, cb.frameIdx, pathState.indirectRngStream(),
       pathState.calculateRNGOffset(kRNGOffsetSampleClosestHitShader));
 
     // Held in half precision across the light sampling. sampleDirection clamps it below float16Max.
@@ -410,7 +410,8 @@ void integratePathVertex(
       RAB_RandomSamplerState rtxdiRNG;
       if (NEE_CACHE_ENABLE && cb.neeCacheArgs.enable)
       {
-        rtxdiRNG = RAB_InitRandomSampler(pathState.pixelCoordinate, cb.frameIdx, pathState.bounceIteration);
+        rtxdiRNG = RAB_InitRandomSampler(pathState.pixelCoordinate, cb.frameIdx,
+          uint(pathState.bounceIteration) + kCompanionNeeCacheSamplerOffset * uint(pathState.isOpticalCompanion));
         uint jitter = sampleUniformIntRng(rtxdiRNG);
         pathState.neeCacheCellOffset = NEECache.pointToOffset(surfaceInteraction.position, surfaceInteraction.geometryNormal, jitter);
       }

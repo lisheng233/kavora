@@ -46,6 +46,8 @@ static const float kThroughputClampedDivisionMaximum = 65000.0f;
 // Integrate NEE and the first BSDF segment must address the same cache cell.
 static const uint kFirstBounceNeeCacheSamplerIndex = 7;
 static const uint kFirstBounceNeeCacheMisBit = 1u << 31;
+static const uint kCompanionFirstBounceNeeCacheSamplerIndex = 32;
+static const uint kCompanionNeeCacheSamplerOffset = 16;
 
 #define NEE_CACHE_STATE_DISABLED 0
 #define NEE_CACHE_STATE_LAST_ENABLED 1
@@ -85,7 +87,7 @@ struct PathState : IBasePayloadState
   uint _packedBytes; // [0-7]: flags
                      //   continueResolving(bool:1b)
                      //   continuePath(bool:1b)
-                     //   unused(1b)
+                     //   isOpticalCompanion(bool:1b)
                      //   decalEncountered(bool:1b)
                      //   firstBounceUsesNeeCache(bool:1b)
                      //   unused(1b)
@@ -157,12 +159,16 @@ struct PathState : IBasePayloadState
   // Note: valid for isNrcQuery == true
   property uint queryBufferIndex
   {
-#if NRC_MAX_REQUIRED_BITS_IN_PATH_STATE_QUERY_BUFFER_INDEX == 26    
-    get { return nrcData1 & NRC_QUERY_BUFFER_INDEX_MASK; }
+#if NRC_MAX_REQUIRED_BITS_IN_PATH_STATE_QUERY_BUFFER_INDEX <= 30
+    get
+    {
+      const uint index = nrcData1 & NRC_QUERY_BUFFER_INDEX_MASK;
+      return index == NRC_QUERY_BUFFER_INDEX_MASK ? 0xFFFFFFFFu : index;
+    }
     set { nrcData1 = (nrcData1 & ~NRC_QUERY_BUFFER_INDEX_MASK) | (newValue & NRC_QUERY_BUFFER_INDEX_MASK); }
 #else
-    Validate  bit utilization in nrcData1 and update the bit target in the if check
-#endif    
+#error NRC query buffer index overlaps the path flags
+#endif
   }
 
   property bool writeFinalPathInfo
@@ -409,6 +415,12 @@ struct PathState : IBasePayloadState
       set { _packedBytes = packedFlagAssign(_packedBytes, 1u << 4, newValue); }
   }
 
+  property bool isOpticalCompanion
+  {
+    get { return packedFlagGet(_packedBytes, 1u << 2); }
+    set { _packedBytes = packedFlagAssign(_packedBytes, 1u << 2, newValue); }
+  }
+
   property bool enableNeeCacheAfterFirstBounce
   {
       get { return packedFlagGet(_packedBytes, 1u << 6); }
@@ -462,6 +474,11 @@ struct PathState : IBasePayloadState
     return bounceIteration * kApproxRNGSamplesPerBounce + sampleOffset;
   }
 
+  RNGStream indirectRngStream()
+  {
+    return isOpticalCompanion ? RNGStream::OpticalIndirectLighting : RNGStream::IndirectLighting;
+  }
+
   static uint calculateRNGOffsetOnFirstBounce(uint sampleOffset) 
   {
     return sampleOffset;
@@ -507,7 +524,7 @@ struct PathState : IBasePayloadState
   // first bounce as past that all particles and similar things will be skipped anyways.
   bool getSeparateUnorderedApproximationsActive()
   {
-    RNG rng = createRNGStream(pixelCoordinate, cb.frameIdx, RNGStream::IndirectLighting, 101);
+    RNG rng = createRNGStream(pixelCoordinate, cb.frameIdx, indirectRngStream(), 101);
     return cb.enableSeparateUnorderedApproximations &&
            cb.enableUnorderedResolveInIndirectRays &&
            bounceIteration <= 1 && 

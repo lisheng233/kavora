@@ -62,7 +62,8 @@ void integrateIndirectPath(
   vec3 throughput, float rayConeRadius, float firstHitPerceptualRoughness,
   float firstSampledSolidAnglePdf,
   bool firstSampledLobeIsOpacityTransmission,
-  float gbufferSurfaceHitDistance, bool isCacheUpdate)
+  float gbufferSurfaceHitDistance, bool isCacheUpdate,
+  bool companion, uint companionNeeCell, u16vec2 companionNrcReceiverData)
 {
   // Initialize Path State
   // Note: Not technically live state as this is only passed into the resolve call and reconstructed from its output.
@@ -77,7 +78,9 @@ void integrateIndirectPath(
   pathState.mediumState = mediumState;
   pathState.throughput = throughput;
   pathState.accumulatedHitDistance = gbufferSurfaceHitDistance;
-  const uint2 firstBounceNeeData = NeeCacheThreadTask[compactedCoordinate];
+  pathState.isOpticalCompanion = companion;
+  // The companion discovers emitters but has no competing emissive NEE sample at the receiver.
+  const uint2 firstBounceNeeData = companion ? uint2(companionNeeCell << 16, 0u) : NeeCacheThreadTask[compactedCoordinate];
   pathState.solidAnglePdf = uint16BitsToHalf(uint16_t(firstBounceNeeData.x));
   pathState.neeCacheCellOffset = uint16_t((firstBounceNeeData.x & ~kFirstBounceNeeCacheMisBit) >> 16);
   pathState.firstBounceUsesNeeCache = (firstBounceNeeData.x & kFirstBounceNeeCacheMisBit) != 0;
@@ -97,7 +100,7 @@ void integrateIndirectPath(
 #endif
 
   initNrc(pathState, compactedCoordinate, isCacheUpdate, geometryFlags, firstSampledSolidAnglePdf,
-    firstSampledLobeIsOpacityTransmission);
+    firstSampledLobeIsOpacityTransmission, companionNrcReceiverData);
 
   // Note: Initialize the continue path flag based on if an indirect ray should actually be cast, e.g. if the PDF
   // and throughput are non-zero (as these being 0 indicates often that the sampled ray direction is invalid and should
@@ -110,8 +113,8 @@ void integrateIndirectPath(
   pathState.continuePath &= any(pathState.throughput > 0.0f);
 
 #ifdef OPAQUE_MATERIAL_USE_POM
-  // Read the selected receiver's material and texture coordinates.
-  if (pathState.continuePath && cb.pomEnableIndirectLighting && geometryFlags.pomOpaqueSurfaceEncountered)
+  // Direct already applied the companion's displacement before releasing its GBuffer storage.
+  if (!companion && pathState.continuePath && cb.pomEnableIndirectLighting && geometryFlags.pomOpaqueSurfaceEncountered)
   {
     uint selectedSurfaceIndex = uint(SharedSurfaceIndex[compactedCoordinate]);
 
@@ -191,7 +194,7 @@ void integrateIndirectPath(
     const uint8_t interactions = resolveRay<PathState, IndirectPathTextures, IndirectRayResolve, false, false>(
       rayToRayDesc(secondaryRay), secondaryRay.coneRadius, secondaryRay.spreadAngle, {},
       RAY_FLAG_FORCE_OPAQUE, indirectSbtOffset, cb.secondaryRayMaxInteractions, indirectPathTextures, pathState);
-    if (TRUE_OR_CHECK_WHEN_NRC_ENABLED(pathState.isNrcQuery))
+    if (!companion && TRUE_OR_CHECK_WHEN_NRC_ENABLED(pathState.isNrcQuery))
     {
       recordResolveInteractions(pathState.pixelCoordinate, interactions,
         DEBUG_VIEW_SECONDARY_RAY_INTERACTIONS, DEBUG_VIEW_SECONDARY_RAY_AND_UNORDERED_INTERACTIONS);
@@ -200,8 +203,10 @@ void integrateIndirectPath(
 
   if (TRUE_OR_CHECK_WHEN_NRC_ENABLED(pathState.isNrcQuery))
   {
-    // Re-load geometry flags from the resource so that they're not carried around as live state during a ray path integration
-    geometryFlags = geometryFlagsReadFromGBuffer(ivec2(compactedCoordinate), SharedFlags);
+    if (!companion)
+    {
+      geometryFlags = geometryFlagsReadFromGBuffer(ivec2(compactedCoordinate), SharedFlags);
+    }
 
     vec4 indirectOutData = vec4(pathState.radiance, pathState.firstBounceHitDistance);
 
@@ -212,16 +217,23 @@ void integrateIndirectPath(
       indirectOutData = sanitizeRadianceHitDistance(indirectOutData.xyz, indirectOutData.w);
     }
 
-    // Store the integrated ray path radiance and hit distance
-    indirectPathTextures.IndirectRadianceHitDistance[compactedCoordinate] = indirectOutData;
+    if (companion)
+    {
+      indirectOutData.w = encodeOpticalHitDistance(indirectOutData.w, geometryFlags.firstSampledLobeUsesDiffuseSignal);
+      OpticalIndirectRadianceHitDistance[compactedCoordinate] = indirectOutData;
+    }
+    else
+    {
+      indirectPathTextures.IndirectRadianceHitDistance[compactedCoordinate] = indirectOutData;
+    }
   }
 
   writeToNrcOutputsAfterIntegration(pathState);
 
-  integratorIndirectPathOutputDebugView(
-    indirectPathTextures,
-    pathState,
-    geometryFlags);
+  if (!companion)
+  {
+    integratorIndirectPathOutputDebugView(indirectPathTextures, pathState, geometryFlags);
+  }
 }
 
 void integratorIndirectPathOutputDebugView(

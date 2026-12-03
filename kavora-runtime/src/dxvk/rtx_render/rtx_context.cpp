@@ -1198,6 +1198,7 @@ namespace dxvk {
     constants.allowNrcTraining = NeuralRadianceCache::NrcOptions::trainCache();
     const auto sceneOrigin = getSceneManager().getSceneOrigin();
     nrc.setRaytraceArgs(constants, sceneOrigin);
+    constants.enableOpticalIndirect = rtOutput.m_opticalIndirectRadiance.isValid();
 
     const auto previousSceneOrigin = getSceneManager().getPreviousSceneOrigin();
     const bool originChanged = previousSceneOrigin.x != sceneOrigin.x || previousSceneOrigin.y != sceneOrigin.y;

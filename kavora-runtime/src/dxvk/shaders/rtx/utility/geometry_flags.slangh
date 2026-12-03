@@ -105,7 +105,7 @@ struct GeometryFlags
   }
 
   // Direct integration replaces bit 15 for every active compacted slot.
-  // A pair has physical direct light in both buffers while indirect still owns one selected endpoint.
+  // Both receivers have direct light. With two NRC query slots they also have independent indirect estimates.
   property bool pairedOpticalDirect
   {
     get { return (_encodedFlags & (1 << 15)) != 0; }

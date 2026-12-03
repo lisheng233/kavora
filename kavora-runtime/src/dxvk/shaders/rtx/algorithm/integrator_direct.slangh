@@ -317,10 +317,12 @@ void sampleIndirectRayForFirstBounce(
   out uint8_t firstRayPathSampledLobe,
   out float firstSampledLobePdf,
   out float firstSampledSolidAnglePdf,
-  out bool firstSampledLobeIsSpecular)
+  out bool firstSampledLobeIsSpecular,
+  bool companion)
 {
   // Construct RNG as it is not carried in the path state
-  RNG randomState = createRNGStream(pixelCoordinate, cb.frameIdx, RNGStream::IndirectLighting,
+  RNG randomState = createRNGStream(pixelCoordinate, cb.frameIdx,
+    companion ? RNGStream::OpticalIndirectLighting : RNGStream::IndirectLighting,
     PathState::calculateRNGOffsetOnFirstBounce(kRNGOffsetSampleFirstBounceDirection));
 
   // Note: Set the perceptual roughness only in the case of a material actually having roughness 
@@ -380,11 +382,24 @@ void sampleAndStoreIndirectRayPathSample(
   MinimalSurfaceInteraction primarySurfaceInteraction,
   uint packedGeometryTBN,
   PolymorphicSurfaceMaterialInteraction primaryPolymorphicSurfaceMaterialInteraction,
-  inout GeometryFlags geometryFlags)
+  inout GeometryFlags geometryFlags,
+  bool companion,
+  uint slotIndex,
+  OpticalDirectCoordinates companionCoordinates)
 {
   const uint8_t materialType = polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction);
-  uint mediumState = materialType == surfaceMaterialTypeTranslucent || geometryFlags.insideMedium
-    ? SharedMediumState[compactedCoordinate] : SURFACE_INDEX_INVALID;
+  OpticalIndirectSeed companionSeed = {};
+  uint mediumState;
+  if (companion)
+  {
+    companionSeed = OpticalIndirectSeedData[slotIndex];
+    mediumState = companionSeed.mediumState;
+  }
+  else
+  {
+    mediumState = materialType == surfaceMaterialTypeTranslucent || geometryFlags.insideMedium
+      ? SharedMediumState[compactedCoordinate] : SURFACE_INDEX_INVALID;
+  }
 
   bool mediumChanged;
   Ray sampledRay;
@@ -402,7 +417,67 @@ void sampleAndStoreIndirectRayPathSample(
                                   primaryPolymorphicSurfaceMaterialInteraction,
                                   mediumState,
                                   mediumChanged, sampledRay, throughput, perceptualRoughness, 
-                                  firstRayPathSampledLobe, firstSampledLobePdf, firstSampledSolidAnglePdf, firstSampledLobeIsSpecular);
+                                  firstRayPathSampledLobe, firstSampledLobePdf, firstSampledSolidAnglePdf, firstSampledLobeIsSpecular, companion);
+
+  const uint packedDirection = float2x32ToSnorm2x16(sphereDirectionToSignedOctahedral(sampledRay.direction));
+  const bool firstSampledLobeIsOpacityTransmission = materialType == surfaceMaterialTypeOpaque &&
+    firstRayPathSampledLobe == opaqueLobeTypeOpacityTransmission;
+  const bool firstSampledLobeUsesDiffuseSignal = materialType == surfaceMaterialTypeOpaque &&
+    (firstRayPathSampledLobe == opaqueLobeTypeDiffuseReflection || firstRayPathSampledLobe == opaqueLobeTypeDiffuseTransmission);
+
+  // Resolve each receiver's NEE cell before its GBuffer storage is reused. Both paths can discover emitters.
+  const bool neeCacheEnabled = cb.neeCacheArgs.enable && cb.neeCacheArgs.enableOnFirstBounce;
+  uint neeCell = 0;
+  if (neeCacheEnabled && firstSampledSolidAnglePdf > 0.0f && any(throughput > 0.0f))
+  {
+    RAB_RandomSamplerState rng = RAB_InitRandomSampler(pixelCoordinate, cb.frameIdx,
+      companion ? kCompanionFirstBounceNeeCacheSamplerIndex : kFirstBounceNeeCacheSamplerIndex);
+    neeCell = uint(NEECache.pointToOffset(primarySurfaceInteraction.position, primarySurfaceInteraction.geometryNormal,
+      sampleUniformIntRng(rng)));
+  }
+
+  if (companion)
+  {
+    // Apply displacement while the companion's own surface and atlas coordinates are available.
+#ifdef OPAQUE_MATERIAL_USE_POM
+    if (cb.pomEnableIndirectLighting && geometryFlags.pomOpaqueSurfaceEncountered &&
+        companionCoordinates.surfaceIndex != SURFACE_INDEX_INVALID &&
+        firstSampledSolidAnglePdf > 0.0f && any(throughput > 0.0f))
+    {
+      const Surface displacedSurface = surfaces[companionCoordinates.surfaceIndex];
+      const MemoryPolymorphicSurfaceMaterial displacedMaterial = surfaceMaterials[displacedSurface.surfaceMaterialIndex];
+      if (displacedMaterial.hasValidDisplacement())
+      {
+        minimalSurfaceInteractionRestoreTangents(primarySurfaceInteraction, packedGeometryTBN);
+        const vec3 direction = f16vec3(signedOctahedralToSphereDirection(snorm2x16ToFloat2x32(packedDirection)));
+        const float pomThroughput = opaqueSurfaceMaterialInteractionCalcHeightThroughput(
+          primarySurfaceInteraction, direction, opaqueSurfaceMaterialCreate(displacedMaterial), companionCoordinates.textureCoordinates());
+        throughput = clampedMaximumPositiveMultiply(throughput, vec3(pomThroughput), kThroughputClampedDivisionMaximum);
+        if (!any(throughput > 0.001f))
+        {
+          throughput = vec3(0.0f);
+        }
+      }
+    }
+#endif
+
+    geometryFlags.insideMedium = mediumState != SURFACE_INDEX_INVALID;
+    geometryFlags.firstSampledLobeIsSpecular = firstSampledLobeIsSpecular;
+    geometryFlags.firstSampledLobeUsesDiffuseSignal = firstSampledLobeUsesDiffuseSignal;
+    companionSeed.originX = sampledRay.origin.x;
+    companionSeed.originY = sampledRay.origin.y;
+    companionSeed.originZ = sampledRay.origin.z;
+    companionSeed.packedDirection = packedDirection;
+    companionSeed.packedThroughputXY = packFloat2x16(throughput.xy);
+    companionSeed.packedThroughputZCone = packFloat2x16(vec2(throughput.z, sampledRay.coneRadius));
+    companionSeed.mediumState = mediumState;
+    companionSeed.packedFlagsRoughness = (uint(geometryFlags._encodedFlags) << 16) | f32tof16(perceptualRoughness);
+    companionSeed.packedPdfNrcSpread = (companionSeed.packedPdfNrcSpread & 0xffff0000u) |
+      f32tof16(firstSampledSolidAnglePdf) | (uint(firstSampledLobeIsOpacityTransmission) << 15);
+    companionSeed.packedCellNrcFlags = (neeCell << 16) | (companionSeed.packedCellNrcFlags & 0xffffu);
+    OpticalIndirectSeedData[slotIndex] = companionSeed;
+    return;
+  }
 
   // Serialize out the Medium Material Index if it changed
   if (mediumChanged)
@@ -411,9 +486,7 @@ void sampleAndStoreIndirectRayPathSample(
   }
 
   // Output the sampled lobe information for the Indirect integration pass
-  aliasedData0.IndirectRayOriginDirection[compactedCoordinate] = vec4(
-    sampledRay.origin,
-    uintBitsToFloat(float2x32ToSnorm2x16(sphereDirectionToSignedOctahedral(sampledRay.direction))));
+  aliasedData0.IndirectRayOriginDirection[compactedCoordinate] = vec4(sampledRay.origin, uintBitsToFloat(packedDirection));
   IndirectThroughputConeRadius[compactedCoordinate] = vec4(throughput, sampledRay.coneRadius);
   aliasedData1.IndirectFirstHitPerceptualRoughness[compactedCoordinate] = perceptualRoughness;
 
@@ -421,9 +494,7 @@ void sampleAndStoreIndirectRayPathSample(
   indirectSampleData.firstSampledLobeIsSpecular = firstSampledLobeIsSpecular;
   indirectSampleData.firstSampledLobePdf = firstSampledLobePdf;
   indirectSampleData.firstSampledSolidAnglePdf = firstSampledSolidAnglePdf;
-  indirectSampleData.firstSampledLobeIsOpacityTransmission =
-    polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque &&
-    firstRayPathSampledLobe == opaqueLobeTypeOpacityTransmission;
+  indirectSampleData.firstSampledLobeIsOpacityTransmission = firstSampledLobeIsOpacityTransmission;
   indirectSampleData.store(compactedCoordinate, aliasedData2.IndirectFirstSampledLobeData);
 
   float totalPdf = 0;
@@ -443,18 +514,9 @@ void sampleAndStoreIndirectRayPathSample(
       diffuseProposalPdf, firstSampledLobeIsSpecular);
   }
 
-  // Resolve the selected receiver's cell before its GBuffer storage is reused.
 #if NEE_CACHE_TOTAL_PROBE > 0x8000
   #error "The first-bounce NEE cache cell must fit in 15 bits"
 #endif
-  const bool neeCacheEnabled = cb.neeCacheArgs.enable && cb.neeCacheArgs.enableOnFirstBounce;
-  uint neeCell = 0;
-  if (neeCacheEnabled && firstSampledSolidAnglePdf > 0.0f && any(throughput > 0.0f))
-  {
-    RAB_RandomSamplerState rng = RAB_InitRandomSampler(pixelCoordinate, cb.frameIdx, kFirstBounceNeeCacheSamplerIndex);
-    neeCell = uint(NEECache.pointToOffset(primarySurfaceInteraction.position, primarySurfaceInteraction.geometryNormal,
-      sampleUniformIntRng(rng)));
-  }
 
   // First-bounce NEE samples only the primary opaque receiver. Secondary paths can still populate the cache.
   const bool usesNeeCache = neeCacheEnabled && geometryFlags.primarySelectedIntegrationSurface &&
@@ -464,9 +526,6 @@ void sampleAndStoreIndirectRayPathSample(
   NeeCacheThreadTask[compactedCoordinate] = uint2(packedNeeData, packedGeometryTBN);
 
   // Store the Geometry Flags with the new path information if it changed
-  const bool firstSampledLobeUsesDiffuseSignal =
-    polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque &&
-    (firstRayPathSampledLobe == opaqueLobeTypeDiffuseReflection || firstRayPathSampledLobe == opaqueLobeTypeDiffuseTransmission);
   const bool insideMedium = mediumChanged ? mediumState != SURFACE_INDEX_INVALID : geometryFlags.insideMedium;
   if (insideMedium != geometryFlags.insideMedium || firstSampledLobeIsSpecular != geometryFlags.firstSampledLobeIsSpecular ||
       firstSampledLobeUsesDiffuseSignal != geometryFlags.firstSampledLobeUsesDiffuseSignal)

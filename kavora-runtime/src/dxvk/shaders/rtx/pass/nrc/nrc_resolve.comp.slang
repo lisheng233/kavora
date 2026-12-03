@@ -72,6 +72,9 @@ RWTexture2D<vec4> PrimarySpecularRadianceHitDistance;
 layout(rgba16f, binding = NRC_RESOLVE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
 RWTexture2D<vec4> IndirectRadianceHitDistance;
 
+layout(rgba16f, binding = NRC_RESOLVE_BINDING_OPTICAL_INDIRECT_RADIANCE_INPUT_OUTPUT)
+RWTexture2D<vec4> OpticalIndirectRadiance;
+
 // Outputs
 
 layout(rgba32f, binding = NRC_RESOLVE_BINDING_DEBUG_VIEW_TEXTURE_OUTPUT)
@@ -100,13 +103,6 @@ void writeToDebugView(
     return;
   }
 
-  const uint samplesPerPixel = push.samplesPerPixel;
-
-  if (samplesPerPixel > 1)
-  {
-    // When more samples per pixel are used, we need to average their contribution.
-    color /= float(samplesPerPixel);
-  }
   vec4 outputValue = vec4(color, 0);
 
   switch (outputMode)
@@ -159,9 +155,22 @@ vec3 IndexToColor(uint x)
   return color;
 }
 
+vec3 loadQueryRadiance(uint pathIndex)
+{
+  const NrcQueryPathInfo path = NrcUnpackQueryPathInfo(QueryPathInfo[pathIndex]);
+  if (path.queryBufferIndex == Nrc::kInvalidQueryBufferIndex)
+  {
+    return vec3(0);
+  }
+
+  const vec3 radiance = path.prefixThroughput * NrcUnpackQueryRadiance(
+    cb.nrcArgs.nrcConstants, QueryRadiance[path.queryBufferIndex]);
+  return NrcIsNan(radiance) || NrcIsInf(radiance) ? vec3(0) : radiance;
+}
+
 // `compactedPixelIndex` addresses the query paths and is only meaningful for active pixels.
 // The modes that are reachable at inactive pixels are all training-pixel-backed.
-void debugResolve(uint2 pixelIndex, uint2 compactedPixelIndex, bool pixelIsActive)
+void debugResolve(uint2 pixelIndex, uint2 compactedPixelIndex, bool pixelIsActive, bool hasOpticalIndirect)
 {
   // Early out on out-of-frame pixels
   const uint2 frameDimensions = cb.camera.resolution;
@@ -200,52 +209,41 @@ void debugResolve(uint2 pixelIndex, uint2 compactedPixelIndex, bool pixelIsActiv
   const uint trainingPathIndex = NrcCalculateTrainingPathIndex(cb.nrcArgs.nrcConstants.trainingDimensions, trainingPixelIndex);
   NrcTrainingPathInfo trainingPath = NrcUnpackTrainingPathInfo(TrainingPathInfo[trainingPathIndex]);
 
-  // Resolve output color according to set NrcResolveMode
-
   vec3 outputColor = 0..xxx;
-  for (uint sampleIndex = 0; sampleIndex < samplesPerPixel; ++sampleIndex)
+  switch (push.resolveMode)
   {
-    // Load path info for this pixel
-    const NrcQueryPathInfo queryPath = NrcUnpackQueryPathInfo(QueryPathInfo[queryPathIndexBase + sampleIndex]);
-
-    switch (push.resolveMode)
+  case NrcResolveMode::AddQueryResultToOutput:
+  case NrcResolveMode::DirectCacheView:
+  case NrcResolveMode::ReplaceOutputWithQueryResult:
+    outputColor = loadQueryRadiance(queryPathIndexBase);
+    if (hasOpticalIndirect)
     {
-    case NrcResolveMode::AddQueryResultToOutput:
-    case NrcResolveMode::DirectCacheView:
-    case NrcResolveMode::ReplaceOutputWithQueryResult:
-      if (queryPath.queryBufferIndex != Nrc::kInvalidQueryBufferIndex)
-      {
-        outputColor += 
-          NrcUnpackQueryRadiance(cb.nrcArgs.nrcConstants, QueryRadiance[queryPath.queryBufferIndex]) 
-          * queryPath.prefixThroughput;
-      }
-      break;
-
-    case NrcResolveMode::TrainingBounceHeatMap:
-    case NrcResolveMode::TrainingBounceHeatMapSmoothed:
-      // Vertex count heat map
-      outputColor += HeatMap(float(trainingPath.packedData & nrcVertexCountMask) / 8.f);
-      break;
-
-    case NrcResolveMode::PrimaryVertexTrainingRadiance:
-    case NrcResolveMode::PrimaryVertexTrainingRadianceSmoothed:
-    case NrcResolveMode::SecondaryVertexTrainingRadiance:
-    case NrcResolveMode::SecondaryVertexTrainingRadianceSmoothed:
-      if (push.debugBuffersAreEnabled)
-      {
-        //  Radiance passed to training at the primary/secoundary vertex
-      outputColor += DebugTrainingPathInfo[trainingPathIndex].debugRadiance;
-      }
-      break;
-
-    case NrcResolveMode::QueryIndex:
-      outputColor += IndexToColor(queryPath.queryBufferIndex);
-      break;
-
-    case NrcResolveMode::TrainingQueryIndex:
-      outputColor += IndexToColor(trainingPath.queryBufferIndex);
-      break;
+      outputColor += loadQueryRadiance(queryPathIndexBase + 1);
     }
+    break;
+
+  case NrcResolveMode::TrainingBounceHeatMap:
+  case NrcResolveMode::TrainingBounceHeatMapSmoothed:
+    outputColor = HeatMap(float(trainingPath.packedData & nrcVertexCountMask) / 8.f);
+    break;
+
+  case NrcResolveMode::PrimaryVertexTrainingRadiance:
+  case NrcResolveMode::PrimaryVertexTrainingRadianceSmoothed:
+  case NrcResolveMode::SecondaryVertexTrainingRadiance:
+  case NrcResolveMode::SecondaryVertexTrainingRadianceSmoothed:
+    if (push.debugBuffersAreEnabled)
+    {
+      outputColor = DebugTrainingPathInfo[trainingPathIndex].debugRadiance;
+    }
+    break;
+
+  case NrcResolveMode::QueryIndex:
+    outputColor = IndexToColor(NrcUnpackQueryPathInfo(QueryPathInfo[queryPathIndexBase]).queryBufferIndex);
+    break;
+
+  case NrcResolveMode::TrainingQueryIndex:
+    outputColor = IndexToColor(trainingPath.queryBufferIndex);
+    break;
   }
 
   // Determine accumulation mode 
@@ -262,7 +260,6 @@ void debugResolve(uint2 pixelIndex, uint2 compactedPixelIndex, bool pixelIsActiv
   case NrcResolveMode::TrainingBounceHeatMapSmoothed:
   case NrcResolveMode::PrimaryVertexTrainingRadianceSmoothed:
   case NrcResolveMode::SecondaryVertexTrainingRadianceSmoothed:
-  {
     if (push.debugBuffersAreEnabled)
     {
       // We store smoothed color data in one of our debug buffers.
@@ -278,7 +275,6 @@ void debugResolve(uint2 pixelIndex, uint2 compactedPixelIndex, bool pixelIsActiv
       else
       {
         outputColor = previous;
-      }
       }
     }
     break;
@@ -369,20 +365,22 @@ void main(uint2 threadIndex: SV_DispatchThreadID)
       TileActiveCounts, threadIndex, cb.camera.resolution, cb.sparseRenderingArgs, compactedCoordinate);
   }
 
+  GeometryFlags geometryFlags = {};
+  if (pixelIsActive)
+  {
+    geometryFlags = geometryFlagsReadFromGBuffer(ivec2(compactedCoordinate), SharedFlags);
+  }
+  const bool hasOpticalIndirect = cb.enableOpticalIndirect && geometryFlags.pairedOpticalDirect;
+
   if (push.resolveMode != NrcResolveMode::AddQueryResultToOutput)
   {
-    debugResolve(pixelCoordinate, compactedCoordinate, pixelIsActive);
+    debugResolve(pixelCoordinate, compactedCoordinate, pixelIsActive, hasOpticalIndirect);
   }
 
   if (!pixelIsActive)
   {
     return;
   }
-    
-  const GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(ivec2(compactedCoordinate), SharedFlags);
-
-  const uint sampleIndex = 0;
-  const uint samplesPerPixel = push.samplesPerPixel;
 
   vec3 indirectRadiance = vec3(0);
 
@@ -391,26 +389,27 @@ void main(uint2 threadIndex: SV_DispatchThreadID)
     indirectRadiance = loadIndirectRadiance(compactedCoordinate, geometryFlags);
   }
 
-  // Resolve NRC radiance
+  // Both optical receivers share a compacted coordinate and have separate cache query slots.
+  const uint pathIndex = NrcCalculateQueryPathIndex(
+    cb.nrcArgs.nrcConstants.frameDimensions, compactedCoordinate, 0, push.samplesPerPixel);
   if (push.addNrcRadiance)
   {
-    // Query paths were registered at the compacted coordinate, so they are resolved there too.
-    // The index uses NRC's frame dimensions, which match the compacted storage under sparse rendering.
-    const uint pathIndex = NrcCalculateQueryPathIndex(
-      cb.nrcArgs.nrcConstants.frameDimensions, compactedCoordinate, sampleIndex, samplesPerPixel);
-    const NrcQueryPathInfo queryPathInfo = NrcUnpackQueryPathInfo(QueryPathInfo[pathIndex]);
-
-    if (queryPathInfo.queryBufferIndex != Nrc::kInvalidQueryBufferIndex)
-    {
-      const vec3 nrcRadiance = queryPathInfo.prefixThroughput * NrcUnpackQueryRadiance(
-        cb.nrcArgs.nrcConstants, QueryRadiance[queryPathInfo.queryBufferIndex]);
-
-      if (!NrcIsNan(nrcRadiance) && !NrcIsInf(nrcRadiance))
-      {
-        indirectRadiance += nrcRadiance;
-      }
-    }
+    indirectRadiance += loadQueryRadiance(pathIndex);
   }
 
   storeIndirectRadiance(pixelCoordinate, compactedCoordinate, geometryFlags, indirectRadiance);
+
+  if (hasOpticalIndirect)
+  {
+    vec4 companion = OpticalIndirectRadiance[compactedCoordinate];
+    if (!push.addPathtracedRadiance)
+    {
+      companion.xyz = vec3(0);
+    }
+    if (push.addNrcRadiance)
+    {
+      companion.xyz += loadQueryRadiance(pathIndex + 1);
+    }
+    OpticalIndirectRadiance[compactedCoordinate] = companion;
+  }
 }

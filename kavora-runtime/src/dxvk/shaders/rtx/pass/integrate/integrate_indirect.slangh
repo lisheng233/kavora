@@ -193,29 +193,6 @@ void integrate_indirect_pass(uvec2 threadIndex)
     return;
   }
 
-  // Read the medium material index
-
-  const uint mediumState = SharedMediumState[compactedCoordinate];
-
-  // Load state data carried over from the direct integration pass
-
-  const vec4 rayOriginDirection = RayOriginDirection[compactedCoordinate];
-  const vec4 throughputConeRadius = ThroughputConeRadius[compactedCoordinate];
-  IndirectSampleData indirectSampleData;
-  indirectSampleData.load(compactedCoordinate, FirstSampledLobeData);
-
-  const vec3 rayOrigin = rayOriginDirection.xyz;
-  const vec3 rayDirection = signedOctahedralToSphereDirection(snorm2x16ToFloat2x32(floatBitsToUint(rayOriginDirection.w)));
-  const vec3 throughput = throughputConeRadius.xyz;
-  const float coneRadius = throughputConeRadius.w;
-  const float firstHitPerceptualRoughness = FirstHitPerceptualRoughness[compactedCoordinate];
-  const float firstSampledSolidAnglePdf = indirectSampleData.firstSampledSolidAnglePdf;
-
-  const float gbufferSurfaceHitDistance = calculateSelectedIntegrationSurfaceHitDistance(
-    ivec2(compactedCoordinate), geometryFlags, PrimaryHitDistance, SecondaryHitDistance);
-
-  // Integrate the Indirect portion of the Path
-
   // Query threads resolve their pixel coordinate at its first use.
   // Training threads already hold theirs.
   if (!isCacheUpdate)
@@ -225,14 +202,64 @@ void integrate_indirect_pass(uvec2 threadIndex)
   }
 
   IndirectPathTextures indirectPathTextures;
-
   indirectPathTextures.IndirectRadianceHitDistance = IndirectRadianceHitDistance;
-  
-  integrateIndirectPath(
-    u16vec2(gbufferPixelCoordinate), u16vec2(compactedCoordinate), u16vec2(nrcPixelIndex),
-    INTEGRATE_INDIRECT_SBT_OFFSET_STANDARD, indirectPathTextures,
-    geometryFlags, mediumState, rayOrigin, rayDirection,
-    throughput, coneRadius, firstHitPerceptualRoughness,
-    firstSampledSolidAnglePdf, indirectSampleData.firstSampledLobeIsOpacityTransmission,
-    gbufferSurfaceHitDistance, isCacheUpdate);
+
+  // Training uses the selected receiver. Eligible camera pixels trace both receivers.
+  const uint pathCount = cb.enableOpticalIndirect && geometryFlags.pairedOpticalDirect && !isCacheUpdate ? 2u : 1u;
+  [loop]
+  for (uint pathIndex = 0; pathIndex < pathCount; ++pathIndex)
+  {
+    const bool companion = pathIndex != 0;
+    GeometryFlags endpoint = geometryFlags;
+    vec3 rayOrigin;
+    uint packedDirection;
+    vec4 throughputConeRadius;
+    float firstHitPerceptualRoughness;
+    uint mediumState;
+    float firstSampledSolidAnglePdf;
+    bool firstSampledLobeIsOpacityTransmission;
+    uint companionNeeCell = 0;
+    u16vec2 companionNrcReceiverData = {};
+    if (companion)
+    {
+      static_assert(sizeof(OpticalIndirectSeed) == OPTICAL_INDIRECT_SEED_WORDS * sizeof(uint),
+        "The companion seed must match the host allocation stride");
+      const uint slotIndex = linearStorageIndex(compactedCoordinate, cb.camera.resolution.x, cb.sparseRenderingArgs);
+      const OpticalIndirectSeed seed = OpticalIndirectSeedData[slotIndex];
+      rayOrigin = vec3(seed.originX, seed.originY, seed.originZ);
+      packedDirection = seed.packedDirection;
+      throughputConeRadius = vec4(unpackFloat2x16(seed.packedThroughputXY), unpackFloat2x16(seed.packedThroughputZCone));
+      endpoint._encodedFlags = uint16_t(seed.packedFlagsRoughness >> 16);
+      firstHitPerceptualRoughness = f16tof32(seed.packedFlagsRoughness & 0xffffu);
+      mediumState = seed.mediumState;
+      firstSampledSolidAnglePdf = f16tof32(seed.packedPdfNrcSpread & 0x7fffu);
+      firstSampledLobeIsOpacityTransmission = (seed.packedPdfNrcSpread & 0x8000u) != 0;
+      companionNeeCell = seed.packedCellNrcFlags >> 16;
+      companionNrcReceiverData = u16vec2(uint16_t(seed.packedPdfNrcSpread >> 16), uint16_t(seed.packedCellNrcFlags));
+    }
+    else
+    {
+      const vec4 rayOriginDirection = RayOriginDirection[compactedCoordinate];
+      rayOrigin = rayOriginDirection.xyz;
+      packedDirection = floatBitsToUint(rayOriginDirection.w);
+      throughputConeRadius = ThroughputConeRadius[compactedCoordinate];
+      firstHitPerceptualRoughness = FirstHitPerceptualRoughness[compactedCoordinate];
+      mediumState = SharedMediumState[compactedCoordinate];
+      IndirectSampleData indirectSampleData;
+      indirectSampleData.load(compactedCoordinate, FirstSampledLobeData);
+      firstSampledSolidAnglePdf = indirectSampleData.firstSampledSolidAnglePdf;
+      firstSampledLobeIsOpacityTransmission = indirectSampleData.firstSampledLobeIsOpacityTransmission;
+    }
+
+    const vec3 rayDirection = signedOctahedralToSphereDirection(snorm2x16ToFloat2x32(packedDirection));
+    const float gbufferSurfaceHitDistance = calculateSelectedIntegrationSurfaceHitDistance(
+      ivec2(compactedCoordinate), endpoint, PrimaryHitDistance, SecondaryHitDistance);
+    integrateIndirectPath(
+      u16vec2(gbufferPixelCoordinate), u16vec2(compactedCoordinate), u16vec2(nrcPixelIndex),
+      INTEGRATE_INDIRECT_SBT_OFFSET_STANDARD, indirectPathTextures,
+      endpoint, mediumState, rayOrigin, rayDirection,
+      throughputConeRadius.xyz, throughputConeRadius.w, firstHitPerceptualRoughness,
+      firstSampledSolidAnglePdf, firstSampledLobeIsOpacityTransmission,
+      gbufferSurfaceHitDistance, isCacheUpdate, companion, companionNeeCell, companionNrcReceiverData);
+  }
 }

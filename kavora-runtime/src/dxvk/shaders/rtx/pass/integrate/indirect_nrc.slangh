@@ -41,7 +41,7 @@ NrcProgressState updateNrcOnHit(
   nrcProgressState = Nrc::updateNrcOnHit(pathState.pixelCoordinate, pathState.nrcPixelIndex, pathState.isNrcUpdate,
     surfaceInteraction.position, polymorphicSurfaceMaterialInteraction, -pathState.direction,
     pathState.bounceIteration, pathState.segmentHitDistance, false, cb.nrcArgs,
-    pathState.throughput, pathState.radiance, pathState.nrcPathState);
+    pathState.throughput, pathState.radiance, pathState.nrcPathState, uint(pathState.isOpticalCompanion));
 
   // Update the total throughput when NRC resets it
   if (pathState.isNrcUpdate && all(pathState.throughput == 1.0f))
@@ -102,7 +102,8 @@ void initNrc(
   bool isNrcUpdate,
   GeometryFlags geometryFlags,
   float firstSampledSolidAnglePdf,
-  bool firstSampledLobeIsOpacityTransmission)
+  bool firstSampledLobeIsOpacityTransmission,
+  u16vec2 companionNrcReceiverData)
 {
 #if ENABLE_NRC
   pathState.isNrcUpdate = isNrcUpdate;
@@ -118,11 +119,22 @@ void initNrc(
   // Reload NRC path state
   NrcProgressState prevHitNrcProgressState;
 
-  // The GBuffer stored the path state at the NRC pixel index, which for a query path is its compacted slot.
+  // The GBuffer stores query state by compacted slot and training state by training cell.
   if (isNrcUpdate)
   {
     pathState.nrcPathState = Nrc::loadNrcPathState(pathState.nrcPixelIndex, /* isNrcQuery = */ false,
       prevHitNrcProgressState, NrcPathData0, NrcUpdatePathData1);
+  }
+  else if (pathState.isOpticalCompanion)
+  {
+    // The receiver was registered with the termination heuristic active. Cumulative spread is
+    // still zero there, so no query has been created yet.
+    Nrc::setNrcMode(false);
+    NrcPathState nrcState = NrcCreatePathState(cb.nrcArgs.nrcConstants, 0.0f);
+    nrcState.primarySpreadRadius = uint16BitsToHalf(companionNrcReceiverData.x);
+    nrcState.packedData = companionNrcReceiverData.y;
+    pathState.nrcPathState = nrcState;
+    prevHitNrcProgressState = NrcProgressState::Continue;
   }
   else
   {
@@ -136,9 +148,12 @@ void initNrc(
 
   if (isNrcUpdate)
   {
-    // Training starts at the selected surface. Remove the camera's selection weight from the first scatter.
+    // Training starts at the selected surface. Undo any camera selection weight carried by the scatter.
     const float integrationSurfacePdf = SharedIntegrationSurfacePdf[compactedRadianceCoordinate];
-    pathState.throughput *= float16_t(integrationSurfacePdf);
+    if (!geometryFlags.pairedOpticalDirect || !cb.enableOpticalIndirect)
+    {
+      pathState.throughput *= float16_t(integrationSurfacePdf);
+    }
     pathState.radiance += loadNrcTrainingSurfaceRadiance(
       pathState.nrcPixelIndex, compactedRadianceCoordinate, geometryFlags, integrationSurfacePdf);
   }
@@ -190,7 +205,7 @@ void writeToNrcOutputsAfterIntegration(PathState pathState)
   // Cache the coordinate since it's calculated
   const u16vec2 pixelCoordinate = pathState.pixelCoordinate;
 
-  const NrcContext nrcContext = Nrc::createNrcContext(pathState.nrcPixelIndex);
+  const NrcContext nrcContext = Nrc::createNrcContext(pathState.nrcPixelIndex, uint(pathState.isOpticalCompanion));
 
   // Sanitize the inputs since they occasionally have NaNs
   Nrc::sanitizeNrcInputs(pathState.isNrcUpdate, cb.nrcArgs, pathState.throughput, pathState.radiance);
