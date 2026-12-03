@@ -40,19 +40,20 @@ bool isSparsePixelSelected(uvec2 pixelCoordinate, SparseRenderingArgs args, uint
   return sparseRankIsActive(rank, args.blueNoiseStartRank, args.activeRankCount);
 }
 
-float trySampleSparseOpticalQuantile(inout RNG rng, uvec2 pixelCoordinate, SparseRenderingArgs args, uint frameIdx)
+float trySampleSparseOpticalQuantile(inout RNG rng, uvec2 pixelCoordinate, SparseRenderingArgs args)
 {
 #if !WHITE_NOISE_OVERRIDE
-  if (frameIdx != 0 && args.mode != SparseRenderingMode::Off &&
-      args.perPixelRateNoiseSource == PerPixelRateNoiseSource::BlueNoise && args.activeRankCount < 256u)
+  if (args.mode != SparseRenderingMode::Off &&
+      args.perPixelRateNoiseSource == PerPixelRateNoiseSource::BlueNoise)
   {
-    const uint rank = sparseRelativeRank(loadSparseBlueNoiseRank(pixelCoordinate), args.blueNoiseStartRank);
-    if (rank < args.activeRankCount)
+    const uint rank = loadSparseBlueNoiseRank(pixelCoordinate);
+    if (sparseRankIsActive(rank, args.blueNoiseStartRank, args.activeRankCount))
     {
-      // A common uniform phase preserves each pixel's marginal PDF even for a fixed active set.
-      const float phase = unorm23ToFloat(uintHash(frameIdx ^ 0x0d73e62bu));
-      const float jitter = whiteNoise(rng.pixelIdx, rng.temporalIdx, ++rng.seed);
-      return sparseConditionalQuantile(rank, args.activeRankCount, jitter, phase);
+      // Keep the random dimension reserved for optical selection. The sub-rank offset
+      // is fixed per pixel so frame-to-frame jitter cannot undo the sweep stratification.
+      ++rng.seed;
+      const uint jitter = uintHash(pixelCoordinate ^ uint2(0x7a8c374du, 0xb842dd28u));
+      return sparseOpticalQuantile(rank, jitter, args.blueNoiseSweep);
     }
   }
 #endif

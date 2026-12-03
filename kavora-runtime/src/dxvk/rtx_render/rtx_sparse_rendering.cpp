@@ -575,8 +575,14 @@ namespace dxvk {
     const uint32_t level = quantizeSamplingRate(calculateSamplingRate(downscaledExtent.width * downscaledExtent.height));
     args.pixelSamplingRate = isActive() ? selectionProbability(level, args.perPixelRateNoiseSource) : 1.0f;
     args.activeRankCount = level + 1;
-    args.blueNoiseStartRank = isActive() && args.perPixelRateNoiseSource == PerPixelRateNoiseSource::BlueNoise &&
-      RtxOptions::rngSeedWithFrameIndex() ? m_blueNoiseRanks.next(args.activeRankCount) : 0;
+    args.blueNoiseStartRank = 0;
+    args.blueNoiseSweep = 0;
+    if (isActive() && args.perPixelRateNoiseSource == PerPixelRateNoiseSource::BlueNoise &&
+        RtxOptions::rngSeedWithFrameIndex()) {
+      const SparseRankInterval interval = m_blueNoiseRanks.next(args.activeRankCount);
+      args.blueNoiseStartRank = interval.start;
+      args.blueNoiseSweep = interval.sweep;
+    }
 
     // The compacted GBuffer builds the albedo guides itself with prepare RR's settings.
     // A multiplier of 1 and an offset of 0 leave the roughness unchanged.

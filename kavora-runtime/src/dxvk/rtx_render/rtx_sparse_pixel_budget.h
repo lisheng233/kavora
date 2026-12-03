@@ -7,17 +7,22 @@
 #include <span>
 
 namespace dxvk {
+  struct SparseRankInterval {
+    uint32_t start;
+    uint32_t sweep;
+  };
+
   class SparseRankSequence {
   public:
-    uint32_t next(uint32_t rankCount) {
-      const uint32_t start = (m_firstRank + m_covered) & 255u;
+    SparseRankInterval next(uint32_t rankCount) {
+      const SparseRankInterval interval = { (m_firstRank + m_covered) & 255u, m_sweep };
       m_covered += rankCount;
       if (m_covered >= 256u) {
         // Rotate complete sweeps independently of the frame-indexed Halton and Sobol streams.
         m_covered = 0;
         m_firstRank = firstRank(++m_sweep);
       }
-      return start;
+      return interval;
     }
 
   private:
