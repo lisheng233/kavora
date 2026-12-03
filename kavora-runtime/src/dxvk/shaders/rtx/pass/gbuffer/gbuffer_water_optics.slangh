@@ -34,6 +34,11 @@ struct WaterOpticalEndpoint
   uint key;
 };
 
+bool waterOpticalEndpointMatched(WaterOpticalHistory history)
+{
+  return history == WaterOpticalHistory::Accepted || history == WaterOpticalHistory::PreviousLobeMismatch;
+}
+
 struct WaterOpticalMotion
 {
   float2 motion;
@@ -42,7 +47,7 @@ struct WaterOpticalMotion
 
   bool matched()
   {
-    return history == WaterOpticalHistory::Accepted || history == WaterOpticalHistory::PreviousLobeMismatch;
+    return waterOpticalEndpointMatched(history);
   }
 };
 
@@ -273,6 +278,8 @@ WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing,
     height - waterOpticalElevation(eye), eta, view.spreadAngle, length(current - eye), endpoint.key, transmission };
   WaterPreviousRay previous;
   WaterOpticalHistory history;
+  const bool finiteReflection = !transmission && endpoint.key > kWaterCloudEndpoint;
+  float2 fallbackCenter = float2(-1.0f, 0.0f);
   [loop]
   for (uint i = 0; ; ++i)
   {
@@ -281,25 +288,25 @@ WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing,
     WaterNormalPatch patch;
     if (!waterPreviousNormal(corner, water.y, patch))
     {
-      return WaterOpticalHistory::PreviousInterface;
+      history = WaterOpticalHistory::PreviousInterface;
+      break;
     }
     const float3 n = patch.sample(f);
     const float inverseNormalLength = rsqrt(dot(n, n));
     const float3 normal = n * inverseNormalLength;
     history = path.evaluate(viewRay, normal, previous);
     if (history != WaterOpticalHistory::Accepted)
-      return history;
+      break;
     const float3 error = previous.outgoing - previous.target;
     if (dot(error, error) <= tolerance * tolerance)
     {
       history = path.validate(path.endpoints(corner), f, previous.targetDistance);
-      if (history != WaterOpticalHistory::Accepted && history != WaterOpticalHistory::PreviousLobeMismatch)
-        return history;
       break;
     }
     if (transmission && abs(dot(previous.outgoing, normal)) < kRayDifferentialMinCosine)
     {
-      return WaterOpticalHistory::NoConvergence;
+      history = WaterOpticalHistory::NoConvergence;
+      break;
     }
     const float3 diX = unitVectorDerivative(previous.incident, previous.inverseRayLength, rayDx);
     const float3 diY = unitVectorDerivative(previous.incident, previous.inverseRayLength, rayDy);
@@ -330,17 +337,31 @@ WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing,
         records = path.endpoints(corner);
         haveRecords = true;
       }
-      if (path.validate(records, uv, candidate.targetDistance) == WaterOpticalHistory::Accepted)
+      const WaterOpticalHistory candidateHistory = path.validate(records, uv, candidate.targetDistance);
+      if (candidateHistory == WaterOpticalHistory::Accepted)
       {
         previous = candidate;
         found = true;
         break;
       }
+      // A reflected endpoint supplies specular motion even if transmission owned the previous
+      // primary guides. Keep the closest verified endpoint while searching for dominant history.
+      if (finiteReflection && candidateHistory == WaterOpticalHistory::PreviousLobeMismatch)
+      {
+        const float2 candidateCenter = float2(corner) + 0.5f + uv;
+        const float2 newOffset = candidateCenter - projected;
+        const float2 savedOffset = fallbackCenter - projected;
+        if (fallbackCenter.x < 0.0f || dot(newOffset, newOffset) < dot(savedOffset, savedOffset))
+          fallbackCenter = candidateCenter;
+      }
     }
     if (found)
       break;
     if (i == 3)
-      return WaterOpticalHistory::NoConvergence;
+    {
+      history = WaterOpticalHistory::NoConvergence;
+      break;
+    }
 
     const float3 dnX = unitVectorDerivative(normal, inverseNormalLength, lerp(patch.n10 - patch.n00, patch.n11 - patch.n01, f.y));
     const float3 dnY = unitVectorDerivative(normal, inverseNormalLength, lerp(patch.n01, patch.n11, f.x) - lerp(patch.n00, patch.n10, f.x));
@@ -350,11 +371,20 @@ WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing,
     const float norm2 = dot(area, area);
     if (!(norm2 > 1.1920929e-7f * dot(dx, dx) * dot(dy, dy)))
     {
-      return WaterOpticalHistory::SingularJacobian;
+      history = WaterOpticalHistory::SingularJacobian;
+      break;
     }
     const float2 step = float2(dot(cross(error, dy), area), dot(cross(dx, error), area)) / norm2;
     center -= step;
     viewRay -= rayDx * step.x + rayDy * step.y;
+  }
+  if (!waterOpticalEndpointMatched(history))
+  {
+    if (fallbackCenter.x < 0.0f)
+      return history;
+    const float2 ndc = fallbackCenter * ndcPerPixel + float2(-1.0f, 1.0f);
+    previous.incident = previousWaterViewRay(float4(ndc, 1, 1));
+    history = WaterOpticalHistory::PreviousLobeMismatch;
   }
   // Resolve correspondence at the actual sample positions, then project both
   // directions without jitter. NGX receives the jitter offset separately.
