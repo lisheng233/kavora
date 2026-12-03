@@ -110,16 +110,6 @@ bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, bool primarySur
       return false;
     }
     WaterEndpointCurrent[pixel] = uint2(endpoints.x & ~kWaterGuideDominantBit, optical.endpoint | kWaterGuideDominantBit);
-    if (!sky)
-    {
-      // The finite transmission already owns main motion. Reuse its verified
-      // motion for specular history when reflection has no usable motion.
-      if (reflectionRank != 0 && waterOpticalHistoryVisible(optical.history) &&
-          !waterOpticalEndpointMatched(unpackOpticalGuideHistory(reflection.xy)))
-      {
-        RayReconstructionSpecularMotion[pixel] = optical.motion;
-      }
-    }
   }
   else
   {
@@ -288,7 +278,7 @@ struct WaterPreviousPath
   bool receiverFootprint(uint4 records, WaterNormalPatch patch, float2 f, float3 viewRay,
     float3 rayDx, float3 rayDy, float3 receiverNormal, out float2 uv, out bool previousReceiverVisible)
   {
-    uv = 0;
+    uv = float2(-1.0f, 0.0f);
     previousReceiverVisible = false;
     const bool4 same = ((records >> kWaterEndpointDepthBits) == key) & ((records & kWaterEndpointBit) != 0);
     if (!any(same))
@@ -348,6 +338,9 @@ struct WaterPreviousPath
         uv = p;
         return true;
       }
+      // The reflected image still has this correspondence when refraction owned main history.
+      if (uv.x < 0.0f && any((waterCellWeights(p) > 0.0f) & visible))
+        uv = p;
     }
     return false;
   }
@@ -450,6 +443,8 @@ WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing,
         history = WaterOpticalHistory::Accepted;
         break;
       }
+      if (receiverUV.x >= 0.0f)
+        fallbackCenter = float2(corner) + 0.5f + receiverUV;
     }
     const float3 n = patch.sample(f);
     const float inverseNormalLength = rsqrt(dot(n, n));
@@ -506,7 +501,7 @@ WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing,
       }
       // A reflected endpoint supplies specular motion even if transmission owned the previous
       // primary guides. Keep the closest verified endpoint while searching for dominant history.
-      if (finiteReflection && candidateHistory == WaterOpticalHistory::PreviousLobeMismatch)
+      if (!transmission && candidateHistory == WaterOpticalHistory::PreviousLobeMismatch)
       {
         const float2 candidateCenter = float2(corner) + 0.5f + uv;
         const float2 newOffset = candidateCenter - projected;
