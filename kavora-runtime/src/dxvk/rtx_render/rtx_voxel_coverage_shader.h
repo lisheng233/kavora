@@ -18,12 +18,9 @@ namespace dxvk {
       return GET_SHADER_VARIANT(VK_SHADER_STAGE_ANY_HIT_BIT_KHR, OrderedCoverageAnyHitShader, ordered_coverage_traversal);
     }
 
-    static Rc<DxvkShader> getPathShader(bool nrc, bool sharc) {
+    static Rc<DxvkShader> getPathShader(bool nrc) {
       if (nrc) {
         return GET_SHADER_VARIANT(VK_SHADER_STAGE_ANY_HIT_BIT_KHR, OrderedCoverageAnyHitShader, ordered_coverage_path_nrc_nee);
-      }
-      if (sharc) {
-        return GET_SHADER_VARIANT(VK_SHADER_STAGE_ANY_HIT_BIT_KHR, OrderedCoverageAnyHitShader, ordered_coverage_path_sharc_combined_nee);
       }
       return GET_SHADER_VARIANT(VK_SHADER_STAGE_ANY_HIT_BIT_KHR, OrderedCoverageAnyHitShader, ordered_coverage_path_nee);
     }

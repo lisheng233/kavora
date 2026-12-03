@@ -97,7 +97,7 @@ public final class KavoraMaterialSceneGameTest implements FabricClientGameTest {
             assertStoneFloor(capture(context, world, "materials-day"));
             assertTerrainVisibility(context);
             assertReliefFiltering(context, world);
-            assertRadianceCacheModes(context, world);
+            checkFoliageLighting(context, world);
             KavoraRetainedSceneChecks.run(context, world);
 
             pose(world, -11, -62.5, 0, 0, 0);
@@ -495,51 +495,19 @@ public final class KavoraMaterialSceneGameTest implements FabricClientGameTest {
         });
     }
 
-    private static void assertRadianceCacheModes(ClientGameTestContext context, TestSingleplayerContext world) {
-        String key = "rtx.integrateIndirectMode";
-        String presetKey = "rtx.graphicsPreset";
-        String previousPreset = context.computeOnClient(client ->
-                org.edtp.kavora.KavoraMod.renderer.getRemixApi().getConfigVariableResolved(presetKey));
-        String previous = context.computeOnClient(client ->
-                org.edtp.kavora.KavoraMod.renderer.getRemixApi().getConfigVariableResolved(key));
+    private static void checkFoliageLighting(ClientGameTestContext context, TestSingleplayerContext world) {
+        String reference = "rtx.useDenoiserReferenceMode";
         pose(world, -10, -59, 5, 0, 0);
-        try {
-            // Quality presets own the cache mode until Custom migrates their options to User Settings.
-            context.runOnClient(client ->
-                    org.edtp.kavora.KavoraMod.renderer.getRemixApi().setConfigVariable(presetKey, "4"));
-            context.waitFor(client -> "4".equals(
-                    org.edtp.kavora.KavoraMod.renderer.getRemixApi().getConfigVariableResolved(presetKey)), 100);
-            for (int mode : new int[] { 3, 2 }) {
-                String requested = Integer.toString(mode);
-                context.runOnClient(client ->
-                        org.edtp.kavora.KavoraMod.renderer.getRemixApi().setConfigVariable(key, requested));
-                context.waitFor(client -> requested.equals(
-                        org.edtp.kavora.KavoraMod.renderer.getRemixApi().getConfigVariableResolved(key)), 100);
-                if (mode == 2) {
-                    context.waitFor(client -> KavoraMod.renderer.getRemixApi()
-                            .getNeuralRadianceCacheTrainingRecords() > 0, 100);
-                }
+        try (var gameplay = RuntimeOptionScope.acquire(context, reference, "False")) {
+            context.waitFor(client -> KavoraMod.renderer.getRemixApi()
+                    .getNeuralRadianceCacheTrainingRecords() > 0, 100);
+            capture(context, world, "materials-foliage-nrc");
+            try (var offline = RuntimeOptionScope.acquire(context, reference, "True")) {
                 context.waitTicks(60);
-                capture(context, world, mode == 3 ? "materials-foliage-sharc" : "materials-foliage-nrc");
-                context.runOnClient(client -> {
-                    var api = KavoraMod.renderer.getRemixApi();
-                    KavoraWorldGameTest.require(requested.equals(api.getConfigVariableResolved(key)),
-                            "Radiance cache mode changed while rendering: " + requested);
-                    if (mode == 2) {
-                        KavoraWorldGameTest.require(api.getNeuralRadianceCacheTrainingRecords() > 0,
-                                "NRC screenshot rendered without an active training context");
-                    }
-                });
+                capture(context, world, "materials-foliage-reference");
             }
-        } finally {
-            context.runOnClient(client ->
-                    org.edtp.kavora.KavoraMod.renderer.getRemixApi().setConfigVariable(key, previous));
-            context.waitFor(client -> previous.equals(
-                    org.edtp.kavora.KavoraMod.renderer.getRemixApi().getConfigVariableResolved(key)), 100);
-            context.runOnClient(client ->
-                    org.edtp.kavora.KavoraMod.renderer.getRemixApi().setConfigVariable(presetKey, previousPreset));
-            context.waitFor(client -> previousPreset.equals(
-                    org.edtp.kavora.KavoraMod.renderer.getRemixApi().getConfigVariableResolved(presetKey)), 100);
+            context.waitFor(client -> KavoraMod.renderer.getRemixApi()
+                    .getNeuralRadianceCacheTrainingRecords() > 0, 100);
         }
     }
 

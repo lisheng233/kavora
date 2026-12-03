@@ -227,7 +227,7 @@ final class KavoraNightIlluminationChecks {
             for (String row : rows) LOGGER.info("Emitter inventory: {}", row);
             var api = KavoraMod.renderer.getRemixApi();
             for (String key : new String[] {"rtx.autoExposure.evMinValue", "rtx.autoExposure.evMaxValue",
-                    "rtx.localtonemap.exposure", "rtx.integrateIndirectMode", "rtx.enableDirectLighting"})
+                    "rtx.localtonemap.exposure", "rtx.useDenoiserReferenceMode", "rtx.enableDirectLighting"})
                 LOGGER.info("Night configuration: {}={}", key, api.getConfigVariableResolved(key));
             String output = System.getProperty("kavora.gametest.emitterInventory");
             if (output != null) {

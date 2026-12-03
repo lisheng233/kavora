@@ -831,9 +831,10 @@ namespace dxvk
   }
   
   Vector2 RtCamera::calcPixelJitter(uint32_t jitterFrameIdx) const {
-    // Only apply jittering when DLSS or TAA is enabled, or if forced by settings
+    // Offline accumulation also uses subpixel samples.
     if (!RtxOptions::isDLSSOrRayReconstructionEnabled() &&
         !RtxOptions::isTAAEnabled() &&
+        !RtxOptions::useDenoiserReferenceMode() &&
         !RtxOptions::forceCameraJitter()) {
       return Vector2{ 0, 0 };
     }

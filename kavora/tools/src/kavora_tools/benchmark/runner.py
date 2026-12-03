@@ -56,10 +56,10 @@ RESOURCEPACKS_DIR_NAME = "resourcepacks"
 # no preset. Display order, cheapest tier first, matches the mod's.
 CUSTOM_PRESET = "Custom"
 PRESET_NAMES = ("low", "medium", "high", "ultra", CUSTOM_PRESET)
-# The mod's settings file under <gameDir>/config/, and the only format version
-# KavoraSettingsStore reads. It ignores files of other versions.
+# Match KavoraSettingsStore's readable range and version for new files.
 RTX_SETTINGS_FILE = "kavora.json"
-RTX_SETTINGS_VERSION = 3
+RTX_SETTINGS_FIRST_RELEASE = 3
+RTX_SETTINGS_VERSION = 7
 WORLD_CONFIG_FILE = "config.json"
 LEGACY_WORLD_OPTIONS_FILE = "world-options.json"
 WORLD_CONFIG_IGNORED_KEYS = {"world", "defaultWorld"}
@@ -2474,38 +2474,27 @@ def configured_preset_value(config: dict) -> str | None:
 def write_rtx_settings(config: dict, *, run_dir: Path | None = None) -> None:
     """Pin the mod settings in render.modSettings into <gameDir>/config/kavora.json.
 
-    Keep the current version's unpinned values and optional quality selection.
-    Ignore incompatible or unparseable files.
+    Keep the file's schema so the mod can migrate settings during startup.
     """
     pinned = (config.get("render") or {}).get("modSettings") or {}
+    if not pinned:
+        return
     target = (util.RUN_DIR if run_dir is None else run_dir) / "config" / RTX_SETTINGS_FILE
 
-    settings: dict[str, Any] = {}
-    quality: dict[str, Any] | None = None
+    root: dict[str, Any] = {"version": RTX_SETTINGS_VERSION, "settings": {}}
     if target.is_file():
         try:
             existing = json.loads(target.read_text(encoding="utf-8"))
-        except OSError, ValueError:
-            existing = {}
-        if isinstance(existing, dict) and existing.get("version") == RTX_SETTINGS_VERSION:
-            found = existing.get("settings")
-            if isinstance(found, dict):
-                settings = found
-                selection = existing.get("quality")
-                if (
-                    isinstance(selection, dict)
-                    and selection.get("base") in PRESET_NAMES[:-1]
-                    and isinstance(selection.get("custom"), bool)
-                ):
-                    quality = selection
-    settings.update(pinned)
-
-    if not settings and quality is None:
-        target.unlink(missing_ok=True)
-        return
-    root = {"version": RTX_SETTINGS_VERSION, "settings": settings}
-    if quality is not None:
-        root["quality"] = quality
+        except (OSError, ValueError) as error:
+            raise RuntimeError(f"Cannot pin visual settings in unreadable file {target}") from error
+        if (
+            not isinstance(existing, dict)
+            or existing.get("version") not in range(RTX_SETTINGS_FIRST_RELEASE, RTX_SETTINGS_VERSION + 1)
+            or not isinstance(existing.get("settings"), dict)
+        ):
+            raise RuntimeError(f"Cannot pin visual settings in unsupported file {target}")
+        root = existing
+    root["settings"].update(pinned)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(root, indent=2) + "\n", encoding="utf-8")
 

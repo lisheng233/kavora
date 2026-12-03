@@ -16,7 +16,7 @@ Kavora 是面向 Minecraft 的渲染模组，通过 Vulkan 和 NVIDIA RTX Remix 
 
 - 路径追踪光照、反射与透射，支持 LabPBR 资源包。
 - 体积云、雾和光线散射；主世界昼夜天空，以及独立的末地天空。
-- NRC、SHaRC 间接光照；DLSS 超分、DLAA、光线重建，以及受设备支持的帧生成。
+- NRC 间接光照；DLSS 超分、DLAA、光线重建，以及受设备支持的帧生成。
 - Iris 风格的视觉设置界面。画质档位是可编辑的参数预设，DLSS 和帧生成设置独立于画质预设。
 - 可选的 **Kavora Horizon** 远景附加包，缓存客户端已加载的地形，并在同一路径追踪管线中显示，不生成未探索区块。
 
@@ -47,7 +47,7 @@ Kavora 仅使用 Vulkan，可能与部分基于 OpenGL 的模组不兼容。本�
 
 ![Kavora 光影设置与画质预设](images/settings-visuals.png)
 
-间接光照算法会显著影响画面和性能。**默认使用 NRC**，需要受支持的 NVIDIA 显卡；若设备不支持，可以在进入世界前切换为 **SHaRC**。
+**游玩需要支持 NRC 的 NVIDIA 显卡。** 开发者菜单提供离线参考模式，用于累积静态画面和比较光照效果。
 
 ![间接光照设置，当前选择 NRC](images/settings-indirect-lighting.png)
 

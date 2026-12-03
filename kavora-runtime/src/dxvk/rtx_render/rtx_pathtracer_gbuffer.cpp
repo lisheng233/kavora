@@ -30,7 +30,6 @@
 #include "rtx_composite.h"
 #include "rtx_debug_view.h"
 #include "rtx_neural_radiance_cache.h"
-#include "rtx_spatially_hashed_radiance_cache.h"
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
@@ -105,9 +104,6 @@ namespace dxvk {
         SAMPLER3D(GBUFFER_BINDING_VOLUME_FILTERED_RADIANCE_INPUT)
         TEXTURE2D(VOLUME_FOG_SKY_MOMENTS_BINDING)
 
-        RW_STRUCTURED_BUFFER(GBUFFER_BINDING_BINDING_SHARC_HASH_ENTRIES_INPUT_OUTPUT)
-        RW_STRUCTURED_BUFFER(GBUFFER_BINDING_BINDING_SHARC_ACCUMULATION_INPUT_OUTPUT)
-        RW_STRUCTURED_BUFFER(GBUFFER_BINDING_BINDING_SHARC_RESOLVED_INPUT_OUTPUT)
         TEXTURE2D(GBUFFER_BINDING_COMPACTED_PIXEL_INDICES_INPUT)
         TEXTURE2D(GBUFFER_BINDING_RADIANCE_CACHE_UPDATE_QUERY_RESERVOIR_INPUT)
         TEXTURE2D(GBUFFER_BINDING_TILE_ACTIVE_COUNTS_INPUT)
@@ -252,7 +248,6 @@ namespace dxvk {
     constexpr uint32_t kGbufferVariantLeanPSRFeatures = 1u << 4;
     constexpr uint32_t kGbufferVariantDebugFeatures = 1u << 6;
     constexpr uint32_t kGbufferVariantNRC = 1u << 7;
-    constexpr uint32_t kGbufferVariantSHARC = 1u << 8;
     constexpr uint32_t kGbufferVariantRRPSRFeatures = 1u << 9;
     constexpr uint32_t kGbufferVariantPSRStart = 1u << 11;
 
@@ -261,7 +256,6 @@ namespace dxvk {
     constexpr uint32_t kGbufferRayQueryFeatureRaytracedRenderTarget = 1u << 0;
     constexpr uint32_t kGbufferRayQueryFeatureStochasticAlpha = 1u << 1;
     constexpr uint32_t kGbufferRayQueryFeatureVariantNRC = 1u << 10;
-    constexpr uint32_t kGbufferRayQueryFeatureVariantSHARC = 1u << 11;
     constexpr uint32_t kGbufferRayQueryContinuation = 1u << 12;
     constexpr uint32_t kGbufferRayQueryFeatureVariantCount =
       RTX_SHADER_VARIANT_MATRIX_GBUFFER_RAYQUERY_FEATURES_DEBUG + 1u;
@@ -287,13 +281,10 @@ namespace dxvk {
 
     constexpr uint32_t getGbufferVariantKey(
       const uint32_t features,
-      const bool nrcEnabled,
-      const bool sharcEnabled) {
-      assert(!(nrcEnabled && sharcEnabled));
+      const bool nrcEnabled) {
       return
         getPsrFeatureVariantKey(features) |
-        (nrcEnabled ? kGbufferVariantNRC : 0u) |
-        (sharcEnabled ? kGbufferVariantSHARC : 0u);
+        (nrcEnabled ? kGbufferVariantNRC : 0u);
     }
 
     constexpr uint32_t selectPsrFeatureVariant(
@@ -359,19 +350,15 @@ namespace dxvk {
       const uint32_t radianceCache) {
       return
         features |
-        (radianceCache == RTX_SHADER_VARIANT_MATRIX_GBUFFER_RAYQUERY_RADIANCE_CACHE_NRC ? kGbufferRayQueryFeatureVariantNRC : 0u) |
-        (radianceCache == RTX_SHADER_VARIANT_MATRIX_GBUFFER_RAYQUERY_RADIANCE_CACHE_SHARC ? kGbufferRayQueryFeatureVariantSHARC : 0u);
+        (radianceCache == RTX_SHADER_VARIANT_MATRIX_GBUFFER_RAYQUERY_RADIANCE_CACHE_NRC ? kGbufferRayQueryFeatureVariantNRC : 0u);
     }
 
     constexpr uint32_t getGbufferRayQueryVariantKey(
       const uint32_t features,
-      const bool nrcEnabled,
-      const bool sharcEnabled) {
-      assert(!(nrcEnabled && sharcEnabled));
+      const bool nrcEnabled) {
       return
         features |
-        (nrcEnabled ? kGbufferRayQueryFeatureVariantNRC : 0u) |
-        (sharcEnabled ? kGbufferRayQueryFeatureVariantSHARC : 0u);
+        (nrcEnabled ? kGbufferRayQueryFeatureVariantNRC : 0u);
     }
 
     constexpr uint32_t getGbufferDecalPrepareMatrixVariantKey(
@@ -395,7 +382,6 @@ namespace dxvk {
           return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, GbufferRayGenShader, code);
         RTX_SHADER_VARIANT_MATRIX_GBUFFER_RAYQUERY_RADIANCE_CACHE_NONE_COMP(GBUFFER_RAYQUERY_COMPUTE_CASE)
         RTX_SHADER_VARIANT_MATRIX_GBUFFER_RAYQUERY_RADIANCE_CACHE_NRC_COMP(GBUFFER_RAYQUERY_COMPUTE_CASE)
-        RTX_SHADER_VARIANT_MATRIX_GBUFFER_RAYQUERY_RADIANCE_CACHE_SHARC_COMP(GBUFFER_RAYQUERY_COMPUTE_CASE)
 #undef GBUFFER_RAYQUERY_COMPUTE_CASE
         default:
           assert(false && "Invalid GBuffer RayQuery compute shader variant");
@@ -416,15 +402,14 @@ namespace dxvk {
     }
 
     Rc<DxvkShader> getGbufferPSRQueueShadeShader(const uint32_t features,
-      const bool nrcEnabled, const bool sharcEnabled, const bool serEnabled, const bool firstBounce) {
-      const uint32_t key = getGbufferVariantKey(features, nrcEnabled, sharcEnabled)
+      const bool nrcEnabled, const bool serEnabled, const bool firstBounce) {
+      const uint32_t key = getGbufferVariantKey(features, nrcEnabled)
         | (serEnabled ? kGbufferVariantSER : 0u)
         | (firstBounce ? kGbufferVariantPSRStart : 0u);
       switch (key) {
 #define GBUFFER_PSR_QUEUE_SHADE_CASE(feature, phase, pipeline, cache, code) \
         case getGbufferVariantKey(feature, \
-          cache == RTX_SHADER_VARIANT_MATRIX_GBUFFER_PSR_QUEUE_SHADE_RADIANCE_CACHE_NRC, \
-          cache == RTX_SHADER_VARIANT_MATRIX_GBUFFER_PSR_QUEUE_SHADE_RADIANCE_CACHE_SHARC) \
+          cache == RTX_SHADER_VARIANT_MATRIX_GBUFFER_PSR_QUEUE_SHADE_RADIANCE_CACHE_NRC) \
           | (pipeline == RTX_SHADER_VARIANT_MATRIX_GBUFFER_PSR_QUEUE_SHADE_PIPELINE_RAYGEN_SER ? kGbufferVariantSER : 0u) \
           | (phase == RTX_SHADER_VARIANT_MATRIX_GBUFFER_PSR_QUEUE_SHADE_PHASE_START ? kGbufferVariantPSRStart : 0u): \
           return GET_SHADER_VARIANT(VK_SHADER_STAGE_RAYGEN_BIT_KHR, GbufferRayGenShader, code);
@@ -438,11 +423,11 @@ namespace dxvk {
     }
 
     DxvkRaytracingPipelineShaders getGbufferPSRQueuePipeline(
-      const uint32_t features, const bool nrcEnabled, const bool sharcEnabled,
+      const uint32_t features, const bool nrcEnabled,
       const bool serEnabled, const bool firstBounce) {
       DxvkRaytracingPipelineShaders pipeline;
       pipeline.addGeneralShader(getGbufferPSRQueueShadeShader(
-        features, nrcEnabled, sharcEnabled, serEnabled, firstBounce));
+        features, nrcEnabled, serEnabled, firstBounce));
       pipeline.addGeneralShader(GbufferAtmosphereShader::getShader());
       if (serEnabled) {
         pipeline.addGeneralShader(GbufferTraversalMissShader::getShader());
@@ -478,30 +463,24 @@ namespace dxvk {
 
     void prewarmGbufferRayQueryComputeShaders(
       const bool allVariants,
-      const bool nrcEnabled,
-      const bool sharcEnabled) {
-      const auto prewarmVariant = [](uint32_t features, bool nrc, bool sharc) {
+      const bool nrcEnabled) {
+      const auto prewarmVariant = [](uint32_t features, bool nrc) {
         const bool preparesPsr =
           features == RTX_SHADER_VARIANT_MATRIX_GBUFFER_RAYQUERY_FEATURES_PSR_PREPARE ||
           features == RTX_SHADER_VARIANT_MATRIX_GBUFFER_RAYQUERY_FEATURES_PSR_PREPARE_STOCHASTIC_ALPHA;
-        if (preparesPsr && (nrc || sharc)) {
+        if (preparesPsr && nrc) {
           return;
         }
-        const uint32_t key = getGbufferRayQueryVariantKey(features, nrc, sharc);
+        const uint32_t key = getGbufferRayQueryVariantKey(features, nrc);
         getGbufferRayQueryComputeShader(key);
         getGbufferRayQueryComputeShader(key, true);
       };
 
       if (allVariants) {
         for (uint32_t featureVariant = 0; featureVariant < kGbufferRayQueryFeatureVariantCount; featureVariant++) {
-          const int32_t radianceCacheVariantCount = nrcEnabled ? 3 : 2;
-          for (int32_t radianceCacheVariant = 0; radianceCacheVariant < radianceCacheVariantCount; radianceCacheVariant++) {
-            const bool useNRC = radianceCacheVariant == 2;
-            const bool useSHARC = radianceCacheVariant == 1;
-            if (useSHARC && !sharcEnabled) {
-              continue;
-            }
-            prewarmVariant(featureVariant, useNRC, useSHARC);
+          prewarmVariant(featureVariant, false);
+          if (nrcEnabled) {
+            prewarmVariant(featureVariant, true);
           }
         }
 
@@ -519,7 +498,7 @@ namespace dxvk {
       };
 
       for (const uint32_t featureVariant : featureVariants) {
-        prewarmVariant(featureVariant, nrcEnabled, sharcEnabled);
+        prewarmVariant(featureVariant, nrcEnabled);
       }
     }
 
@@ -532,7 +511,6 @@ namespace dxvk {
     ScopedCpuProfileZoneN("Gbuffer Shader Prewarming");
 
     const bool isNrcSupported = NeuralRadianceCache::checkIsSupported(device());
-    const bool isSharcSupported = SpatiallyHashedRadianceCache::checkIsSupported(device());
     const bool serEnabled = RtxOptions::isShaderExecutionReorderingInPathtracerGbufferEnabled();
     const bool ommEnabled = RtxOptions::getEnableOpacityMicromap();
     const uint32_t featureVariants[] = {
@@ -542,41 +520,35 @@ namespace dxvk {
       RTX_SHADER_VARIANT_MATRIX_GBUFFER_PSR_QUEUE_SHADE_FEATURES_RR_PSR,
     };
 
-    const auto prewarmPSR = [&](uint32_t features, bool useNRC, bool useSHARC, bool useSER) {
+    const auto prewarmPSR = [&](uint32_t features, bool useNRC, bool useSER) {
       for (const bool firstBounce : { true, false }) {
         pipelineManager.registerRaytracingShaders(getGbufferPSRQueuePipeline(
-          features, useNRC, useSHARC, useSER, firstBounce));
+          features, useNRC, useSER, firstBounce));
       }
     };
 
     if (RtxOptions::Shader::prewarmAllVariants()) {
       const bool isShaderExecutionReorderingSupported =
         RtxContext::checkIsShaderExecutionReorderingSupported(*m_device) && serEnabled;
-      const int32_t cacheVariants = isNrcSupported ? 3 : 2;
       for (const uint32_t features : featureVariants) {
-        for (int32_t cache = 0; cache < cacheVariants; ++cache) {
-          const bool useNRC = cache == 2;
-          const bool useSHARC = cache == 1;
-          if (useSHARC && !isSharcSupported) {
-            continue;
-          }
-          for (int32_t useSER = isShaderExecutionReorderingSupported; useSER >= 0; --useSER) {
-            prewarmPSR(features, useNRC, useSHARC, useSER);
+        for (int32_t useSER = isShaderExecutionReorderingSupported; useSER >= 0; --useSER) {
+          prewarmPSR(features, false, useSER);
+          if (isNrcSupported) {
+            prewarmPSR(features, true, useSER);
           }
         }
       }
-      prewarmGbufferRayQueryComputeShaders(true, isNrcSupported, isSharcSupported);
+      prewarmGbufferRayQueryComputeShaders(true, isNrcSupported);
     } else {
-      const bool nrcEnabled = RtxOptions::integrateIndirectMode() == IntegrateIndirectMode::NeuralRadianceCache;
-      const bool sharcEnabled = isSharcSupported && RtxOptions::integrateIndirectMode() == IntegrateIndirectMode::SHaRC;
+      const bool nrcEnabled = isNrcSupported;
       const bool useDefaultFeatures = RtxOptions::RaytracedRenderTarget::enable() ||
         CompositePass::enableStochasticAlphaBlend();
       prewarmPSR(selectPsrFeatureVariant(
         DebugView::debugViewIdx() != 0, false,
         RtxOptions::isRayReconstructionEnabled(), useDefaultFeatures),
-        nrcEnabled, sharcEnabled, serEnabled);
+        nrcEnabled, serEnabled);
 
-      prewarmGbufferRayQueryComputeShaders(false, nrcEnabled, sharcEnabled);
+      prewarmGbufferRayQueryComputeShaders(false, nrcEnabled);
     }
 
     getGbufferPrimaryTraceComputeShader();
@@ -931,14 +903,9 @@ namespace dxvk {
     NeuralRadianceCache& nrc = ctx->getCommonObjects()->metaNeuralRadianceCache();
     nrc.bindGBufferPathTracingResources(*ctx);
 
-    // Bind necessary resources for Spatially Hashed Radiance Cache
-    SpatiallyHashedRadianceCache& sharc = ctx->getCommonObjects()->metaSpatiallyHashedRadianceCache();
-    sharc.bindGBufferPathTracingResources(*ctx);
-  
     const VkExtent3D& rayDims = frame.get<&RaytracingFrame::m_compositeOutputExtent>();
 
-    const bool nrcEnabled = nrc.isActive();
-    const bool sharcEnabled = sharc.isActive();
+    const bool nrcEnabled = nrc.isFrameReady();
     const bool serEnabled = RtxOptions::isShaderExecutionReorderingInPathtracerGbufferEnabled();
     const bool ommEnabled = RtxOptions::getEnableOpacityMicromap();
     const bool includePortals = RtxOptions::rayPortalModelTextureHashes().size() > 0 || args.numActiveRayPortals > 0;
@@ -968,7 +935,6 @@ namespace dxvk {
     const bool usePSRPrepare =
       psrEnabled &&
       !nrcEnabled &&
-      !sharcEnabled &&
       !args.enableRaytracedRenderTarget &&
       args.sparseRenderingArgs.mode == SparseRenderingMode::Off;
     const uint32_t rayQueryFeatureVariant = selectGbufferRayQueryFeatureVariant(
@@ -1002,7 +968,7 @@ namespace dxvk {
         " groups=", workgroups.width, "x", workgroups.height, "x", workgroups.depth,
         " features=", pipelineFeatureVariant, " queryFeatures=", rayQueryFeatureVariant,
         " SER=", isPSRPass && serEnabled, " skipReorder=", isPSRPass && skipSERReorder(), " OMM=", ommEnabled,
-        " NRC=", nrcEnabled, " SHaRC=", sharcEnabled,
+        " NRC=", nrcEnabled,
         " portals=", includePortals, " PSRPrepare=", usePSRPrepare,
         " PSRR=", args.enablePSRR, " PSTR=", args.enablePSTR,
         " POM=", uint32_t(args.pomMode), " POMIterations=", args.pomMaxIterations,
@@ -1108,7 +1074,7 @@ namespace dxvk {
     {
       ScopedGpuProfileZone(ctx, "Primary Rays");
       auto shader = getGbufferRayQueryComputeShader(getGbufferRayQueryVariantKey(
-        rayQueryFeatureVariant, nrcEnabled, sharcEnabled));
+        rayQueryFeatureVariant, nrcEnabled));
       if (logDispatch() && logPass(false, shader->getHash())) {
         Logger::info(str::format("Gbuffer shader: ", shader->debugName(), " ", shader->getShaderKey().toString()));
       }
@@ -1127,7 +1093,7 @@ namespace dxvk {
       {
         ScopedGpuProfileZone(ctx, "Shade");
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getGbufferRayQueryComputeShader(getGbufferRayQueryVariantKey(
-          rayQueryFeatureVariant, nrcEnabled, sharcEnabled), true));
+          rayQueryFeatureVariant, nrcEnabled), true));
         ctx->bindDrawBuffers(DxvkBufferSlice(m_pathQueues, sizeof(uint32_t), sizeof(VkDispatchIndirectCommand)),
           DxvkBufferSlice());
         ctx->dispatchIndirect(0);
@@ -1161,10 +1127,10 @@ namespace dxvk {
         ctx->dispatch(util::ceilDivide(queues.commandCount, 64u), 1, 1);
       }
       const auto initialPipeline = getGbufferPSRQueuePipeline(
-        pipelineFeatureVariant, nrcEnabled, sharcEnabled, serEnabled, true);
+        pipelineFeatureVariant, nrcEnabled, serEnabled, true);
       const auto shadePipeline = getGbufferPSRQueuePipeline(
-        pipelineFeatureVariant, nrcEnabled, sharcEnabled, serEnabled, false);
-      const auto shadeShader = getGbufferPSRQueueShadeShader(pipelineFeatureVariant, nrcEnabled, sharcEnabled, serEnabled, false);
+        pipelineFeatureVariant, nrcEnabled, serEnabled, false);
+      const auto shadeShader = getGbufferPSRQueueShadeShader(pipelineFeatureVariant, nrcEnabled, serEnabled, false);
       if (logDispatch() && logPass(true, shadeShader->getHash())) {
         Logger::info(str::format("Gbuffer PSR wavefront: stateBytes=", m_pathStorage->info().size,
           " queueBytes=", m_pathQueues->info().size, " shader=", shadeShader->debugName(), " ", shadeShader->getShaderKey().toString()));

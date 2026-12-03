@@ -39,12 +39,9 @@
 //!> axis phase continue GBUFFER_PRIMARY_CONTINUATION=1
 //!> axis radiance_cache -
 //!> axis radiance_cache nrc ENABLE_NRC=1
-//!> axis radiance_cache sharc SHARC_UPDATE=1
 //!> order features phase radiance_cache
 //!> exclude features=psr_prepare radiance_cache=nrc
-//!> exclude features=psr_prepare radiance_cache=sharc
 //!> exclude features=psr_prepare_stochastic_alpha radiance_cache=nrc
-//!> exclude features=psr_prepare_stochastic_alpha radiance_cache=sharc
 //!end-variants
 
 // Note: Opacity lighting approximation used in the GBuffer pass due to it being most visually

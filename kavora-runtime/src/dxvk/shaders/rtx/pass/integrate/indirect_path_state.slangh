@@ -46,10 +46,6 @@ PathState pathStateCreateEmpty(GeometryFlags geometryFlags)
   pathState.decalEncountered = false;
 
   pathState.portalSpace = geometryFlags.portalSpace;
-  pathState.indirectLightPortalID = RESTIR_GI_INVALID_INDIRECT_LIGHT_PORTAL_ID;
-  pathState.restirGiHasFoundRoughSurface = false;
-  pathState.restirGiHasHitGeometry = false;
-  pathState.restirGiHasHitOpaque = false;
   pathState.segmentHitDistance = 0.0;
 
   pathState.rayMask = OBJECT_MASK_ALL | (geometryFlags.objectMask & OBJECT_MASK_ALL_DYNAMIC);

@@ -315,7 +315,7 @@ final class KavoraRetainedSceneChecks {
         String toggle = "rtx.waterSim.enable";
         String wind = "rtx.waterSim.windEnabled", rings = "rtx.waterSim.ringsEnabled", sludge = "rtx.waterSim.sludgeEnabled";
         Map<String, String> options = Map.of(toggle, "True", OPTIONS[1], "16", OPTIONS[2], "True",
-                OPTIONS[3], "False", OPTIONS[4], "1", "rtx.integrateIndirectMode", "0",
+                OPTIONS[3], "False", OPTIONS[4], "1", "rtx.useDenoiserReferenceMode", "False",
                 "rtx.sparseRendering.enableSparseRendering", "False", wind, "False", rings, "False", sludge, "False");
         var previous = new HashMap<String, String>();
         long[] handles = new long[5];
@@ -516,45 +516,36 @@ final class KavoraRetainedSceneChecks {
     }
 
     private static void checkDecalCacheTransitions(ClientGameTestContext context, Probe probe) {
-        String previousMode = context.computeOnClient(client -> api().getConfigVariableResolved("rtx.integrateIndirectMode"));
-        String previousPreset = context.computeOnClient(client -> api().getConfigVariableResolved("rtx.graphicsPreset"));
-        try {
+        try (var gameplay = RuntimeOptionScope.acquire(context, "rtx.useDenoiserReferenceMode", "False")) {
             context.runOnClient(client -> {
-                api().setConfigVariable("rtx.graphicsPreset", "4");
                 api().setConfigVariable(OPTIONS[2], "False");
                 api().updateMaterial(probe.red, MaterialInfo.builder().hash(0x7f001)
                         .opaqueExt(MaterialInfoOpaqueEXT.builder().albedoConstant(1, 0, 0)
                                 .roughnessConstant(0).metallicConstant(1).build()).build());
                 probe.createDecal();
             });
-            for (String mode : new String[] { "3", "2" }) {
-                context.runOnClient(client -> api().setConfigVariable("rtx.integrateIndirectMode", mode));
-                context.waitFor(client -> mode.equals(api().getConfigVariableResolved("rtx.integrateIndirectMode")), 100);
-                if (mode.equals("2")) context.waitFor(client -> api().getNeuralRadianceCacheTrainingRecords() > 0, 100);
-                Pixels clear = capture(context, "cached-decal-" + mode + "-clear");
-                context.runOnClient(client -> probe.showDecal());
-                Pixels painted = capture(context, "cached-decal-" + mode + "-painted");
-                require(painted.blue > clear.blue + 500,
-                        "Decal is not visible with radiance cache mode " + mode + ": " + clear + " -> " + painted);
-                context.runOnClient(client -> probe.setDecalLayers(6));
-                Pixels stacked = capture(context, "cached-decal-" + mode + "-six-layers");
-                require(closeCount(painted.blue, stacked.blue),
-                        "A full decal bin displaced the top paint layer: " + painted + " -> " + stacked);
-                context.runOnClient(client -> probe.setDecalLayers(5));
-                Pixels lowerLayers = capture(context, "cached-decal-" + mode + "-five-layers");
-                require(lowerLayers.red > 500 && lowerLayers.blue < clear.blue + 50,
-                        "Removing the top paint layer did not expose the lower layers: " + lowerLayers);
-                context.runOnClient(client -> probe.hideDecal());
-                Pixels removed = capture(context, "cached-decal-" + mode + "-removed");
-                require(removed.blue < clear.blue + 50, "Removed cached decal remains visible: " + removed);
-            }
+            context.waitFor(client -> api().getNeuralRadianceCacheTrainingRecords() > 0, 100);
+            Pixels clear = capture(context, "cached-decal-nrc-clear");
+            context.runOnClient(client -> probe.showDecal());
+            Pixels painted = capture(context, "cached-decal-nrc-painted");
+            require(painted.blue > clear.blue + 500,
+                    "Decal is not visible with NRC: " + clear + " -> " + painted);
+            context.runOnClient(client -> probe.setDecalLayers(6));
+            Pixels stacked = capture(context, "cached-decal-nrc-six-layers");
+            require(closeCount(painted.blue, stacked.blue),
+                    "A full decal bin displaced the top paint layer: " + painted + " -> " + stacked);
+            context.runOnClient(client -> probe.setDecalLayers(5));
+            Pixels lowerLayers = capture(context, "cached-decal-nrc-five-layers");
+            require(lowerLayers.red > 500 && lowerLayers.blue < clear.blue + 50,
+                    "Removing the top paint layer did not expose the lower layers: " + lowerLayers);
+            context.runOnClient(client -> probe.hideDecal());
+            Pixels removed = capture(context, "cached-decal-nrc-removed");
+            require(removed.blue < clear.blue + 50, "Removed cached decal remains visible: " + removed);
         } finally {
             context.runOnClient(client -> {
                 probe.closeDecal();
                 api().updateMaterial(probe.red, material(0x7f001, 1, 0, 0));
                 api().setConfigVariable(OPTIONS[2], "True");
-                api().setConfigVariable("rtx.integrateIndirectMode", previousMode);
-                api().setConfigVariable("rtx.graphicsPreset", previousPreset);
             });
         }
     }

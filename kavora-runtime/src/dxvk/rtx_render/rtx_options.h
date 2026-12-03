@@ -137,15 +137,6 @@ namespace dxvk {
     WaitingForImplicitSwapchain = 2   // waiting for the app to create the device + implicit swapchain, we latch the vsync setting from there
   };
 
-  enum class IntegrateIndirectMode : int {
-    ImportanceSampled = 0,   // Importance sampled integration - provides the noisiest output and used primarily for reference comparisons
-    ReSTIRGI = 1,            // Importance Sampled + ReSTIR GI integrations
-    NeuralRadianceCache = 2, // Implements a live trained neural network to provide a world space radiance cache and allow the pathtracer to terminate paths earlier into the cache.
-    SHaRC = 3,               // Implements a Spatially Hashed Radiance Cache (SHaRC) to provide a world space radiance cache and allow the pathtracer to terminate paths earlier into the cache.        
-  
-    Count
-  };
-
   class RtxOptions {
 
     RTX_OPTION("rtx", fast_unordered_set, lightmapTextures, {},
@@ -422,7 +413,6 @@ namespace dxvk {
       RTX_OPTION("rtx.displacement", bool, enableDirectLighting, true, "Whether direct lighting accounts for displacement mapping");
       RTX_OPTION("rtx.displacement", bool, enableIndirectLighting, true, "Whether indirect lighting accounts for displacement mapping");
       RTX_OPTION("rtx.displacement", bool, enableNEECache, true, "Whether the NEE cache accounts for displacement mapping");
-      RTX_OPTION("rtx.displacement", bool, enableReSTIRGI, true, "Whether ReSTIR GI accounts for displacement mapping");
       RTX_OPTION("rtx.displacement", bool, enableIndirectHit, false, "Whether indirect ray hits account for displacement mapping (Enabling this is expensive.  Without it, non-perfect reflections of displaced objects will not show displacement.)");
       RTX_OPTION("rtx.displacement", bool, enablePSR, false, "Enable PSR (perfect reflections) for materials with displacement.  Rays that have been perfectly reflected off a POM surface will not collide correctly with other parts of that same surface.");
       RTX_OPTION("rtx.displacement", bool, silhouettesBehindTranslucency, true,
@@ -477,18 +467,6 @@ namespace dxvk {
     RTX_OPTION_ENV("rtx", bool, useRTXDI, true, "DXVK_USE_RTXDI",
                    "A flag indicating if RTXDI should be used, true enables RTXDI, false disables it and falls back on simpler light sampling methods.\n"
                    "RTXDI provides improved direct light sampling quality over traditional methods and should generally be enabled for improved direct lighting quality at the cost of some performance.");
-    RTX_OPTION_ARGS("rtx", IntegrateIndirectMode, integrateIndirectMode, IntegrateIndirectMode::SHaRC,
-                   "Indirect integration mode:\n"
-                   "0: Importance Sampled. Importance sampled mode uses typical GI sampling and it is not recommended for general use as it provides the noisiest output.\n"
-                   "   It serves as a reference integration mode for validation of other indirect integration modes.\n"
-                   "1: ReSTIR GI. ReSTIR GI provides improved indirect path sampling over \"Importance Sampled\" mode \n"
-                   "   with better indirect diffuse and specular GI quality at increased performance cost.\n"
-                   "2: RTX Neural Radiance Cache (NRC). NRC is an AI based world space radiance cache. It is live trained by the path tracer\n"
-                   "   and remains available as an alternative cache path.\n"
-                   "3: Spatially Hashed Radiance Cache (SHaRC). SHaRC is the default world-space radiance cache. It uses a spatial hash\n"
-                   "   to store radiance and allows paths to terminate early by looking up cached values.\n",
-                   args.environment = "RTX_INTEGRATE_INDIRECT_MODE",
-                   args.flags = RtxOptionFlags::UserSetting);
     RTX_OPTION_ARGS("rtx", UpscalerType, upscalerType, UpscalerType::DLSS, "Upscaling boosts performance with varying degrees of image quality tradeoff depending on the type of upscaler and the quality mode/preset.",
                     args.environment = "DXVK_UPSCALER_TYPE",
                     args.flags = RtxOptionFlags::UserSetting);
@@ -563,13 +541,8 @@ namespace dxvk {
                    "Denoising is important for filtering the raw noisy ray traced signal into a smoother and more stable result at the cost of some potential spatial/temporal artifacts (ghosting, boiling, blurring, etc).\n"
                    "Generally should remain enabled except when debugging behavior which requires investigating the output directly, or diagnosing denoising-related issues.");
     RTX_OPTION_ENV("rtx", bool, useDenoiserReferenceMode, false, "DXVK_USE_DENOISER_REFERENCE_MODE",
-                   "Enables reference \"denoiser\" (~ accumulation mode) when set to true, otherwise uses a standard denoiser.\n"
-                   "The reference denoiser accumulates frames over time to generate a reference multi-sample per pixel contribution\n"
-                   "which should converge slowly to the ideal result the renderer is working towards.\n"
-                   "It is useful for analyzing quality differences in various denoising methods, post-processing filters,\n"
-                   "or for more accurately comparing subtle effects of potentially biased rendering techniques\n"
-                   "which may be hard to see through noise and filtering.\n"
-                   "It is also useful for higher quality artistic renders of a scene beyond what is possible in real-time.");
+                   "Traces uncached surface light paths for every render pixel and accumulates the linear HDR image before reconstruction.\n"
+                   "The display uses the selected reconstruction mode. Choose native resolution for a 1:1 pixel comparison.");
 
     struct Accumulation {
       RTX_OPTION_ARGS("rtx.accumulation", uint32_t, numberOfFramesToAccumulate, 1024,
@@ -616,7 +589,7 @@ namespace dxvk {
     }
 
     static bool enablePreviousTLAS() {
-      return !isRayReconstructionEnabled() || useReSTIRGI();
+      return !isRayReconstructionEnabled();
     }
 
     struct AntiCulling {
@@ -1411,10 +1384,6 @@ namespace dxvk {
       index = std::distance(rayPortalModelTextureHashes().begin(), findResult);
 
       return true;
-    }
-
-    static bool useReSTIRGI() {
-      return integrateIndirectMode() == IntegrateIndirectMode::ReSTIRGI;
     }
 
     static bool shouldConvertToLight(const XXH64_hash_t& h) {

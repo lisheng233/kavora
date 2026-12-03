@@ -66,7 +66,6 @@ final class KavoraLightingChecks {
         logCelestialLights(context, "night");
         captureOption(context, "rtx.enableDirectLighting", "False", "night-no-direct");
         captureOption(context, "rtx.subsurface.enableThinOpaque", "False", "night-no-transmission");
-        captureOption(context, "rtx.spatiallyHashedRadianceCache.queryForThinOpaquePrimaryView", "False", "night-no-primary-cache");
         world.getServer().runOnServer(server -> KavoraSceneFixtures.commands(server, "time set 12300"));
         capture(context, "sunset");
         logCelestialLights(context, "sunset");
@@ -80,7 +79,6 @@ final class KavoraLightingChecks {
                 world.getServer().runOnServer(server -> KavoraSceneFixtures.commands(server, "time set " + time));
                 capture(context, "backlit-" + time);
                 logCelestialLights(context, "backlit-" + time);
-                captureOption(context, "rtx.spatiallyHashedRadianceCache.queryForThinOpaquePrimaryView", "False", "backlit-" + time + "-no-cache");
                 captureOption(context, "rtx.subsurface.enableThinOpaque", "False", "backlit-" + time + "-no-transmission");
             }
         }
@@ -88,25 +86,14 @@ final class KavoraLightingChecks {
     }
 
     private static void checkNightCache(ClientGameTestContext context, TestSingleplayerContext world) {
-        setOption(context, "rtx.graphicsPreset", "4");
-        String feedback = System.getProperty("kavora.gametest.lightingFilterFeedback");
-        if (feedback != null) setOption(context, "rtx.spatiallyHashedRadianceCache.cellFilterFeedback", feedback);
-        context.runOnClient(client -> {
-            var api = KavoraMod.renderer.getRemixApi();
-            for (String option : new String[]{"maxNumFramesToAccumulate", "staleFrameNumber", "cellFilterFeedback"}) {
-                LOGGER.info("Lighting cache {}={}", option,
-                        api.getConfigVariableResolved("rtx.spatiallyHashedRadianceCache." + option));
-            }
-        });
         world.getServer().runOnServer(server -> {
             KavoraSceneFixtures.commands(server, "time set 18000");
             server.getPlayerList().getPlayers().getFirst().teleportTo(server.overworld(),
                     18, -55, -7, Set.of(), 70, 15, true);
         });
         Path coldNight = capture(context, "cold-night");
-        captureOption(context, "rtx.integrateIndirectMode", "0", "night-path-traced");
+        captureOption(context, "rtx.useDenoiserReferenceMode", "True", "night-reference");
         captureOption(context, "rtx.enableDirectLighting", "False", "night-backlit-no-direct");
-        captureOption(context, "rtx.spatiallyHashedRadianceCache.cellFilterMode", "0", "night-backlit-no-filter");
         world.getServer().runOnServer(server -> KavoraSceneFixtures.commands(server, "time set 6000"));
         capture(context, "cache-day");
         world.getServer().runOnServer(server -> KavoraSceneFixtures.commands(server, "time set 18000"));
@@ -116,12 +103,8 @@ final class KavoraLightingChecks {
             Path image = capture(context, "cache-night-settling-" + sample);
             if (sample == 2) settledNight = image;
         }
-        captureOption(context, "rtx.spatiallyHashedRadianceCache.cellFilterFeedback", "0", "cache-night-no-feedback");
         captureOption(context, "rtx.enableDirectLighting", "False", "cache-night-after-day-no-direct");
-        context.runOnClient(client -> KavoraMod.renderer.getRemixApi()
-                .setConfigVariable("rtx.spatiallyHashedRadianceCache.resetHistory", "True"));
-        capture(context, "cache-night-reset");
-        captureOption(context, "rtx.integrateIndirectMode", "0", "cache-night-after-day-path-traced");
+        captureOption(context, "rtx.useDenoiserReferenceMode", "True", "cache-night-after-day-reference");
         captureOption(context, "rtx.debugView.debugViewIdx", "100", "night-direct-noisy");
         captureOption(context, "rtx.debugView.debugViewIdx", "106", "night-indirect-noisy");
         assertNightResponse(coldNight, settledNight);

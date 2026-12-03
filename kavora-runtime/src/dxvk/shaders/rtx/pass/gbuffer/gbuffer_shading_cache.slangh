@@ -24,7 +24,6 @@
 #include "rtx/pass/gbuffer/gbuffer_storage.slangh"
 #include "rtx/algorithm/volume_lighting.slangh"
 #include "rtx/pass/nrc/nrc_integrator_utilities.slangh"
-#include "rtx/pass/sharc/sharc_integrator_utilities.slangh"
 
 import "rtx/concept/surface/appearance_lighting.slang";
 
@@ -74,24 +73,19 @@ void updateNrcOnGBufferMiss(
     return;
   }
 
-  // Query path is always traced at the full ray tracing resolution
-  const uvec2 queryPixelCoordinate = pixelCoordinate;
-
-  // Update NRC Query Path
+  if (!cb.offlineReferenceAccumulation)
   {
     g_nrcMode = NrcMode::Query;
-
-    Nrc::updateNrcOnPrimaryMiss(queryPixelCoordinate, compactedCoordinate);
+    Nrc::updateNrcOnPrimaryMiss(pixelCoordinate, compactedCoordinate);
+    g_nrcMode = NrcMode::Disabled;
   }
-
-  g_nrcMode = NrcMode::Disabled;
 
   // Update NRC Training Path
   if (cb.allowNrcTraining)
   {
     uvec2 trainingPixelCoordinateInTrainingSpace;
     const bool hasTrainingPath = Nrc::calculateNrcTrainingPathForQueryPixel(
-      queryPixelCoordinate, cb.sparseRenderingArgs.resampledNrcTrainingPaths,
+      pixelCoordinate, cb.sparseRenderingArgs.resampledNrcTrainingPaths,
       RadianceCacheUpdateQueryReservoir, cb.nrcArgs, trainingPixelCoordinateInTrainingSpace);
 
     // Training paths are more sparse than Query paths, so filter the updates to pixels that have a training path
@@ -118,18 +112,13 @@ void updateGBufferHitCaches(
   vec3 gbufferSurfaceRadiance,
   __ref RNG randomState)
 {
-#if ENABLE_NRC || SHARC_UPDATE
+#if ENABLE_NRC
   if (!hasGBufferSlot(compactedCoordinate))
   {
     return;
   }
-#endif
 
-#if ENABLE_NRC
-  // Query path is always traced at the full ray tracing resolution
-  const uvec2 queryPixelCoordinate = pixelCoordinate;
-
-  // Update NRC Query Path
+  if (!cb.offlineReferenceAccumulation)
   {
     g_nrcMode = NrcMode::Query;
 
@@ -139,19 +128,18 @@ void updateGBufferHitCaches(
     queryThroughput = rcp(SharedIntegrationSurfacePdf[compactedCoordinate]);
 #endif
     const float rand01 = getNextSampleBlueNoise(randomState);
-    Nrc::updateNrcOnPrimaryHit(queryPixelCoordinate, compactedCoordinate,
+    Nrc::updateNrcOnPrimaryHit(pixelCoordinate, compactedCoordinate,
       surfaceInteraction.position, polymorphicSurfaceMaterialInteraction, -rayDirection,
       primaryPathHitDistance, queryThroughput, rand01, NrcQueryPathData0, NrcQueryPathData1);
+    g_nrcMode = NrcMode::Disabled;
   }
-
-  g_nrcMode = NrcMode::Disabled;
 
   // Update NRC Training Path
   if (cb.allowNrcTraining)
   {
     uvec2 trainingPixelCoordinateInTrainingSpace;
     const bool hasTrainingPath = Nrc::calculateNrcTrainingPathForQueryPixel(
-      queryPixelCoordinate, cb.sparseRenderingArgs.resampledNrcTrainingPaths,
+      pixelCoordinate, cb.sparseRenderingArgs.resampledNrcTrainingPaths,
       RadianceCacheUpdateQueryReservoir, cb.nrcArgs, trainingPixelCoordinateInTrainingSpace);
 
     // Training paths are more sparse than Query paths, so filter the updates to pixels that have a training path
@@ -170,25 +158,11 @@ void updateGBufferHitCaches(
 
     if (cb.debugView == DEBUG_VIEW_NRC_UPDATE_PIXEL)
     {
-      storeInDebugView(queryPixelCoordinate, hasTrainingPath);
+      storeInDebugView(pixelCoordinate, hasTrainingPath);
     }
   }
 #else
   unused(randomState);
-#endif
-
-#if SHARC_UPDATE
-  // SHaRC starts update paths at the G-buffer and serves queries after the first bounce.
-  uvec2 updatePixelCoordinate;
-  if (Sharc::calculateUpdatePathForQueryPixel(
-        pixelCoordinate, cb.sparseRenderingArgs.resampledSharcUpdatePaths,
-        RadianceCacheUpdateQueryReservoir, cb.sharcArgs, updatePixelCoordinate))
-  {
-    // Store radiance accumulated on the surface during GBuffer pass, this will be added to accumulated radiance
-    // between vertex 0 and vertex 1 for training paths in the indirect integrate pass
-    RadianceCacheUpdateGBufferSurfaceRadianceRG[updatePixelCoordinate] = gbufferSurfaceRadiance.rg;
-    RadianceCacheUpdateGBufferSurfaceRadianceB[updatePixelCoordinate] = gbufferSurfaceRadiance.b;
-  }
 #endif
 }
 

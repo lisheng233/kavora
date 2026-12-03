@@ -46,6 +46,7 @@
 #include "rtx_remix_texture_data.h"
 #include "rtx_remix_api_config.h"
 #include "rtx_ngx_wrapper.h"
+#include "rtx_neural_radiance_cache.h"
 
 #include <remix/remix_c.h>
 #include "rtx_remix_material_extensions.h"
@@ -1837,6 +1838,11 @@ namespace {
     if (!dxvkDevice) {
       return REMIXAPI_ERROR_CODE_REGISTERING_NON_REMIX_D3D9_DEVICE;
     }
+    if (!dxvk::RtxOptions::useDenoiserReferenceMode() &&
+        !dxvk::NeuralRadianceCache::checkIsSupported(dxvkDevice->GetDXVKDevice().ptr())) {
+      dxvk::Logger::err("[RTX] NRC gameplay requires a supported NVIDIA GPU and driver. Offline Reference Accumulation is available with rtx.useDenoiserReferenceMode.");
+      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+    }
     IDirect3D9* dxvkD3d9 = nullptr;
     HRESULT hr = dxvkDevice->GetDirect3D(&dxvkD3d9);
     if (FAILED(hr) || !dxvkD3d9) {
@@ -2304,7 +2310,10 @@ namespace {
     if (presenter->hasPendingInteropFrame()) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
-    if (device->GetDXVKDevice()->getDeviceStatus() != VK_SUCCESS) {
+    const auto& dxvkDevice = device->GetDXVKDevice();
+    const auto& nrc = dxvkDevice->getCommon()->metaNeuralRadianceCache();
+    if (dxvkDevice->getDeviceStatus() != VK_SUCCESS ||
+        (!dxvk::RtxOptions::useDenoiserReferenceMode() && nrc.hasFailed())) {
       return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
     }
     if (sceneExtent) {
@@ -2368,7 +2377,8 @@ namespace {
         device->GetDXVKDevice()->waitForSubmission();
       }
     }
-    return device->GetDXVKDevice()->getDeviceStatus() == VK_SUCCESS
+    return dxvkDevice->getDeviceStatus() == VK_SUCCESS &&
+      (dxvk::RtxOptions::useDenoiserReferenceMode() || !nrc.hasFailed())
       ? REMIXAPI_ERROR_CODE_SUCCESS : REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
   }
 

@@ -28,6 +28,7 @@
 #include "rtx_dlss_neural_rendering.h"
 #include "rtx_imgui.h"
 #include "rtx_ngx_wrapper.h"
+#include "rtx_options.h"
 
 namespace dxvk {
 
@@ -54,7 +55,7 @@ namespace dxvk {
 
   bool DlssNeuralRendering::isEnabled() const {
     const NGXContext& ngxContext = m_device->getCommon()->metaNGXContext();
-    return DlssNeuralRendering::enable() &&
+    return !RtxOptions::useDenoiserReferenceMode() && DlssNeuralRendering::enable() &&
       (!ngxContext.isDlssNeuralRenderingSupportChecked() || ngxContext.supportsDlssNeuralRendering());
   }
 

@@ -26,7 +26,6 @@
 #include "rtx_scene_manager.h"
 #include "rtx_light_manager.h"
 #include "rtx_neural_radiance_cache.h"
-#include "rtx_spatially_hashed_radiance_cache.h"
 #include "rtx_ray_reconstruction.h"
 #include "rtx_options.h"
 #include "rtx_shader_manager.h"
@@ -124,7 +123,7 @@ namespace dxvk {
   }
 
   bool SparseRendering::isEnabled() const {
-    if (!Options::enableSparseRendering()) {
+    if (!isEnabledByOptions()) {
       return false;
     }
 
@@ -133,13 +132,6 @@ namespace dxvk {
       //   RR has been tested to be able reconstruct sparse signal.
       ONCE(Logger::warn("[RTX Sparse Rendering] DLSS Ray Reconstruction is disabled; sparse rendering will not run. "
                         "It will resume automatically when DLSS Ray Reconstruction is re-enabled."));
-      return false;
-    }
-
-    // ReSTIR GI would have to apply bsdfFactor2.x to inactive pixels as well, which the sparse path does not do.
-    if (RtxOptions::integrateIndirectMode() == IntegrateIndirectMode::ReSTIRGI) {
-      ONCE(Logger::warn("[RTX Sparse Rendering] ReSTIR GI indirect illumination is not supported with sparse rendering; sparse rendering will not run. "
-                        "It will resume automatically when another indirect illumination mode is selected."));
       return false;
     }
 
@@ -466,17 +458,9 @@ namespace dxvk {
   }
 
   bool SparseRendering::isEnabledByOptions() {
-    if (!Options::enableSparseRendering()) {
-      return false;
-    }
-    // See SparseRendering::isEnabled() for explanation on why these checks are necessary.
-    if (!RtxOptions::isRayReconstructionEnabled()) {
-      return false;
-    }
-    if (RtxOptions::integrateIndirectMode() == IntegrateIndirectMode::ReSTIRGI) {
-      return false;
-    }
-    return true;
+    return Options::enableSparseRendering()
+        && !RtxOptions::useDenoiserReferenceMode()
+        && RtxOptions::isRayReconstructionEnabled();
   }
 
   bool SparseRendering::isEnabledAndSupported() const {
@@ -528,16 +512,13 @@ namespace dxvk {
   void SparseRendering::dispatchCacheUpdatePixels(RtxContext& ctx, DispatchResources frame) {
     const auto& args = frame.get<&RaytracingFrame::m_raytraceArgs>();
     // A frozen NRC leaves the cleared reservoir empty for its update rows.
-    const bool nrc = args.sparseRenderingArgs.resampledNrcTrainingPaths && args.allowNrcTraining;
-    if (!nrc && !args.sparseRenderingArgs.resampledSharcUpdatePaths) {
+    if (!args.sparseRenderingArgs.resampledNrcTrainingPaths || !args.allowNrcTraining) {
       return;
     }
 
     ScopedGpuProfileZone(&ctx, "Select Cache Update Pixels");
     ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, SelectCacheUpdatePixelsShader::getShader());
-    const auto& reservoir = nrc
-      ? ctx.getCommonObjects()->metaNeuralRadianceCache().getTrainingQueryReservoir()
-      : ctx.getCommonObjects()->metaSpatiallyHashedRadianceCache().getUpdateQueryReservoir();
+    const auto& reservoir = ctx.getCommonObjects()->metaNeuralRadianceCache().getTrainingQueryReservoir();
     ctx.bindResourceView(CACHE_UPDATE_PIXELS_BINDING_QUERY_RESERVOIR_INPUT_OUTPUT, reservoir.view, nullptr);
     ctx.bindResourceBuffer(CACHE_UPDATE_PIXELS_BINDING_ACTIVE_PIXEL_COUNT_INPUT,
       optionalBufferSlice(frame.get<&RaytracingFrame::m_sparseRenderingActivePixelCount>()));
@@ -588,11 +569,7 @@ namespace dxvk {
     args.enableLightIdentityResolution = ctx.getSceneManager().getLightManager().isLightIdentityTableBuilt() ? 1u : 0u;
     args.enableSparseAwareAlphaBlendSearch = Options::enableSparseAwareAlphaBlendSearch();
     NeuralRadianceCache& nrc = ctx.getCommonObjects()->metaNeuralRadianceCache();
-    args.resampledNrcTrainingPaths = resamplesNrcTrainingPaths(nrc.isActive());
-    SpatiallyHashedRadianceCache& sharc = ctx.getCommonObjects()->metaSpatiallyHashedRadianceCache();
-    args.resampledSharcUpdatePaths =
-      isActive() && sharc.isActive() && SpatiallyHashedRadianceCache::SharcOptions::enableUpdate();
-
+    args.resampledNrcTrainingPaths = resamplesNrcTrainingPaths(nrc.isFrameReady());
     // Uses the pixel count that the compacted storage capacity was sized for.
     const VkExtent3D& downscaledExtent = ctx.getResourceManager().getDownscaleDimensions();
     const uint32_t level = quantizeSamplingRate(calculateSamplingRate(downscaledExtent.width * downscaledExtent.height));

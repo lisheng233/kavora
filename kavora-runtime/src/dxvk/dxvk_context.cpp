@@ -25,6 +25,7 @@
 
 #include "dxvk_device.h"
 #include "dxvk_context.h"
+#include "rtx_render/rtx_options.h"
 #include "../d3d9/d3d9_state.h"
 #include "../d3d9/d3d9_spec_constants.h"
 
@@ -58,7 +59,8 @@ namespace dxvk {
   // NV-DXVK start: DLFG integration
   bool DxvkContext::isDLFGEnabled() const {
     ScopedCpuProfileZone();
-    return m_common->metaNGXContext().supportsDLFG() && DxvkDLFG::enable() && !m_common->metaDLFG().hasDLFGFailed();
+    return !RtxOptions::useDenoiserReferenceMode() && m_common->metaNGXContext().supportsDLFG() &&
+      DxvkDLFG::enable() && !m_common->metaDLFG().hasDLFGFailed();
   }
 
   uint32_t DxvkContext::dlfgInterpolatedFrameCount() const {

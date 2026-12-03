@@ -58,7 +58,6 @@ struct CompositeArgs {
 
   vec4 debugKnob;
 
-  uint usePostFilter;
   uint demodulateRoughness;
   float roughnessDemodulationOffset;
 
@@ -69,8 +68,6 @@ struct CompositeArgs {
   uint enableRtxdi;
 
   float primaryDirectMissLinearViewZ;
-  uint enableReSTIRGI;
-  float pixelHighlightReuseStrength;
   uint debugViewIdx;
 
   uint8_t compositePrimaryDirectDiffuse;
@@ -106,10 +103,8 @@ struct CompositeArgs {
 
   float stochasticAlphaBlendRadianceVolumeMultiplier;
   uint stochasticAlphaBlendDiscardBlackPixel;
-  uint enhanceAlbedo;
 
   float alphaBlendSurfacePackMult; // for packing/unpacking hitT into Float16 in AlphaBlendSurface
-  float postFilterThreshold;
   uint estimateRRSpecularMotionFromHitDistance;
   uint timeSinceStartMS;
 

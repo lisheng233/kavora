@@ -510,8 +510,6 @@ void geometryPSRResolverVertex(
 
   // If this is the last bounce, ignore translucent geometry (e.g. glass)
   // so that we don't end up with a translucent surface in the G-buffer.
-  // That results in ReSTIR GI not working on some parts of detailed glass objects,
-  // and therefore producing excessive noise.
   if (isLastBounce)
   {
     geometryPSRResolverState.rayMask &= ~OBJECT_MASK_TRANSLUCENT;

@@ -22,7 +22,6 @@
 #include "rtx_rtxdi_rayquery.h"
 #include "dxvk_device.h"
 #include "rtx_shader_manager.h"
-#include "rtx_restir_gi_rayquery.h"
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/raytrace_args.h"
@@ -394,14 +393,12 @@ namespace dxvk {
     }
 
     DxvkRayReconstruction& rayReconstruction = ctx.getCommonObjects()->metaRayReconstruction();
-    DxvkReSTIRGIRayQuery& restirGI = ctx.getCommonObjects()->metaReSTIRGIRayQuery();
 
     const bool isNrdAPrimaryDenoiser = RtxOptions::useDenoiser()
       && !rayReconstruction.useRayReconstruction()
       && !RtxOptions::useDenoiserReferenceMode();
 
-    // Gradients are only used when NRD is a primary denoiser and/or ReSTIR GI is using it
-    if (!isNrdAPrimaryDenoiser && !(restirGI.isActive() && restirGI.validateLightingChange())) {
+    if (!isNrdAPrimaryDenoiser) {
       return false;
     }
 
@@ -424,14 +421,12 @@ namespace dxvk {
   bool DxvkRtxdiRayQuery::getEnableDenoiserConfidence(RtxContext& ctx) const {
 
     DxvkRayReconstruction& rayReconstruction = ctx.getCommonObjects()->metaRayReconstruction();
-    DxvkReSTIRGIRayQuery& restirGI = ctx.getCommonObjects()->metaReSTIRGIRayQuery();
 
     const bool isNrdAPrimaryDenoiser = RtxOptions::useDenoiser()
       && !rayReconstruction.useRayReconstruction()
       && !RtxOptions::useDenoiserReferenceMode();
 
-    // Confidence is only used when NRD is a primary denoiser and in ReSTIR GI
-    return (isNrdAPrimaryDenoiser || restirGI.isActive())
+    return isNrdAPrimaryDenoiser
         && enableTemporalReuse() && getEnableDenoiserGradient(ctx) && enableDenoiserConfidence();
   }
 

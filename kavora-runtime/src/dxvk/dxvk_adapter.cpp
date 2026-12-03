@@ -595,7 +595,7 @@ namespace dxvk {
     enabledFeatures.vulkan12Features.uniformAndStorageBuffer8BitAccess = VK_TRUE;
     enabledFeatures.vulkan12Features.timelineSemaphore = VK_TRUE;
 
-    // NV-DXVK start: SHaRC requires 64-bit integers and buffer atomics
+    // NV-DXVK start: Enable supported 64-bit shader features
     enabledFeatures.core.features.shaderInt64 = m_deviceFeatures.core.features.shaderInt64;
     enabledFeatures.vulkan12Features.shaderBufferInt64Atomics = m_deviceFeatures.vulkan12Features.shaderBufferInt64Atomics;
     // NV-DXVK end

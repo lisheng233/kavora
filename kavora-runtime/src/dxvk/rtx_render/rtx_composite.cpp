@@ -33,7 +33,6 @@
 #include "rtx_context.h"
 #include "rtx_options.h"
 #include "rtx_ray_reconstruction.h"
-#include "rtx_restir_gi_rayquery.h"
 #include "rtx_debug_view.h"
 #include "rtx_sparse_rendering.h"
 
@@ -71,7 +70,6 @@ namespace dxvk {
         TEXTURE2D(COMPOSITE_SECONDARY_COMBINED_SPECULAR_RADIANCE_HIT_DISTANCE_INPUT)
         CONSTANT_BUFFER(COMPOSITE_CONSTANTS_INPUT)
         TEXTURE2D(COMPOSITE_BSDF_FACTOR_INPUT)
-        TEXTURE2D(COMPOSITE_BSDF_FACTOR2_INPUT)
         SAMPLER3D(COMPOSITE_VOLUME_FILTERED_RADIANCE_INPUT)
         TEXTURE2D(COMPOSITE_ALPHA_GBUFFER_INPUT)
         TEXTURE2D(COMPOSITE_COMPACTED_PIXEL_INDICES_INPUT)
@@ -82,7 +80,6 @@ namespace dxvk {
         RW_TEXTURE2D(COMPOSITE_ACCUMULATED_FINAL_OUTPUT_INPUT_OUTPUT)
 
         RW_TEXTURE2D(COMPOSITE_FINAL_OUTPUT)
-        RW_TEXTURE2D(COMPOSITE_LAST_FINAL_OUTPUT)
         RW_TEXTURE2D(COMPOSITE_ALPHA_BLEND_RADIANCE_OUTPUT)
         RW_TEXTURE2D(COMPOSITE_DEBUG_VIEW_OUTPUT)
       END_REFLECTED_PARAMETER(checkCompositeAlphaBlendSlots)
@@ -112,7 +109,6 @@ namespace dxvk {
         TEXTURE2D(COMPOSITE_SECONDARY_COMBINED_SPECULAR_RADIANCE_HIT_DISTANCE_INPUT)
         CONSTANT_BUFFER(COMPOSITE_CONSTANTS_INPUT)
         TEXTURE2D(COMPOSITE_BSDF_FACTOR_INPUT)
-        TEXTURE2D(COMPOSITE_BSDF_FACTOR2_INPUT)
         SAMPLER3D(COMPOSITE_VOLUME_FILTERED_RADIANCE_INPUT)
         TEXTURE2D(COMPOSITE_ALPHA_GBUFFER_INPUT)
         TEXTURE2D(COMPOSITE_ACTIVE_LOCAL_PIXEL_COORDS_INPUT)
@@ -128,7 +124,6 @@ namespace dxvk {
         RW_TEXTURE2D(COMPOSITE_ACCUMULATED_FINAL_OUTPUT_INPUT_OUTPUT)
 
         RW_TEXTURE2D(COMPOSITE_FINAL_OUTPUT)
-        RW_TEXTURE2D(COMPOSITE_LAST_FINAL_OUTPUT)
         RW_TEXTURE2D(COMPOSITE_ALPHA_BLEND_RADIANCE_OUTPUT)
         RW_TEXTURE2D(COMPOSITE_DEBUG_VIEW_OUTPUT)
         RW_TEXTURE2D(COMPOSITE_RR_SPECULAR_MOTION_INPUT_OUTPUT)
@@ -215,10 +210,7 @@ namespace dxvk {
     RemixGui::Combo("Indirect Light Enhancement Mode", &dlssEnhancementModeObject(), "Laplacian\0Normal Difference\0");
     RemixGui::DragFloat2("Direct/Indirect Light Sharpness", bsdfPowers, 0.01f, 0.01f, 20.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     RemixGui::DragFloat2("Direct/Indirect Light Max Strength", bsdfMaxValues, 0.01f, 0.1f, 200.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-    RemixGui::DragFloat("Pixel Highlight Reuse Strength", &pixelHighlightReuseStrengthObject(), 0.01f, 0.1f, 10.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
     RemixGui::DragFloat("Indirect Light Min Sharpen Roughness", &dlssEnhancementIndirectLightMinRoughnessObject(), 0.01f, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-    RemixGui::Checkbox("Use Post Filter", &usePostFilterObject());
-    RemixGui::DragFloat("Post Filter Threshold", &postFilterThresholdObject(), 0.01f, 0.0f, 100.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 
     if (bsdfPowers[0] != prevBsdfPowers[0]) {
       RemixGui::CheckRtxOptionPopups(&dlssEnhancementDirectLightPowerObject());
@@ -345,9 +337,7 @@ namespace dxvk {
     ctx->bindResourceView(COMPOSITE_SECONDARY_COMBINED_DIFFUSE_RADIANCE_HIT_DISTANCE_INPUT, resources.get<&RaytracingFrame::m_secondaryCombinedDiffuseRadiance>().view(Resources::AccessType::Read), nullptr);
     ctx->bindResourceView(COMPOSITE_SECONDARY_COMBINED_SPECULAR_RADIANCE_HIT_DISTANCE_INPUT, resources.get<&RaytracingFrame::m_secondaryCombinedSpecularRadiance>().view(Resources::AccessType::Read), nullptr);
 
-    const DxvkReSTIRGIRayQuery& restirGI = ctx->getCommonObjects()->metaReSTIRGIRayQuery();
     ctx->bindResourceView(COMPOSITE_BSDF_FACTOR_INPUT, resources.get<&RaytracingFrame::m_bsdfFactor>().view, nullptr);
-    ctx->bindResourceView(COMPOSITE_BSDF_FACTOR2_INPUT, restirGI.getBsdfFactor2().view, nullptr);
     ctx->bindResourceView(COMPOSITE_ALPHA_GBUFFER_INPUT, resources.get<&RaytracingFrame::m_alphaBlendGBuffer>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_ALPHA_BLEND_TRANSPORT_INPUT, resources.get<&RaytracingFrame::m_alphaBlendTransport>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_ACTIVE_LOCAL_PIXEL_COORDS_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingActiveLocalPixelCoords>().view, nullptr);
@@ -373,7 +363,6 @@ namespace dxvk {
     ctx->bindResourceView(COMPOSITE_FINAL_OUTPUT, resources.get<&RaytracingFrame::m_compositeOutput>().view(Resources::AccessType::Write), nullptr);
     ctx->bindResourceView(COMPOSITE_PRIMARY_COVERAGE_OUTPUT, resources.get<&RaytracingFrame::m_primaryCoverage>().view, nullptr);
     ctx->bindResourceView(COMPOSITE_ALPHA_BLEND_RADIANCE_OUTPUT, resources.get<&RaytracingFrame::m_alphaBlendRadiance>().view(Resources::AccessType::Write), nullptr);
-    ctx->bindResourceView(COMPOSITE_LAST_FINAL_OUTPUT, restirGI.isActive() ? restirGI.getLastCompositeOutput().view(Resources::AccessType::Write) : nullptr, nullptr);
     ctx->bindResourceView(COMPOSITE_BLUE_NOISE_TEXTURE, ctx->getResourceManager().getBlueNoiseTexture(ctx), nullptr);
     ctx->bindResourceView(COMPOSITE_VALUE_NOISE_SAMPLER, ctx->getResourceManager().getValueNoiseLut(ctx), nullptr);
     Rc<DxvkSampler> valueNoiseSampler = ctx->getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT);
@@ -413,21 +402,12 @@ namespace dxvk {
     compositeArgs.debugKnob = ctx->getCommonObjects()->metaDebugView().debugKnob();
     compositeArgs.demodulateRoughness = settings.demodulateRoughness;
     compositeArgs.roughnessDemodulationOffset = settings.roughnessDemodulationOffset;
-    compositeArgs.usePostFilter = usePostFilter()
-      && (RtxOptions::useDenoiser() || RtxOptions::isRayReconstructionEnabled())
-      && !RtxOptions::useDenoiserReferenceMode()
-      && RtxOptions::useReSTIRGI();
-
     auto& rayReconstruction = ctx->getCommonObjects()->metaRayReconstruction();
-    compositeArgs.postFilterThreshold = postFilterThreshold();
-    compositeArgs.pixelHighlightReuseStrength = 1.0 / pixelHighlightReuseStrength();
     compositeArgs.enableRtxdi = RtxOptions::useRTXDI();
-    compositeArgs.enableReSTIRGI = RtxOptions::useReSTIRGI();
     compositeArgs.sparseRenderingArgs = resources.get<&RaytracingFrame::m_raytraceArgs>().sparseRenderingArgs;
     compositeArgs.volumeArgs = resources.get<&RaytracingFrame::m_raytraceArgs>().volumeArgs;
     compositeArgs.useRayReconstruction = ctx->useRayReconstruction();
     compositeArgs.enableCoverageAov = resources.get<&RaytracingFrame::m_primaryCoverage>().isValid() ? 1u : 0u;
-    compositeArgs.enhanceAlbedo = ctx->useRayReconstruction() && rayReconstruction.enableDetailEnhancement();
     compositeArgs.estimateRRSpecularMotionFromHitDistance = rayReconstruction.useSpecularHitDistance();
     compositeArgs.enableDlssNrVolumetricControlMask = resources.get<&RaytracingFrame::m_raytraceArgs>().enableDlssNrVolumetricControlMask;
 

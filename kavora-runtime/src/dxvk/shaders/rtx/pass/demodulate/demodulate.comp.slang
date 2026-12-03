@@ -269,10 +269,6 @@ void outputToDebugViewAtTheEnd(
     break;
   case DEBUG_SURFACE_LOBE_CONSISTENCY:
     // Check for consistency between Geometry Flags and Primary/Secondary Diffuse/Specular surfaces
-    // Note: Do you like nested if statements because I don't. This logic should encapsulate all the potential paths that can result
-    // from combinations of geometry flags and things like ReSTIR GI's presence to catch radiance in output variables where it shouldn't be.
-    // May need to be updated in the future if any of that changes though.
-
     // Note: Primary direct diffuse and specular will always be potentially written to in every path
     // so they do not need to be checked for consistency purposes.
     bool primaryIndirectDiffuseConsistencyCheckFailure = false;
@@ -289,27 +285,11 @@ void outputToDebugViewAtTheEnd(
         // Primary Specular Indirect Only
         if (!geometryFlags.firstSampledLobeUsesDiffuseSignal)
         {
-          if (cb.enableReSTIRGI)
-          {
-            // Note: ReSTIR GI may output indirect diffuse even when only indirect specular was selected to be integrated.
-            primaryIndirectDiffuseConsistencyCheckFailure |= primaryIndirectDiffuseOutput.a != kEmptyPixelHitDistance;
-          }
-          else
-          {
-            primaryIndirectDiffuseConsistencyCheckFailure |= any(primaryIndirectDiffuseOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
-          }
+          primaryIndirectDiffuseConsistencyCheckFailure |= any(primaryIndirectDiffuseOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
         }
         else // Primary Diffuse Indirect Only
         {
-          if (cb.enableReSTIRGI)
-          {
-            // Note: ReSTIR GI may output indirect specular even when only indirect specular was selected to be integrated.
-            primaryIndirectSpecularConsistencyCheckFailure |= primaryIndirectSpecularOutput.a != kEmptyPixelHitDistance;
-          }
-          else
-          {
-            primaryIndirectSpecularConsistencyCheckFailure |= any(primaryIndirectSpecularOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
-          }
+          primaryIndirectSpecularConsistencyCheckFailure |= any(primaryIndirectSpecularOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
         }
 
         secondaryCombinedDiffuseConsistencyCheckFailure |= any(secondaryCombinedDiffuseOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
@@ -320,7 +300,6 @@ void outputToDebugViewAtTheEnd(
         // Note: Secondary signals are combined so there is no way to check for which one the indirect
         // integrated lobe was factored into.
 
-        // Note: Not even ReSTIR GI should be outputting indirect diffuse/specular data when the primary surface was not selected for integration.
         primaryIndirectDiffuseConsistencyCheckFailure |= any(primaryIndirectDiffuseOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
         primaryIndirectSpecularConsistencyCheckFailure |= any(primaryIndirectSpecularOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
       }
@@ -331,27 +310,11 @@ void outputToDebugViewAtTheEnd(
       {
         if (!geometryFlags.firstSampledLobeUsesDiffuseSignal)
         {
-          if (cb.enableReSTIRGI)
-          {
-            // Note: ReSTIR GI may output indirect diffuse even when only indirect diffuse was selected to be integrated.
-            primaryIndirectDiffuseConsistencyCheckFailure |= primaryIndirectDiffuseOutput.a != kEmptyPixelHitDistance;
-          }
-          else
-          {
-            primaryIndirectDiffuseConsistencyCheckFailure |= any(primaryIndirectDiffuseOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
-          }
+          primaryIndirectDiffuseConsistencyCheckFailure |= any(primaryIndirectDiffuseOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
         }
         else // Primary Diffuse Indirect Only
         {
-          if (cb.enableReSTIRGI)
-          {
-            // Note: ReSTIR GI may output indirect specular even when only indirect specular was selected to be integrated.
-            primaryIndirectSpecularConsistencyCheckFailure |= primaryIndirectSpecularOutput.a != kEmptyPixelHitDistance;
-          }
-          else
-          {
-            primaryIndirectSpecularConsistencyCheckFailure |= any(primaryIndirectSpecularOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
-          }
+          primaryIndirectSpecularConsistencyCheckFailure |= any(primaryIndirectSpecularOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
         }
 
         secondaryCombinedDiffuseConsistencyCheckFailure |= any(secondaryCombinedDiffuseOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
@@ -633,9 +596,8 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
   primaryDemodulationData.perceptualRoughness = primaryPerceptualRoughness;
   primaryDemodulationData.linearViewZ = primaryLinearViewZ;
 
-  // If rtxdi and restir gi are enabled, the primary surface input is dense and demodulation can always be enabled.
   const bool primaryInputValid =
-    (cb.enableRtxdi && cb.enableReSTIRGI) || geometryFlags.primarySelectedIntegrationSurface;
+    geometryFlags.primarySelectedIntegrationSurface;
 
   if (primaryInputValid)
   {

@@ -530,7 +530,7 @@ Option Layers identifies their owner; a gameplay profile cannot override a
 Quality Presets value.
 
 Setting `rtx.rayreconstruction.pathTracerPreset = 0` is not a per-key change.
-It resets the whole preset's tuning, including ReSTIR GI, lobe probabilities,
+It resets the whole preset's tuning, including lobe probabilities,
 NEE cache and filters, to runtime defaults. These option registrations and
 preset contents belong to kavora-runtime and may change with a runtime update.
 

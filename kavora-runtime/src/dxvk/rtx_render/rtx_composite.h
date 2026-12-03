@@ -135,11 +135,6 @@ namespace dxvk {
     RTX_OPTION("rtx", bool, stochasticAlphaBlendEnableFilter, true, "Filter samples to suppress noise.");
     RTX_OPTION("rtx", bool, stochasticAlphaBlendDiscardBlackPixel, false, "Discard black pixels.");
 
-    RTX_OPTION_ARGS("rtx", bool, usePostFilter, true, "Uses post filter to remove fireflies in the denoised result.",
-                    args.flags = RtxOptionFlags::UserSetting);
-    RTX_OPTION_ARGS("rtx", float, postFilterThreshold, 3.0f, "Clamps a pixel when its luminance exceeds x times of the average.",
-                    args.flags = RtxOptionFlags::UserSetting);
-
     RTX_OPTION("rtx", bool,  enableDLSSEnhancement, true, "Enhances lighting details when DLSS is on.");
     RTX_OPTION("rtx", float, dlssEnhancementDirectLightPower, 0.7f, "The overall strength of direct lighting enhancement.");
     RTX_OPTION("rtx", float, dlssEnhancementIndirectLightPower, 1.0f, "The overall strength of indirect lighting enhancement.");
@@ -148,6 +143,5 @@ namespace dxvk {
     RTX_OPTION("rtx", float, dlssEnhancementIndirectLightMinRoughness, 0.3f, "The reference roughness in indirect lighting enhancement.");
     RTX_OPTION("rtx", EnhancementMode, dlssEnhancementMode, EnhancementMode::NormalDifference,
       "The enhancement filter type. Valid values: <Normal Difference=1, Laplacian=0>. Normal difference mode provides more normal detail at the cost of some noise. Laplacian mode is less aggressive.");
-    RTX_OPTION("rtx", float, pixelHighlightReuseStrength, 0.5, "The specular portion when we reuse last frame's pixel value.");
   };
 } // namespace dxvk

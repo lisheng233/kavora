@@ -89,10 +89,7 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
   int2 pixelCoordinate = int2(loadLaunchPixelCoordinate(threadIndex, ActivePixelCoords, cb.sparseRenderingArgs));
 
   RAB_Surface surface = RAB_GetGBufferSurface(pixelCoordinate, false, int2(compactedCoordinate));
-  if (!cb.enableReSTIRGI)
-  {
-    imageStore(GBufferLast, pixelCoordinate, RAB_PackLastFrameGBuffer(surface));
-  }
+  imageStore(GBufferLast, pixelCoordinate, RAB_PackLastFrameGBuffer(surface));
 
   if (!RAB_IsSurfaceValid(surface))
   {

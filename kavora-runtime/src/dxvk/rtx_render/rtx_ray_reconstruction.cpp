@@ -44,7 +44,6 @@
 #include "rtx_shaders/prepare_ray_reconstruction.h"
 #include "rtx_shader_manager.h"
 #include "rtx_ray_reconstruction.h"
-#include "rtx_restir_gi_rayquery.h"
 
 namespace dxvk {
 
@@ -209,7 +208,6 @@ namespace dxvk {
       constants.enableDisocclusionMaskBlur = enableDisocclusionMaskBlur();
       constants.disocclusionMaskBlurRadius = disocclusionMaskBlurRadius();
       constants.rcpSquaredDisocclusionMaskBlurGaussianWeightSigma = 1.0f / (disocclusionMaskBlurNormalizedGaussianWeightSigma() * disocclusionMaskBlurNormalizedGaussianWeightSigma());
-      constants.enableReSTIRGI = RtxOptions::useReSTIRGI();
       constants.enableOpticalGuide = resolveOpticalGuides;
       constants.useCameraFogGuide = frameConstants.useCameraFogGuide;
       constants.sparseRenderingArgs = frameConstants.sparseRenderingArgs;
@@ -386,7 +384,6 @@ namespace dxvk {
 
       RemixGui::Checkbox("Estimate Specular Motion From Hit Distance", &useSpecularHitDistanceObject());
       RemixGui::Checkbox("Preserve Settings in Native Mode", &preserveSettingsInNativeModeObject());
-      RemixGui::Checkbox("DLSS-RR Detail Enhancement", &enableDetailEnhancementObject());
       RemixGui::Checkbox("DLSS-RR Demodulate Roughness", &demodulateRoughnessObject());
       RemixGui::DragFloat("DLSS-RR Roughness Sensitivity", &upscalerRoughnessDemodulationOffsetObject(), 0.01f, 0.0f, 2.0f, "%.3f");
       RemixGui::DragFloat("DLSS-RR Roughness Multiplier", &upscalerRoughnessDemodulationMultiplierObject(), 0.01f, 0.0f, 20.0f, "%.3f");

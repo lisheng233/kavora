@@ -47,7 +47,6 @@ namespace dxvk {
   class RtxContext;
   class DxvkDevice;
   class NrcContext;
-  class DxvkPipelineManager;
 
   // Manages resources for and interactions with Neural Radiance Cache (NRC) context
   class NeuralRadianceCache : public RtxPass {
@@ -191,7 +190,7 @@ namespace dxvk {
     // Returns if NRC is supported
     static bool checkIsSupported(const DxvkDevice* device);
 
-    void prewarmShaders(DxvkPipelineManager& pipelineManager) const;
+    void prewarmShaders(const DxvkDevice& device) const;
 
     // To be called after both query and training PT passes completed to get a resolved radiance output
     void dispatchTrainingAndResolve(RtxContext& ctx, NrcResolveFrame frame);
@@ -230,8 +229,13 @@ namespace dxvk {
       return m_numberOfTrainingRecords.load(std::memory_order_relaxed);
     }
 
-    bool isActiveForStats() const {
-      return m_isActiveForStats.load(std::memory_order_relaxed);
+    // True after the SDK accepts the frame and its buffers can be used by the shaders.
+    bool isFrameReady() const {
+      return m_frameReady.load(std::memory_order_relaxed);
+    }
+
+    bool hasFailed() const {
+      return m_failed.load(std::memory_order_relaxed);
     }
 
   private:
@@ -266,6 +270,7 @@ namespace dxvk {
     // Delaying definition to cpp so that nrc header does not need to be included in this scope
     std::unique_ptr<nrc::ContextSettings> m_nrcCtxSettings;
 
+    DxvkDevice* const      m_device;
     Rc<NrcContext>         m_nrcCtx;
     Rc<DxvkBuffer>         m_numberOfTrainingRecordsStaging;   // CPU visible buffer keeping a track of number of NRC training records
 
@@ -287,7 +292,8 @@ namespace dxvk {
     // Holds the render dimensions that NRC launches over and maps training cells to.
     // ContextSettings::frameDimensions can be smaller, see calculateQueryDimensions.
     nrc_uint2              m_renderDimensions = nrc_uint2 { 0, 0 };
-    std::atomic<bool>       m_isActiveForStats = false;
+    std::atomic<bool>      m_frameReady = false;
+    std::atomic<bool>      m_failed = false;
     std::atomic<uint32_t>   m_numberOfTrainingRecords = 0;   // Number of training records reported by NRC - reported with kMaxFramesInFlight frame delay
     float                  m_smoothedNumberOfTrainingRecords = 0.f;
     uint32_t               m_smoothingResetFrameIdx = UINT32_MAX;

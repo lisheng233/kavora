@@ -21,7 +21,6 @@
 */
 #pragma once
 
-#include "rtx/pass/sharc/sharc.slangh"
 import "rtx/utility/quaternion.slang";
 #include "rtx/concept/ray_portal/ray_portal.slangh"
 #include "rtx/utility/packing.slangh"
@@ -84,13 +83,12 @@ struct PathState : IBasePayloadState
                      //   continuePath(bool:1b)
                      //   unused(1b)
                      //   decalEncountered(bool:1b)
-                     //   restirGiHasHitGeometry(bool:1b)
-                     //   restirGiHasHitOpaque(bool:1b)
+                     //   unused(2b)
                      //   enableNeeCacheAfterFirstBounce(bool:1b)
-                     //   restirGiHasFoundRoughSurface(bool:1b)
+                     //   unused(1b)
                      // [8-15]: rayMask
                      // [16-23]: PortalSpace(uint:2b),
-                     //          indirectLightPortalID(uint:2b),
+                     //          unused(2b),
                      //          bounceIteration(uint:4b)
                      // [24-31]: roughness (unorm8)
 
@@ -317,29 +315,6 @@ struct PathState : IBasePayloadState
   }
 #endif
 
-#if SHARC_QUERY
-  float prevPerceptualRoughness;
-#endif
-
-#if SHARC_UPDATE
-  SharcState sharcState;
-#endif 
-
-#if SHARC_UPDATE && SHARC_QUERY
-  // Update paths leave prevPerceptualRoughness unused, so a negative value marks them.
-  property bool isSharcUpdate
-  {
-    get { return prevPerceptualRoughness < 0.0f; }
-    set { prevPerceptualRoughness = newValue ? -1.0f : 0.0f; }
-  }
-#else
-  property bool isSharcUpdate
-  {
-    get { return SHARC_UPDATE != 0; }
-    set { }
-  }
-#endif
-
   // Variants without a reader keep these out of the payload.
 #if !NEE_CACHE_ENABLE
   property uint16_t neeCacheCellOffset
@@ -423,28 +398,10 @@ struct PathState : IBasePayloadState
       set { _packedBytes = packedFlagAssign(_packedBytes, 1u << 3, newValue); }
   }
 
-  property bool restirGiHasHitGeometry
-  {
-      get { return packedFlagGet(_packedBytes, 1u << 4); }
-      set { _packedBytes = packedFlagAssign(_packedBytes, 1u << 4, newValue); }
-  }
-
-  property bool restirGiHasHitOpaque
-  {
-      get { return packedFlagGet(_packedBytes, 1u << 5); }
-      set { _packedBytes = packedFlagAssign(_packedBytes, 1u << 5, newValue); }
-  }
-
   property bool enableNeeCacheAfterFirstBounce
   {
       get { return packedFlagGet(_packedBytes, 1u << 6); }
       set { _packedBytes = packedFlagAssign(_packedBytes, 1u << 6, newValue); }
-  }
-
-  property bool restirGiHasFoundRoughSurface
-  {
-      get { return packedFlagGet(_packedBytes, 1u << 7); }
-      set { _packedBytes = packedFlagAssign(_packedBytes, 1u << 7, newValue); }
   }
 
   property bool directionAltered
@@ -466,12 +423,6 @@ struct PathState : IBasePayloadState
   {
       get { return (PortalSpace2BitsType)((_packedBytes >> 16) & 0b11u); }
       set { _packedBytes = (_packedBytes & ~(0b11u << 16)) | ((uint)newValue << 16); }
-  }
-
-  property uint8_t indirectLightPortalID
-  {
-      get { return (uint8_t)((_packedBytes >> 18) & 0b11u); }
-      set { _packedBytes = (_packedBytes & ~(0b11u << 18)) | ((uint(newValue) & 0b11u) << 18); }
   }
 
   property uint8_t bounceIteration
@@ -536,12 +487,6 @@ struct PathState : IBasePayloadState
       useRussianRoulette = useRussianRoulette && cb.nrcArgs.updateAllowRussianRoulette;
     }
 #endif    
-#if SHARC_UPDATE
-    if (isSharcUpdate)
-    {
-      useRussianRoulette = useRussianRoulette && cb.sharcArgs.updateAllowRussianRoulette;
-    }
-#endif
 
     return useRussianRoulette;
   }
@@ -587,9 +532,6 @@ struct PathState : IBasePayloadState
 #if ENABLE_NRC
     // Note: it is slightly more performant to have the NRC mode hint second
     addCoherenceHintAsLeastImportant1Bit(isNrcUpdate, coherenceHints, numCoherenceHints);
-#endif
-#if SHARC_UPDATE && SHARC_QUERY
-    addCoherenceHintAsLeastImportant1Bit(isSharcUpdate, coherenceHints, numCoherenceHints);
 #endif
     return true;
   }

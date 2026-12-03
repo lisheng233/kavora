@@ -350,11 +350,6 @@ to supply incremental patches. Texture memory also
 includes driver and GPU allocations, so Java heap usage alone does not measure
 the process's texture footprint.
 
-SHaRC allocates its surface-filter resources only while that filter is selected.
-Its two filtered-lighting histories retain RGB at the original half-float
-precision; hash-slot ownership is held once in the guidance buffer. At the
-default four million entries, the two histories occupy 64 MiB together.
-
 API meshes without skinning use build-only BLAS storage. Instance transforms,
 material changes, and smooth-normal generation do not require mutable vertex
 positions. Skinned meshes and view models retain BLAS update support; once a

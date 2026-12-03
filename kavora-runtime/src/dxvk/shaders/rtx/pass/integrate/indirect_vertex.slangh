@@ -25,8 +25,6 @@
 #include "rtx/pass/integrate/indirect_path_state.slangh"
 #include "rtx/pass/integrate/indirect_nee.slangh"
 #include "rtx/pass/integrate/indirect_nrc.slangh"
-#include "rtx/pass/integrate/indirect_restir.slangh"
-#include "rtx/pass/sharc/sharc_integrator_utilities.slangh"
 #include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
 
 // Integrates a hit and decides whether to continue the indirect path.
@@ -150,56 +148,13 @@ void integratePathVertex(
   if (rayInteractionHasHit(rayInteraction) && !pathState.continueResolving)
   {
     // Cache training must retain the transport that query paths approximate.
-    bool simplifySecondarySurface = !pathState.isSharcUpdate;
-#if ENABLE_NRC
-    simplifySecondarySurface &= !pathState.isNrcUpdate;
-#endif
+    const bool simplifySecondarySurface = TRUE_OR_CHECK_WHEN_NRC_ENABLED(!pathState.isNrcUpdate);
     applyThinOpaqueRayPolicy(polymorphicSurfaceMaterialInteraction, simplifySecondarySurface, pathState.insideMedium);
   }
 
   // We can encounter a POM surface during resolving (as it's a shared function).  But if POM is disabled in indirect cases
   //  we must also handle that case and ensure nothing tries to use POM elsewhere.
   pomOpaqueSurfaceEncountered = pomOpaqueSurfaceEncountered && cb.pomEnableIndirectLighting;
-
-#if ENABLE_RESTIR_GI
-  // Output ReSTIR GI geometry information
-
-  if (cb.enableReSTIRGI && !pathState.restirGiHasHitGeometry)
-  {
-    if (pathState.continueResolving)
-    {
-      if (firstRayPortal != invalidRayPortalIndex)
-      {
-        pathState.indirectLightPortalID = firstRayPortal;
-      }
-    }
-    else
-    {
-      vec3 hitPosition;
-      vec3 hitNormal = vec3(0,0,0);
-      if (rayInteractionHasHit(rayInteraction))
-      {
-        hitPosition = surfaceInteraction.position;
-        hitNormal = surfaceInteraction.geometryNormal;
-
-        // Only consider geometry from opaque surfaces.
-        // Suppose an indirect ray goes through glass and then hits a bright opaque wall, the light is coming from the opaque wall,
-        // not glass. Therefore we should record a sample on the wall instead of glass.
-        const uint materialType = polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction);
-        pathState.restirGiHasHitOpaque = (materialType == surfaceMaterialTypeOpaque);
-        pathState.restirGiHasHitGeometry = (materialType == surfaceMaterialTypeOpaque);
-      }
-      else
-      {
-        // When ray miss occurs, we assume the sample is on the sky dome with a large distance to the scene.
-        const float skyDomeDistance = 1e5;
-        hitPosition = pathState.origin + float3(pathState.direction) * skyDomeDistance;
-        hitNormal = -pathState.direction;
-      }
-      ReSTIRGI_StoreHitGeometry(RestirGIHitGeometry, pathState.pixelCoordinate, hitPosition, hitNormal, pathState.indirectLightPortalID);
-    }
-  }
-#endif
 
   if (rayInteractionHasHit(rayInteraction))
   {
@@ -225,22 +180,11 @@ void integratePathVertex(
       pathState.pixelCoordinate, pathState.isNrcUpdate, pathState.nrcPathState, false);
 #endif
 
-#if SHARC_UPDATE
-    if (pathState.isSharcUpdate)
-    {
-      if (cb.debugView == DEBUG_VIEW_SHARC_UPDATE_RADIANCE && (round(cb.debugKnob.x) == pathState.bounceIteration))
-      {
-        storeInDebugView(Sharc::calculateUpdatePixelCoordinate(pathState.pixelCoordinate, cb.sharcArgs), emissiveRadiance);
-      }
-      Sharc::onMiss(pathState.sharcState, cb.sharcArgs, emissiveRadiance);
-    }
-#endif
   }
   // Handle emissive radiance and attenuation from the Resolve function
 
   // Note: When accumulating radiance/throughput from the resolve logic, emissive takes priority
   // over attenuation so that emissive surfaces do not attenuate themselves.
-  float oldLuminance = calcBt709Luminance(pathState.radiance);
   accumulateRadiance(pathState, emissiveRadiance);
   accumulateThroughput(pathState, radianceAttenuation);
 
@@ -283,16 +227,6 @@ void integratePathVertex(
 
     // Terminate prior to resolving surface's emissive contribution if NRC indicates so and boostEmissives is not enabled.
     if (nrcProgressState == NrcProgressState::TerminateImmediately && !cb.nrcArgs.boostEmissives)
-    {
-      pathState.continuePath = false;
-      return;
-    }
-  }
-
-  // Process SHaRC arrival transport before integrating destination-local lighting.
-  if (ENABLE_SHARC && rayInteractionHasHit(rayInteraction) && !pathState.continueResolving)
-  {
-    if (!Sharc::onHitBeforeDirectLighting(pathState, polymorphicSurfaceMaterialInteraction, cb.sharcArgs, surfaceInteraction))
     {
       pathState.continuePath = false;
       return;
@@ -381,9 +315,6 @@ void integratePathVertex(
     RNG randomState = createRNGStream(pathState.pixelCoordinate, cb.frameIdx, RNGStream::IndirectLighting,
       pathState.calculateRNGOffset(kRNGOffsetSampleClosestHitShader));
 
-    float restirHitT = kMissHitDistance;
-    updateReSTIRGIHitDistance(oldLuminance, calcBt709Luminance(pathState.radiance), restirHitT, pathState.accumulatedHitDistance);
-
     // Held in half precision across the light sampling. sampleDirection clamps it below float16Max.
     f16vec3 sampledContinuationThroughput;
     uint8_t continuationLobe = 0;
@@ -403,12 +334,6 @@ void integratePathVertex(
       if (cb.enableRaytracedRenderTarget && materialType == surfaceMaterialTypeOpaque &&
           (continuationLobe == opaqueLobeTypeDiffuseReflection || continuationLobe == opaqueLobeTypeDiffuseTransmission)) {
         pathState.specularOnlyCameraPath = false;
-      }
-
-      // Stop recording hit geometry when translucent material emitting a scattering ray
-      if (materialType == surfaceMaterialTypeTranslucent && dot(sampledRay.direction, pathState.direction) < 0.9)
-      {
-        pathState.restirGiHasHitGeometry = true;
       }
 
       // Set the ray into the path vertex state
@@ -646,34 +571,13 @@ void integratePathVertex(
             cell.insertSlotTask(lightTask, neeLight, isLightTask);
           }
 
-          float specularPortion = calcBt709Luminance(specularLight) / calcBt709Luminance(neeLight);
-
           accumulateRadiance(pathState, neeLight);
-
-          float hitT = pathState.accumulatedHitDistance;
-          if (opaqueSurfaceMaterialInteraction.isotropicRoughness <= cb.reSTIRGIVirtualSampleRoughnessThreshold
-            && specularPortion >= cb.reSTIRGIVirtualSampleSpecularThreshold)
-          {
-            hitT += length(lightSample.position - surfaceInteraction.position);
-          }
-
-          updateReSTIRGIHitDistance(oldLuminance, calcBt709Luminance(pathState.radiance), restirHitT, min(hitT, float16Max));
         }
       }
     }
 
     // Terminate the path if NRC requested it
     if (ENABLE_NRC && nrcProgressState == NrcProgressState::TerminateAfterDirectLighting)
-    {
-      pathState.continuePath = false;
-      return;
-    }
-
-    // Update SHaRC on hit after direct lighting
-    bool sharcContinueTracing = Sharc::onHitAfterDirectLighting(pathState, cb.sharcArgs, surfaceInteraction.position, surfaceInteraction.geometryNormal, pathState.radiance, randomState, false,
-      polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque &&
-      isThinOpaqueSubsurfaceMaterial(opaqueSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction)));
-    if (!sharcContinueTracing)
     {
       pathState.continuePath = false;
       return;
@@ -742,126 +646,6 @@ void integratePathVertex(
       }
     }
 
-#if !ENABLE_NRC && !ENABLE_SHARC
-    // Steal samples from restir gi
-    if (cb.enableReSTIRGI
-      && cb.enableReSTIRGISampleStealing > 0
-      && isOpaqueMaterial)
-    {
-      // Perform some safety checks, and if lucky, steal some high quality samples from ReSTIR GI reservoirs
-      ivec2 pixelCoordinate;
-      bool isWithinGbuffer = calculateScreenBoundedPixelCoordinate(
-        cb.camera.prevWorldToProjectionJittered,
-        surfaceInteraction.position, pixelCoordinate);
-
-      if (cb.reSTIRGISampleStealingJitter > 0)
-      {
-        vec2 jitterUV = vec2(getNextSampleBlueNoise(randomState), getNextSampleBlueNoise(randomState)) * 2.0 - 1.0;
-        pixelCoordinate += int2(jitterUV * cb.reSTIRGISampleStealingJitter);
-      }
-
-      if (cb.enableReSTIRGIStealBoundaryPixelSamplesWhenOutsideOfScreen && !isWithinGbuffer)
-      {
-        pixelCoordinate = jitterBoundaryPixels(pixelCoordinate, pathState.pixelCoordinate);
-        isWithinGbuffer = true;
-      }
-
-      if (isWithinGbuffer)
-      {
-        const MinimalSurfaceInteraction prevSurfaceInteraction = minimalSurfaceInteractionReadPrevious(
-          pixelCoordinate, PreviousWorldPosition_WorldTriangleNormal, cb.previousSceneOffset);
-
-        float prevHitDistance = length(prevSurfaceInteraction.position - cameraGetWorldPosition(cb.camera));
-        float3 relativePosition = prevSurfaceInteraction.position - surfaceInteraction.position;
-        float relativeLength = length(relativePosition);
-        const float planeTolerance = 0.1;
-        const float distanceTolerance = 0.05;
-
-        isWithinGbuffer =
-          dot(surfaceInteraction.geometryNormal, prevSurfaceInteraction.geometryNormal) > 0.8f &&
-          prevSurfaceInteraction.isValid &&
-          (relativeLength < prevHitDistance * distanceTolerance ||
-            abs(dot(prevSurfaceInteraction.geometryNormal, relativePosition)) < relativeLength * planeTolerance);
-      }
-
-      if (cb.enableReSTIRGILightingValidation > 0 && isWithinGbuffer)
-      {
-        ivec2 pixelCoordinateCurrentFrame;
-        bool isWithinGbufferCurrentFrame = calculateScreenBoundedPixelCoordinate(
-          cb.camera.worldToProjectionJittered,
-          surfaceInteraction.position, pixelCoordinateCurrentFrame);
-
-        if (isWithinGbufferCurrentFrame)
-        {
-          vec2 gradient = RtxdiGradients[uint3(pixelCoordinate / RTXDI_GRAD_FACTOR, 0)];
-          if (gradient.x > cb.reSTIRGISampleValidationThreshold)
-          {
-            isWithinGbuffer = false;
-          }
-        }
-      }
-
-      vec3 indirectLight = vec3(0);
-      if (isWithinGbuffer && opaqueSurfaceMaterialInteraction.opacity == 1.0f)
-      {
-        if (cb.enableReSTIRGISampleStealing == 2)
-        {
-          if (cb.isLastCompositeOutputValid)
-          {
-            vec4 lastColor = LastComposite[pixelCoordinate];
-            accumulateRadiance(pathState, lastColor.xyz * opaqueSurfaceMaterialInteraction.albedo + lastColor.w * opaqueSurfaceMaterialInteraction.baseReflectivity);
-          }
-        }
-        else
-        {
-          ReSTIRGI_Reservoir spatialReservoir = RAB_LoadGIReservoir(pixelCoordinate, ReSTIRGI_GetSpatialOutputPage());
-
-          if (!spatialReservoir.getFlag(RESTIR_GI_FLAG_OCCLUDED_SAMPLE))
-          {
-            MinimalRayInteraction minimalRayInteraction2;
-            minimalRayInteraction2.coneRadius = 0.0;
-            minimalRayInteraction2.viewDirection = rayInteraction.viewDirection;
-            vec3 L2 = normalize(spatialReservoir.position - surfaceInteraction.position);
-            SurfaceMaterialInteractionSplitWeight brdf2 = opaqueSurfaceMaterialInteractionCalcProjectedWeight(opaqueSurfaceMaterialInteraction, minimalRayInteraction2, L2);
-            indirectLight += spatialReservoir.radiance * (brdf2.diffuseReflectionWeight + brdf2.diffuseTransmissionWeight) * spatialReservoir.avgWeight;
-            if (opaqueSurfaceMaterialInteraction.isotropicRoughness > RAB_RESTIR_GI_MIN_ROUGHNESS)
-            {
-              indirectLight += spatialReservoir.radiance * brdf2.specularReflectionWeight * spatialReservoir.avgWeight;
-            }
-          }
-          accumulateRadiance(pathState, indirectLight);
-        }
-
-        if (opaqueSurfaceMaterialInteraction.isotropicRoughness > RAB_RESTIR_GI_MIN_ROUGHNESS)
-        {
-          // For high roughness surface, restir gi can provide full indirect light and hence no more rays are needed.
-          pathState.continuePath = false;
-        }
-        else
-        {
-          // For low roughness surface, restir gi cannot sample specular light effectively, so we need to trace specular ray.
-          pathState.continuePath = pathState.continuePath && (continuationLobe != opaqueLobeTypeDiffuseReflection);
-        }
-
-        updateReSTIRGIHitDistance(oldLuminance, calcBt709Luminance(pathState.radiance), restirHitT, pathState.accumulatedHitDistance);
-      }
-    }
-
-    // Update RestirGI hit distance until a rough surface is hit
-    if (cb.enableReSTIRGI &&
-        !pathState.restirGiHasFoundRoughSurface &&
-        restirHitT > 0.0f)
-    {
-      if (opaqueSurfaceMaterialInteraction.isotropicRoughness > cb.reSTIRGIVirtualSampleRoughnessThreshold ||
-          continuationLobe == opaqueLobeTypeDiffuseReflection)
-      {
-        restirHitT = max(restirHitT, pathState.accumulatedHitDistance);
-        pathState.restirGiHasFoundRoughSurface = true;
-      }
-
-      RestirGIRadiance[pathState.pixelCoordinate].a = restirHitT;
-    }
-#endif
 
     // Terminate the path if requested
     // Note: Terminating here ensures no sampling is done for the final iteration.
@@ -880,8 +664,6 @@ void integratePathVertex(
 #endif
 
     accumulateThroughput(pathState, continuationThroughput);
-
-    Sharc::onBounceEnd(pathState, continuationLobe, opaqueSurfaceMaterialInteraction, isOpaqueMaterial);
 
 #if (SURFACE_MATERIAL_RESOLVE_TYPE_ACTIVE_MASK & SURFACE_MATERIAL_RESOLVE_TYPE_RAY_PORTAL) != 0
   }

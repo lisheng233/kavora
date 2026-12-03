@@ -260,14 +260,9 @@ void calculateRussianRouletteOnFirstBounce(
   inout vec3 throughput,
   inout float firstSampledSolidAnglePdf)
 {
-  if (!(cb.enableRussianRoulette && cb.pathMinBounces == 0) ||
-    // Unbiased NRC training paths don't use RR, but for sake of simplicity
-    // and not having to specialize direct pass we disable RR for all NRC training and query paths.
-    // Also NRC paths should be shorter and it results in better IQ if they end up in the cache 
-    // rather than being terminated at bounce 0
-      cb.enableNrc ||
-    // Same for SHaRC paths, they are not RR'd at bounce 0
-      cb.enableSharc)
+  // The first scatter is shared by the camera and any NRC training path at this pixel.
+  // Reference accumulation uses the same first-bounce policy on every device.
+  if (!(cb.enableRussianRoulette && cb.pathMinBounces == 0) || cb.enableNrc || cb.offlineReferenceAccumulation)
   {
     return;
   }
@@ -299,8 +294,7 @@ void calculateRussianRouletteOnFirstBounce(
     // correct as far as I can tell.
     throughput *= 1.0f / continueProbability;
 
-    // Multiply RR probability into the first sampled solid angle pdf as well so that RR probability carries
-    // over into calculateReSTIRGIRadianceFactor() in indirect pass
+    // Include the continuation probability in the indirect ray PDF.
     firstSampledSolidAnglePdf *= continueProbability;
   }
 }

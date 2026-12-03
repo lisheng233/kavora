@@ -173,12 +173,7 @@ void integrate_direct_pass(uvec2 threadIndex)
 
     if (geometryFlags.primarySelectedIntegrationSurface)
     {
-      // Note: When ReSTIR GI is in use, do not adjust the base reflectivity here as it will read from the primary base reflectivity after this pass executes
-      // still. Instead, the ReSTIR GI final shading pass will do this adjustment instead before it is used by demodulation and the denoiser.
-      if (!cb.enableReSTIRGI)
-      {
-        PrimaryBaseReflectivity[compactedCoordinate] = vec4(adjustedBaseReflectivity, 0.0f);
-      }
+      PrimaryBaseReflectivity[compactedCoordinate] = vec4(adjustedBaseReflectivity, 0.0f);
     }
     else
     {

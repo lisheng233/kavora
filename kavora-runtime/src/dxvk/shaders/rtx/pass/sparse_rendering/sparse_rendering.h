@@ -70,15 +70,11 @@ struct SparseRenderingArgs
   uint compactedStorageCapacity;
 
   // These are the albedo guide settings of the prepare RR pass, which the compacted GBuffer applies itself.
-  uint pad3;
   float guideRoughnessDemodulationMultiplier;
   float guideRoughnessDemodulationOffset;
-  uint resampledSharcUpdatePaths;
 
   uint enableSparseAwareAlphaBlendSearch;
-  uint pad0;
-  uint pad1;
-  uint pad2;
+  uint padding;
 };
 
 #ifdef __cplusplus

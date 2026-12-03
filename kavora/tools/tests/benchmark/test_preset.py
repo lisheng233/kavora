@@ -98,9 +98,7 @@ class WriteRtxSettingsTests(unittest.TestCase):
         target.write_text(body, encoding="utf-8")
 
     def read_config(self, run_dir: Path) -> dict:
-        root = json.loads(self.settings_file(run_dir).read_text(encoding="utf-8"))
-        self.assertEqual(3, root["version"])
-        return root
+        return json.loads(self.settings_file(run_dir).read_text(encoding="utf-8"))
 
     def pin(self, run_dir: Path, mod_settings: dict | None = None) -> None:
         render = {} if mod_settings is None else {"modSettings": mod_settings}
@@ -111,7 +109,7 @@ class WriteRtxSettingsTests(unittest.TestCase):
             run_dir = Path(tmp)
             self.pin(run_dir, self.PINNED)
 
-            self.assertEqual({"version": 3, "settings": self.PINNED}, self.read_config(run_dir))
+            self.assertEqual({"version": 7, "settings": self.PINNED}, self.read_config(run_dir))
 
     def test_other_settings_in_the_file_survive_and_pinned_ones_win(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -124,26 +122,31 @@ class WriteRtxSettingsTests(unittest.TestCase):
             self.assertEqual({"framerate.unfocused": 30, **self.PINNED}, self.read_config(run_dir)["settings"])
 
     def test_performance_pins_preserve_the_existing_visual_quality_selection(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            run_dir = Path(tmp)
-            quality = {"base": "high", "custom": True}
-            settings = {"clouds.samples": 128}
-            self.write_settings_file(run_dir, json.dumps({"version": 3, "quality": quality, "settings": settings}))
-            self.pin(run_dir, self.PINNED)
+        for version in (3, 6, 7):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp)
+                quality = {"base": "high", "custom": True}
+                settings = {"clouds.samples": 128}
+                self.write_settings_file(
+                    run_dir, json.dumps({"version": version, "quality": quality, "settings": settings})
+                )
+                self.pin(run_dir, self.PINNED)
 
-            self.assertEqual(
-                {"version": 3, "quality": quality, "settings": {**settings, **self.PINNED}}, self.read_config(run_dir)
-            )
+                self.assertEqual(
+                    {"version": version, "quality": quality, "settings": {**settings, **self.PINNED}},
+                    self.read_config(run_dir),
+                )
 
-    def test_a_file_the_mod_would_not_read_starts_over(self):
+    def test_a_file_the_mod_would_not_read_is_preserved(self):
         old = {"version": 2, "quality": {"base": "ultra", "custom": False}, "settings": {"clouds.samples": 128}}
-        for body in (json.dumps(old), "{not json"):
+        for body in (json.dumps(old), json.dumps({**old, "version": 8}), "{not json"):
             with self.subTest(body=body), tempfile.TemporaryDirectory() as tmp:
                 run_dir = Path(tmp)
                 self.write_settings_file(run_dir, body)
-                self.pin(run_dir, self.PINNED)
+                with self.assertRaisesRegex(RuntimeError, "Cannot pin visual settings"):
+                    self.pin(run_dir, self.PINNED)
 
-                self.assertEqual({"version": 3, "settings": self.PINNED}, self.read_config(run_dir))
+                self.assertEqual(body, self.settings_file(run_dir).read_text(encoding="utf-8"))
 
     def test_quality_is_preserved_even_with_no_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -154,13 +157,14 @@ class WriteRtxSettingsTests(unittest.TestCase):
 
             self.assertEqual(existing, self.read_config(run_dir))
 
-    def test_no_settings_or_quality_leaves_no_file(self):
+    def test_no_pins_leaves_the_file_for_the_mod_to_load(self):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp)
-            self.write_settings_file(run_dir, json.dumps({"version": 3, "settings": {}}))
+            existing = '{"version":6,"settings":{"lighting.indirect":3}}'
+            self.write_settings_file(run_dir, existing)
             self.pin(run_dir)
 
-            self.assertFalse(self.settings_file(run_dir).exists())
+            self.assertEqual(existing, self.settings_file(run_dir).read_text(encoding="utf-8"))
 
     def test_the_shipped_config_pins_auto_light_and_entity_distances(self):
         self.assertEqual(self.PINNED, runner.load_config()["render"]["modSettings"])

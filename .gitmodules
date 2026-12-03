@@ -45,6 +45,3 @@
 [submodule "kavora-runtime/submodules/dlss"]
 	path = kavora-runtime/submodules/dlss
 	url = https://github.com/NVIDIA/DLSS.git
-[submodule "kavora-runtime/submodules/sharc"]
-	path = kavora-runtime/submodules/sharc
-	url = https://github.com/NVIDIAGameWorks/Spatial-Hash-Radiance-Cache.git

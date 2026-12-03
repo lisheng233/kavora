@@ -62,7 +62,7 @@ namespace dxvk {
            << ",\"compactedStorageCapacity\":" << args.sparseRenderingArgs.compactedStorageCapacity
            << ",\"attenuationEncoding\":\"" << (args.enableRaytracedRenderTarget ? "RGB9E5" : "R11G11B10_UNORM") << '"'
            << ",\"enableSeparatedDenoisers\":" << args.enableSeparatedDenoisers
-           << ",\"enableRtxdi\":" << args.enableRtxdi << ",\"enableReSTIRGI\":" << args.enableReSTIRGI
+           << ",\"enableRtxdi\":" << args.enableRtxdi << ",\"enableNrc\":" << args.enableNrc
            << ",\"sunLayer\":0,\"worldToKilometers\":" << args.volumeArgs.air.worldToKilometers
            << ",\"projectionScale\":" << (args.volumeArgs.air.worldToKilometers > 0 ? AIR_SHADOW_PROJECTION_SCALE_KM / args.volumeArgs.air.worldToKilometers : 0.0f)
            << ",\"directionToLight\":[" << args.volumeArgs.air.lights[0].directionToLight.x << ',' << args.volumeArgs.air.lights[0].directionToLight.y << ',' << args.volumeArgs.air.lights[0].directionToLight.z << ']'

@@ -178,9 +178,10 @@ extension can also select a camera-centered sky map shared by background rays;
 cloud light visibility stays world-space. The visual settings
 stage editable quality profiles and effects across Iris-style folders and commit
 once on Apply. Custom selections retain their source tier. Sodium owns independent
-DLSS, frame generation and performance controls. Visual settings use format v3
-without migration; preset-owned values persist in full, while artistic defaults
-remain unowned so gameplay conf layers can continue to author them.
+DLSS, frame generation and performance controls. `KavoraSettingsStore` migrates
+released visual settings schemas. Preset-owned values persist in full, while
+artistic defaults remain unowned so gameplay conf layers can continue to author
+them.
 
 **Atmospheric sky.** The Vulkan generator integrates a 512 by 512 directional
 radiance map and matching RGB transmission from static transmittance and

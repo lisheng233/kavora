@@ -34,7 +34,6 @@ import "rtx/concept/camera/camera.slang";
 
 #include "rtx/pass/nrd_args.h"
 #include "rtx/pass/nrc_args.h"
-#include "rtx/pass/sharc_args.h"
 #ifdef __cplusplus
 #include "rtx/pass/volume_args.h"
 #else
@@ -198,7 +197,6 @@ struct RaytraceArgs {
   NeeCacheArgs neeCacheArgs;
   DomeLightArgs domeLightArgs;
   NrcArgs nrcArgs;
-  SharcArgs sharcArgs;
   SssArgs sssArgs;
   EyeArgs eyeArgs;
   ShadowTerminatorArgs shadowTerminatorArgs;
@@ -373,45 +371,6 @@ struct RaytraceArgs {
   uint enableUvBoundsLooping;
   uint waterMediumMaterialIndex;
   uint2 atlasSamplingPadding;
-  uint enableReSTIRGI;
-  uint enableReSTIRGIFinalVisibility;
-  uint enableReSTIRGIReflectionReprojection;
-  float restirGIReflectionMinParallax;
-  uint enableReSTIRGIVirtualSample;
-  float reSTIRGIVirtualSampleLuminanceThreshold;
-  float reSTIRGIVirtualSampleRoughnessThreshold;
-  float reSTIRGIVirtualSampleSpecularThreshold;
-  float reSTIRGIVirtualSampleMaxDistanceRatio;
-  uint reSTIRGIMISMode;
-  float reSTIRGIMISModePairwiseMISCentralWeight;
-  uint enableReSTIRGIPermutationSampling;
-  uint enableReSTIRGIDLSSRRCompatibilityMode;
-  float reSTIRGIDLSSRRTemporalRandomizationRadius;
-  uint enableReSTIRGISampleStealing;
-  float reSTIRGISampleStealingJitter;
-  uint enableReSTIRGIStealBoundaryPixelSamplesWhenOutsideOfScreen;
-  uint enableReSTIRGISpatialReuse;
-  uint enableReSTIRGITemporalReuse;
-  uint reSTIRGIBiasCorrectionMode;
-  uint enableReSTIRGIBoilingFilter;
-  float boilingFilterLowerThreshold;
-  float boilingFilterHigherThreshold;
-  float boilingFilterRemoveReservoirThreshold;
-  uint temporalHistoryLength;
-  uint permutationSamplingSize;
-  uint enableReSTIRGITemporalBiasCorrection;
-  uint enableReSTIRGIDiscardEnlargedPixels;
-  float reSTIRGIHistoryDiscardStrength;
-  uint enableReSTIRGITemporalJacobian;
-  float reSTIRGIRoughnessClamp;
-  float reSTIRGIMISRoughness;
-  float reSTIRGIMISParallaxAmount;
-  uint enableReSTIRGIDemodulatedTargetFunction;
-  uint enableReSTIRGILightingValidation;
-  uint enableReSTIRGIVisibilityValidation;
-  float reSTIRGISampleValidationThreshold;
-  float reSTIRGIVisibilityValidationRange;
-
   uint surfaceCount;
   uint teleportationPortalIndex; // 0 means no teleportation, 1+ means portal 0+
 
@@ -424,7 +383,6 @@ struct RaytraceArgs {
 
   float skyBrightness;
 
-  uint isLastCompositeOutputValid;
   uint isZUp; // Note: Indicates if the Z axis is the "up" axis in world space if true, otherwise the Y axis if false.
   uint enableCullingSecondaryRays;
 
@@ -438,7 +396,6 @@ struct RaytraceArgs {
   uint pomEnableDirectLighting;
   uint pomEnableIndirectLighting;
   uint pomEnableNEECache;
-  uint pomEnableReSTIRGI;
   uint pomEnablePSR;
   uint pomMaxIterations;
   uint enableSssTransmission;
@@ -457,16 +414,15 @@ struct RaytraceArgs {
 
   uint enableRaytracedRenderTarget;
   // NRC enablement is controlled by global macros being defined.
-  // When macros are not used (i.e. in some passes) this variable controls the NRC enablement.
+  // Passes compiled without an NRC variant use this runtime flag.
   uint enableNrc;
+
+  // The offline image traces its own surface paths while NRC supports volume transport.
+  uint offlineReferenceAccumulation;
 
   // Debug override to disallow NRC training when it is enabled in the first place,
   // hence why it is not named enableNrcTraining here
   uint allowNrcTraining;
-
-  // SHaRC enablement is controlled by global macros being defined.
-  // When macros are not used (i.e. in some passes) this variable controls the SHaRC enablement
-  uint enableSharc;
 
   float vertexColorStrength;
   float alphaBlendSurfacePackMult; // for packing/unpacking hitT into Float16 in AlphaBlendSurface

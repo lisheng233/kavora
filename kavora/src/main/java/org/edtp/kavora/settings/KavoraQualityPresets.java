@@ -50,7 +50,6 @@ public final class KavoraQualityPresets {
         values.put("lighting.risSamples", tier(preset, 7, 5, 3, 2));
         values.put("reflection.bounces", tier(preset, 10, 8, 4, 2));
         values.put("refraction.bounces", tier(preset, 10, 8, 4, 2));
-        values.put("cache.records", tier(preset, 32768, 32768, 16384, 8192));
         values.put("fog.integration", preset == QualityPreset.ULTRA ? 0 : 1);
         values.put("fog.integrationResolution", tier(preset, 2, 8, 12, 16));
         values.put("materials.pom", tier(preset, 2, 2, 1, 3));

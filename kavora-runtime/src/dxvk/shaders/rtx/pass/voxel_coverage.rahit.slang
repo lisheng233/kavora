@@ -6,7 +6,6 @@
 //!> axis payload traversal
 //!> axis payload path_nee COVERAGE_PATH_PAYLOAD NEE_CACHE_ENABLE=1
 //!> axis payload path_nrc_nee COVERAGE_PATH_PAYLOAD ENABLE_NRC=1 NEE_CACHE_ENABLE=1
-//!> axis payload path_sharc_combined_nee COVERAGE_PATH_PAYLOAD SHARC_QUERY=1 SHARC_UPDATE=1 NEE_CACHE_ENABLE=1
 //!end-variants
 
 #define RAY_PIPELINE
@@ -15,7 +14,6 @@
 
 #if defined(COVERAGE_PATH_PAYLOAD)
 #define INTEGRATE_INDIRECT
-#define RAB_HAS_PREVIOUS_GBUFFER 1
 #define RAB_HAS_RTXDI_RESERVOIRS 1
 #include "rtx/pass/integrate/integrate_indirect_bindings.slangh"
 #include "rtx/algorithm/integrator.slangh"

@@ -27,9 +27,7 @@
 #include "rtx_options.h"
 #include "rtx_sparse_rendering.h"
 #include "rtx_neural_radiance_cache.h"
-#include "rtx_restir_gi_rayquery.h"
 #include "rtx_debug_view.h"
-#include "rtx_spatially_hashed_radiance_cache.h"
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/integrate/integrate_indirect_binding_indices.h"
@@ -41,10 +39,6 @@
 #include <rtx_shaders/integrate_indirect_raygen_ser_neeCache.h>
 #include <rtx_shaders/integrate_indirect_raygen_nrc_neeCache.h>
 #include <rtx_shaders/integrate_indirect_raygen_ser_nrc_neeCache.h>
-#include <rtx_shaders/integrate_indirect_raygen_sharc_combined_neeCache.h>
-#include <rtx_shaders/integrate_indirect_raygen_ser_sharc_combined_neeCache.h>
-
-
 
 #include <rtx_shaders/integrate_indirect_neeCache_material_rayportal_closestHit.h>
 #include <rtx_shaders/integrate_indirect_neeCache_material_opaque_translucent_closestHit.h>
@@ -54,23 +48,11 @@
 #include <rtx_shaders/integrate_indirect_nrc_neeCache_material_opaque_translucent_closestHit.h>
 #include <rtx_shaders/integrate_indirect_nrc_neeCache_pom_material_rayportal_closestHit.h>
 #include <rtx_shaders/integrate_indirect_nrc_neeCache_pom_material_opaque_translucent_closestHit.h>
-#include <rtx_shaders/integrate_indirect_sharc_combined_neeCache_material_rayportal_closestHit.h>
-#include <rtx_shaders/integrate_indirect_sharc_combined_neeCache_material_opaque_translucent_closestHit.h>
-#include <rtx_shaders/integrate_indirect_sharc_combined_neeCache_pom_material_rayportal_closestHit.h>
-#include <rtx_shaders/integrate_indirect_sharc_combined_neeCache_pom_material_opaque_translucent_closestHit.h>
 
 #include <rtx_shaders/integrate_indirect_miss_neeCache.h>
 #include <rtx_shaders/integrate_indirect_miss_nrc_neeCache.h>
-#include <rtx_shaders/integrate_indirect_miss_sharc_combined_neeCache.h>
-
-
-
-
-
-
 
 #include <rtx_shaders/integrate_nee.h>
-#include <rtx_shaders/integrate_nee_restir_gi.h>
 #include <rtx_shaders/visualize_nee.h>
 
 #include "dxvk_scoped_annotation.h"
@@ -112,15 +94,10 @@ namespace dxvk {
         TEXTURE2D(INTEGRATE_INDIRECT_BINDING_TILE_ACTIVE_COUNTS_INPUT)
         TEXTURE2D(INTEGRATE_INDIRECT_BINDING_FIRST_HIT_PERCEPTUAL_ROUGHNESS_INPUT)
         TEXTURE2D(INTEGRATE_INDIRECT_BINDING_FIRST_SAMPLED_LOBE_DATA_INPUT)
-        TEXTURE2D(INTEGRATE_INDIRECT_BINDING_LAST_GBUFFER_INPUT)
-        TEXTURE2D(INTEGRATE_INDIRECT_BINDING_PREV_WORLD_POSITION_INPUT)
         SAMPLER3D(INTEGRATE_INDIRECT_BINDING_VOLUME_FILTERED_RADIANCE_INPUT)
         TEXTURE2D(VOLUME_FOG_SKY_MOMENTS_BINDING)
         TEXTURE2D(INTEGRATE_INDIRECT_BINDING_PRIMARY_HIT_DISTANCE_INPUT)
         TEXTURE2D(INTEGRATE_INDIRECT_BINDING_SECONDARY_HIT_DISTANCE_INPUT)
-        TEXTURE2D(INTEGRATE_INDIRECT_BINDING_LAST_COMPOSITE_INPUT)
-
-        TEXTURE2DARRAY(INTEGRATE_INDIRECT_BINDING_GRADIENTS_INPUT)
 
         TEXTURE2D(INTEGRATE_INDIRECT_BINDING_NRC_PATH_DATA0_INPUT)
         TEXTURE2D(INTEGRATE_INDIRECT_BINDING_NRC_UPDATE_PATH_DATA0_INPUT)
@@ -142,26 +119,13 @@ namespace dxvk {
         RW_STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_NRC_QUERY_RADIANCE_PARAMS_INPUT_OUTPUT)
         RW_STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_NRC_COUNTERS_INPUT_OUTPUT)
 
-        RW_STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_SHARC_HASH_ENTRIES_INPUT_OUTPUT)
-        RW_STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_SHARC_ACCUMULATION_INPUT_OUTPUT)
-        RW_STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_SHARC_RESOLVED_INPUT_OUTPUT)
-        RW_STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_SHARC_UPDATE_COUNTERS_INPUT_OUTPUT)
-        RW_STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_SHARC_CELL_OBSERVATIONS)
-        STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_SHARC_CELL_GUIDANCE)
-        STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_SHARC_CELL_FILTERED)
-
         RW_TEXTURE2D(INTEGRATE_INDIRECT_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_OUTPUT)
-        RW_STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_RESTIR_GI_RESERVOIR_OUTPUT)
-        RW_TEXTURE2D(INTEGRATE_INDIRECT_BINDING_RESTIR_GI_RADIANCE_OUTPUT)
-        RW_TEXTURE2D(INTEGRATE_INDIRECT_BINDING_RESTIR_GI_HIT_GEOMETRY_OUTPUT)
 
         STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_NEE_CACHE)
         STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_NEE_CACHE_SAMPLE)
         STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_PRIMITIVE_ID_PREFIX_SUM)
         RW_STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_NEE_CACHE_TASK)
         RW_TEXTURE2D(INTEGRATE_INDIRECT_BINDING_NEE_CACHE_THREAD_TASK)
-
-
 
       END_PARAMETER()
     };
@@ -179,7 +143,7 @@ namespace dxvk {
     };
 
     class IntegrateNEEShader : public ManagedShader {
-    public:
+      SHADER_SOURCE(IntegrateNEEShader, VK_SHADER_STAGE_COMPUTE_BIT, integrate_nee)
       BINDLESS_ENABLED()
 
       BEGIN_PARAMETER()
@@ -212,8 +176,6 @@ namespace dxvk {
 
         RW_TEXTURE2D(INTEGRATE_NEE_BINDING_PRIMARY_INDIRECT_DIFFUSE_RADIANCE_HIT_DISTANCE_OUTPUT)
         RW_TEXTURE2D(INTEGRATE_NEE_BINDING_PRIMARY_INDIRECT_SPECULAR_RADIANCE_HIT_DISTANCE_OUTPUT)
-        RW_STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_RESTIR_GI_RESERVOIR_OUTPUT)
-        RW_TEXTURE2D(INTEGRATE_NEE_BINDING_BSDF_FACTOR2_OUTPUT)
 
         RW_STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_NEE_CACHE)
         RW_STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_NEE_CACHE_TASK)
@@ -255,8 +217,6 @@ namespace dxvk {
 
         RW_TEXTURE2D(INTEGRATE_NEE_BINDING_PRIMARY_INDIRECT_DIFFUSE_RADIANCE_HIT_DISTANCE_OUTPUT)
         RW_TEXTURE2D(INTEGRATE_NEE_BINDING_PRIMARY_INDIRECT_SPECULAR_RADIANCE_HIT_DISTANCE_OUTPUT)
-        RW_STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_RESTIR_GI_RESERVOIR_OUTPUT)
-        RW_TEXTURE2D(INTEGRATE_NEE_BINDING_BSDF_FACTOR2_OUTPUT)
 
         RW_STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_NEE_CACHE)
         RW_STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_NEE_CACHE_TASK)
@@ -266,25 +226,16 @@ namespace dxvk {
 
     PREWARM_SHADER_PIPELINE(VisualizeNEEShader);
 
-    Rc<DxvkShader> getIntegrateNEEShader(const bool reSTIRGIActive) {
-      if (reSTIRGIActive) {
-        return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateNEEShader, integrate_nee_restir_gi);
-      }
-
-      return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateNEEShader, integrate_nee);
-    }
   }
 
-  DxvkPathtracerIntegrateIndirect::DxvkPathtracerIntegrateIndirect(DxvkDevice* device) 
-    : CommonDeviceObject(device)
-    , m_integrateIndirectMode(IntegrateIndirectMode::Count) {
+  DxvkPathtracerIntegrateIndirect::DxvkPathtracerIntegrateIndirect(DxvkDevice* device)
+    : CommonDeviceObject(device) {
   }
 
   void DxvkPathtracerIntegrateIndirect::prewarmShaders(DxvkPipelineManager& pipelineManager) const {
     ScopedCpuProfileZoneN("Indirect Integrate Shader Prewarming");
 
     const bool isNrcSupported = NeuralRadianceCache::checkIsSupported(device());
-    const bool isSharcSupported = SpatiallyHashedRadianceCache::checkIsSupported(device());
     const bool isOpacityMicromapSupported = OpacityMicromapManager::checkIsOpacityMicromapSupported(*m_device);
     const bool isShaderExecutionReorderingSupported = 
       RtxContext::checkIsShaderExecutionReorderingSupported(*m_device) &&
@@ -294,19 +245,15 @@ namespace dxvk {
     // supported on a given platform, as this fact will not change during runtime either).
     const bool portalsEnabled = RtxOptions::rayPortalModelTextureHashes().size() > 0;
 
-    if (RtxOptions::Shader::prewarmAllVariants()) {
-      getIntegrateNEEShader(false);
-      getIntegrateNEEShader(true);
+    IntegrateNEEShader::getShader();
 
+    if (RtxOptions::Shader::prewarmAllVariants()) {
       for (int32_t nrcEnabled = isNrcSupported ? 1 : 0; nrcEnabled >= 0; nrcEnabled--) {
         for (int32_t includesPortals = portalsEnabled; includesPortals >= 0; includesPortals--) {
           for (int32_t serEnabled = isShaderExecutionReorderingSupported; serEnabled >= 0; serEnabled--) {
             for (int32_t ommEnabled = isOpacityMicromapSupported; ommEnabled >= 0; ommEnabled--) {
               for (int32_t pomEnabled = 1; pomEnabled >= 0; pomEnabled--) {
-                pipelineManager.registerRaytracingShaders(getPipelineShaders(serEnabled, ommEnabled, includesPortals, pomEnabled, nrcEnabled, false));
-                if (!nrcEnabled && isSharcSupported) {
-                  pipelineManager.registerRaytracingShaders(getPipelineShaders(serEnabled, ommEnabled, includesPortals, pomEnabled, false, true));
-                }
+                pipelineManager.registerRaytracingShaders(getPipelineShaders(serEnabled, ommEnabled, includesPortals, pomEnabled, nrcEnabled));
               }
             }
           }
@@ -316,40 +263,18 @@ namespace dxvk {
       // Note: The getters for these SER/OMM enabled flags also check if SER/OMMs are supported, so we do not need to check for that manually.
       const bool serEnabled = RtxOptions::isShaderExecutionReorderingInPathtracerIntegrateIndirectEnabled();
       const bool ommEnabled = OpacityMicromapManager::checkIsOpacityMicromapSupported(*m_device) && RtxOptions::OpacityMicromap::enable();
-      const bool nrcEnabled = RtxOptions::integrateIndirectMode() == IntegrateIndirectMode::NeuralRadianceCache;
-      const bool sharcEnabled = isSharcSupported && RtxOptions::integrateIndirectMode() == IntegrateIndirectMode::SHaRC;
-
-      getIntegrateNEEShader(RtxOptions::useReSTIRGI());
+      const bool prewarmReference = RtxOptions::useDenoiserReferenceMode();
 
       for (int32_t includesPortals = portalsEnabled; includesPortals >= 0; includesPortals--) {
-        // Prewarm POM on and off, as that can change based on game content (if nothing in the frame has a height texture, then POM turns off)
+        // POM can turn off when no visible material has a height texture.
         for (int32_t pomEnabled = 1; pomEnabled >= 0; pomEnabled--) {
-          pipelineManager.registerRaytracingShaders(getPipelineShaders(serEnabled, ommEnabled, includesPortals, pomEnabled, nrcEnabled, sharcEnabled));
+          if (isNrcSupported) {
+            pipelineManager.registerRaytracingShaders(getPipelineShaders(serEnabled, ommEnabled, includesPortals, pomEnabled, true));
+          }
+          if (prewarmReference) {
+            pipelineManager.registerRaytracingShaders(getPipelineShaders(serEnabled, ommEnabled, includesPortals, pomEnabled, false));
+          }
         }
-      }
-    }
-  }
-
-  void DxvkPathtracerIntegrateIndirect::logIntegrateIndirectMode() {
-    if (m_integrateIndirectMode != RtxOptions::integrateIndirectMode()) {
-      m_integrateIndirectMode = RtxOptions::integrateIndirectMode();
-
-      switch (m_integrateIndirectMode) {
-      default:
-        assert(0);
-        break;
-      case IntegrateIndirectMode::ImportanceSampled:
-        Logger::info("[RTX] Integrate Indirect Mode: Importance Sampled - activated");
-        break;
-      case IntegrateIndirectMode::ReSTIRGI:
-        Logger::info("[RTX] Integrate Indirect Mode: ReSTIR GI - activated");
-        break;
-      case IntegrateIndirectMode::NeuralRadianceCache:
-        Logger::info("[RTX] Integrate Indirect Mode: Neural Radiance Cache - activated");
-        break;
-      case IntegrateIndirectMode::SHaRC:
-        Logger::info("[RTX] Integrate Indirect Mode: Spatially Hashed Radiance Cache - activated");
-        break;
       }
     }
   }
@@ -357,10 +282,6 @@ namespace dxvk {
   void DxvkPathtracerIntegrateIndirect::dispatch(
     RtxContext* ctx,
     IndirectIntegrationResources resources) {
-
-    const uint32_t frameIdx = ctx->getDevice()->getCurrentFrameId();
-
-    logIntegrateIndirectMode();
 
     // Bind resources
 
@@ -394,8 +315,6 @@ namespace dxvk {
     ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_COMPACTED_PIXEL_INDICES_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingCompactedPixelIndices>().view, nullptr);
     ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_TILE_ACTIVE_COUNTS_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingTileActiveCounts>().view, nullptr);
     ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_FIRST_HIT_PERCEPTUAL_ROUGHNESS_INPUT, resources.get<&RaytracingFrame::m_indirectFirstHitPerceptualRoughness>().view(Resources::AccessType::Read), nullptr);
-    ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_LAST_GBUFFER_INPUT, resources.get<&RaytracingFrame::m_gbufferLast>().view, nullptr);
-    ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_PREV_WORLD_POSITION_INPUT, resources.get<&RaytracingFrame::getPreviousPrimaryWorldPositionWorldTriangleNormal>().view(Resources::AccessType::Read, resources.get<&RaytracingFrame::getPreviousPrimaryWorldPositionWorldTriangleNormal>().matchesWriteFrameIdx(frameIdx - 1)), nullptr);
 
     const RtxGlobalVolumetrics& globalVolumetrics = ctx->getCommonObjects()->metaGlobalVolumetrics();
     ctx->bindResourceView(VOLUME_FOG_SKY_MOMENTS_BINDING, globalVolumetrics.getSkySamples(), nullptr);
@@ -405,17 +324,7 @@ namespace dxvk {
     ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_PRIMARY_HIT_DISTANCE_INPUT, resources.get<&RaytracingFrame::m_primaryHitDistance>().view, nullptr);
     ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_SECONDARY_HIT_DISTANCE_INPUT, resources.get<&RaytracingFrame::m_secondaryHitDistance>().view, nullptr);
 
-    const DxvkReSTIRGIRayQuery& restirGI = ctx->getCommonObjects()->metaReSTIRGIRayQuery();
-    if (restirGI.isActive()) {
-      const uint32_t isLastCompositeOutputValid = restirGI.getLastCompositeOutput().matchesWriteFrameIdx(frameIdx - 1);
-      assert(isLastCompositeOutputValid == resources.get<&RaytracingFrame::m_raytraceArgs>().isLastCompositeOutputValid && "Last composite state changed since CB was initialized");
-      ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_LAST_COMPOSITE_INPUT, restirGI.getLastCompositeOutput().view(Resources::AccessType::Read, isLastCompositeOutputValid), nullptr);
-    } else {
-      ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_LAST_COMPOSITE_INPUT, nullptr, nullptr);
-    }
-
     ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_FIRST_SAMPLED_LOBE_DATA_INPUT, resources.get<&RaytracingFrame::m_indirectFirstSampledLobeData>().view(Resources::AccessType::Read), nullptr);
-    ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_GRADIENTS_INPUT, resources.get<&RaytracingFrame::m_rtxdiGradients>().view, nullptr);
 
     // Input / Output resources
 
@@ -440,44 +349,36 @@ namespace dxvk {
     NeuralRadianceCache& nrc = ctx->getCommonObjects()->metaNeuralRadianceCache();
     nrc.bindIntegrateIndirectPathTracingResources(*ctx);
 
-    // Bind necessary resources for ReSTIR GI
-    DxvkReSTIRGIRayQuery& reSTIRGI = ctx->getCommonObjects()->metaReSTIRGIRayQuery();
-    reSTIRGI.bindIntegrateIndirectPathTracingResources(*ctx);
-
-    // Bind necessary resources for SHaRC
-    SpatiallyHashedRadianceCache& sharc = ctx->getCommonObjects()->metaSpatiallyHashedRadianceCache();
-    sharc.bindIntegrateIndirectPathTracingResources(*ctx);
-
     ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_OUTPUT, resources.get<&RaytracingFrame::m_indirectRadianceHitDistance>().view(Resources::AccessType::Write), nullptr);
 
-    const bool nrcEnabled = nrc.isActive();
-
-    const bool sharcEnabled = sharc.isActive();
-
-    VkExtent3D rayDims = resources.get<&RaytracingFrame::m_compositeOutputExtent>();
-
-    if (nrcEnabled) {
-      rayDims = nrc.calcRaytracingResolution();
-    } else if (sharcEnabled) {
-      rayDims = sharc.calcRaytracingResolution();
-    }
-
+    const auto& args = resources.get<&RaytracingFrame::m_raytraceArgs>();
+    const bool nrcEnabled = nrc.isFrameReady();
+    const bool reference = args.offlineReferenceAccumulation;
+    const VkExtent3D& imageExtent = resources.get<&RaytracingFrame::m_compositeOutputExtent>();
     const bool serEnabled = RtxOptions::isShaderExecutionReorderingInPathtracerIntegrateIndirectEnabled();
     const bool ommEnabled = RtxOptions::getEnableOpacityMicromap();
-    const bool includePortals = RtxOptions::rayPortalModelTextureHashes().size() > 0 || resources.get<&RaytracingFrame::m_raytraceArgs>().numActiveRayPortals > 0;
-    const bool pomEnabled = resources.get<&RaytracingFrame::m_raytraceArgs>().pomMode != DisplacementMode::Off && RtxOptions::Displacement::enableIndirectHit();
+    const bool includePortals = RtxOptions::rayPortalModelTextureHashes().size() > 0 || args.numActiveRayPortals > 0;
+    const bool pomEnabled = args.pomMode != DisplacementMode::Off && RtxOptions::Displacement::enableIndirectHit();
 
-    // Trace indirect ray
+    if (reference && nrcEnabled && args.allowNrcTraining && args.nrcArgs.numRowsForUpdate > 0) {
+      // The combined NRC launch places training before image queries. Only those training rows
+      // are needed in reference mode so Volume NRC can continue to query the surface network.
+      ScopedGpuProfileZone(ctx, "NRC Training Raytracing");
+      ctx->bindRaytracingPipelineShaders(getPipelineShaders(serEnabled, ommEnabled, includePortals, pomEnabled, true));
+      ctx->traceRays(imageExtent.width, args.nrcArgs.numRowsForUpdate, imageExtent.depth);
+    }
+
     {
       ScopedGpuProfileZone(ctx, "Integrate Indirect Raytracing");
-      ctx->bindRaytracingPipelineShaders(getPipelineShaders(serEnabled, ommEnabled, includePortals, pomEnabled, nrcEnabled, sharcEnabled));
+      const bool useNrcForImage = nrcEnabled && !reference;
+      const VkExtent3D rayDims = useNrcForImage ? nrc.calcRaytracingResolution() : imageExtent;
+      ctx->bindRaytracingPipelineShaders(getPipelineShaders(serEnabled, ommEnabled, includePortals, pomEnabled, useNrcForImage));
       ctx->traceRays(rayDims.width, rayDims.height, rayDims.depth);
     }
   }
 
   void DxvkPathtracerIntegrateIndirect::dispatchNEE(RtxContext* ctx, NeeIntegrationResources resources) {
     // Sample triangles in the NEE cache and perform NEE
-    // Construct restir input sample
     const auto rayDims = resources.get<&RaytracingFrame::m_compositeOutputExtent>();
     VkExtent3D workgroups = util::computeBlockCount(rayDims, VkExtent3D { INTEGRATE_NEE_THREADS_DISPATCH_WIDTH, INTEGRATE_NEE_THREADS_DISPATCH_HEIGHT, 1 });
     Rc<DxvkBuffer> primitiveIDPrefixSumBuffer = ctx->getSceneManager().getCurrentFramePrimitiveIDPrefixSumBuffer();
@@ -521,19 +422,11 @@ namespace dxvk {
     ctx->bindResourceView(INTEGRATE_NEE_BINDING_PRIMARY_INDIRECT_DIFFUSE_RADIANCE_HIT_DISTANCE_OUTPUT, resources.get<&RaytracingFrame::m_primaryIndirectDiffuseRadiance>().view(Resources::AccessType::Write), nullptr);
     ctx->bindResourceView(INTEGRATE_NEE_BINDING_PRIMARY_INDIRECT_SPECULAR_RADIANCE_HIT_DISTANCE_OUTPUT, resources.get<&RaytracingFrame::m_primaryIndirectSpecularRadiance>().view(Resources::AccessType::Write), nullptr);
 
-    const DxvkReSTIRGIRayQuery& restirGI = ctx->getCommonObjects()->metaReSTIRGIRayQuery();
-    ctx->bindResourceView(INTEGRATE_NEE_BINDING_BSDF_FACTOR2_OUTPUT, restirGI.getBsdfFactor2().view, nullptr);
-
     ctx->bindResourceBuffer(INTEGRATE_NEE_BINDING_NEE_CACHE, DxvkBufferSlice(resources.get<&RaytracingFrame::m_neeCache>(), 0, resources.get<&RaytracingFrame::m_neeCache>()->info().size));
     ctx->bindResourceBuffer(INTEGRATE_NEE_BINDING_NEE_CACHE_TASK, DxvkBufferSlice(resources.get<&RaytracingFrame::m_neeCacheTask>(), 0, resources.get<&RaytracingFrame::m_neeCacheTask>()->info().size));
     ctx->bindResourceBuffer(INTEGRATE_NEE_BINDING_NEE_CACHE_SAMPLE, DxvkBufferSlice(resources.get<&RaytracingFrame::m_neeCacheSample>(), 0, resources.get<&RaytracingFrame::m_neeCacheSample>()->info().size));
 
-    // Bind necessary resources for ReSTIR GI
-    DxvkReSTIRGIRayQuery& reSTIRGI = ctx->getCommonObjects()->metaReSTIRGIRayQuery();
-    reSTIRGI.bindIntegrateIndirectNeeResources(*ctx);
-
-    // The variant must match cb.enableReSTIRGI, which is also set from isActive().
-    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getIntegrateNEEShader(reSTIRGI.isActive()));
+    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateNEEShader::getShader());
     SparseRendering::dispatchCompactedConsumer(*ctx,
       resources.get<&RaytracingFrame::m_raytraceArgs>().sparseRenderingArgs.mode,
       resources.get<&RaytracingFrame::m_sparseRenderingDispatchIndirectArgs>(), workgroups);
@@ -567,23 +460,15 @@ namespace dxvk {
     const bool ommEnabled,
     const bool includePortals,
     const bool pomEnabled,
-    const bool nrcEnabled,
-    const bool sharcEnabled) {
-    assert(!(nrcEnabled && sharcEnabled) && "NRC and SHaRC cannot be enabled at once");
+    const bool nrcEnabled) {
 
-    const Rc<DxvkShader> coverageAnyHit = OrderedCoverageAnyHitShader::getPathShader(nrcEnabled, sharcEnabled);
+    const Rc<DxvkShader> coverageAnyHit = OrderedCoverageAnyHitShader::getPathShader(nrcEnabled);
     DxvkRaytracingPipelineShaders shaders;
     if (nrcEnabled) {
       if (serEnabled) {
         shaders.addGeneralShader(GET_SHADER_VARIANT(VK_SHADER_STAGE_RAYGEN_BIT_KHR, IntegrateIndirectRayGenShader, integrate_indirect_raygen_ser_nrc_neeCache));
       } else {
         shaders.addGeneralShader(GET_SHADER_VARIANT(VK_SHADER_STAGE_RAYGEN_BIT_KHR, IntegrateIndirectRayGenShader, integrate_indirect_raygen_nrc_neeCache));
-      }
-    } else if (sharcEnabled) {
-      if (serEnabled) {
-        shaders.addGeneralShader(GET_SHADER_VARIANT(VK_SHADER_STAGE_RAYGEN_BIT_KHR, IntegrateIndirectRayGenShader, integrate_indirect_raygen_ser_sharc_combined_neeCache));
-      } else {
-        shaders.addGeneralShader(GET_SHADER_VARIANT(VK_SHADER_STAGE_RAYGEN_BIT_KHR, IntegrateIndirectRayGenShader, integrate_indirect_raygen_sharc_combined_neeCache));
       }
     } else {
       if (serEnabled) {
@@ -595,8 +480,6 @@ namespace dxvk {
 
     if (nrcEnabled) {
       shaders.addGeneralShader(GET_SHADER_VARIANT(VK_SHADER_STAGE_MISS_BIT_KHR, IntegrateIndirectMissShader, integrate_indirect_miss_nrc_neeCache));
-    } else if (sharcEnabled) {
-      shaders.addGeneralShader(GET_SHADER_VARIANT(VK_SHADER_STAGE_MISS_BIT_KHR, IntegrateIndirectMissShader, integrate_indirect_miss_sharc_combined_neeCache));
     } else {
       shaders.addGeneralShader(GET_SHADER_VARIANT(VK_SHADER_STAGE_MISS_BIT_KHR, IntegrateIndirectMissShader, integrate_indirect_miss_neeCache));
     }
@@ -613,20 +496,6 @@ namespace dxvk {
           shaders.addHitGroup(GET_SHADER_VARIANT(VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR, IntegrateIndirectClosestHitShader, integrate_indirect_nrc_neeCache_material_rayportal_closestHit), coverageAnyHit, nullptr);
         } else {
           shaders.addHitGroup(GET_SHADER_VARIANT(VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR, IntegrateIndirectClosestHitShader, integrate_indirect_nrc_neeCache_material_opaque_translucent_closestHit), coverageAnyHit, nullptr);
-        }
-      }
-    } else if (sharcEnabled) {
-      if (pomEnabled) {
-        if (includePortals) {
-          shaders.addHitGroup(GET_SHADER_VARIANT(VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR, IntegrateIndirectClosestHitShader, integrate_indirect_sharc_combined_neeCache_pom_material_rayportal_closestHit), coverageAnyHit, nullptr);
-        } else {
-          shaders.addHitGroup(GET_SHADER_VARIANT(VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR, IntegrateIndirectClosestHitShader, integrate_indirect_sharc_combined_neeCache_pom_material_opaque_translucent_closestHit), coverageAnyHit, nullptr);
-        }
-      } else {
-        if (includePortals) {
-          shaders.addHitGroup(GET_SHADER_VARIANT(VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR, IntegrateIndirectClosestHitShader, integrate_indirect_sharc_combined_neeCache_material_rayportal_closestHit), coverageAnyHit, nullptr);
-        } else {
-          shaders.addHitGroup(GET_SHADER_VARIANT(VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR, IntegrateIndirectClosestHitShader, integrate_indirect_sharc_combined_neeCache_material_opaque_translucent_closestHit), coverageAnyHit, nullptr);
         }
       }
     } else {

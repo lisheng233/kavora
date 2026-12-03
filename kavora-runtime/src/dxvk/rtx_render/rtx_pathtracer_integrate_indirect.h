@@ -43,13 +43,10 @@ namespace dxvk {
     &RaytracingFrame::m_sparseRenderingCompactedPixelIndices,
     &RaytracingFrame::m_sparseRenderingTileActiveCounts,
     &RaytracingFrame::m_indirectFirstHitPerceptualRoughness,
-    &RaytracingFrame::m_gbufferLast,
-    &RaytracingFrame::getPreviousPrimaryWorldPositionWorldTriangleNormal,
     &RaytracingFrame::m_primaryHitDistance,
     &RaytracingFrame::m_secondaryHitDistance,
     &RaytracingFrame::m_raytraceArgs,
     &RaytracingFrame::m_indirectFirstSampledLobeData,
-    &RaytracingFrame::m_rtxdiGradients,
     &RaytracingFrame::m_primaryDirectDiffuseRadiance,
     &RaytracingFrame::m_primaryDirectSpecularRadiance,
     &RaytracingFrame::m_secondaryCombinedDiffuseRadiance,
@@ -93,7 +90,6 @@ namespace dxvk {
     &RaytracingFrame::m_finalOutputExtent>;
 
   class DxvkDevice;
-  enum class IntegrateIndirectMode;
 
   class DxvkPathtracerIntegrateIndirect : public CommonDeviceObject {
   public:
@@ -106,11 +102,7 @@ namespace dxvk {
 
     void dispatchNEE(RtxContext* ctx, NeeIntegrationResources resources);
 
-
   private:
-    static DxvkRaytracingPipelineShaders getPipelineShaders(const bool serEnabled, const bool ommEnabled, const bool includePortals, const bool pomEnabled, const bool nrcEnabled, const bool sharcEnabled);
-    void logIntegrateIndirectMode();
-    
-    IntegrateIndirectMode m_integrateIndirectMode;
+    static DxvkRaytracingPipelineShaders getPipelineShaders(const bool serEnabled, const bool ommEnabled, const bool includePortals, const bool pomEnabled, const bool nrcEnabled);
   };
 }

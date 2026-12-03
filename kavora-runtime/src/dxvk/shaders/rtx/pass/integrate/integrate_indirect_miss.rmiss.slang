@@ -32,24 +32,11 @@
 //!>       ENABLE_NRC=1
 //!>       NEE_CACHE_ENABLE=1
 
-// SHaRC Update
-
-// SHaRC Query
-
-// SHaRC Combined Update and Query
-
-//!variant integrate_indirect_miss_sharc_combined_neeCache.rmiss
-//!>       SHARC_UPDATE=1
-//!>       SHARC_QUERY=1
-//!>       NEE_CACHE_ENABLE=1
-
 //!end-variants
 
 #define RAY_PIPELINE
 #define INTEGRATE_INDIRECT
-#define RAB_HAS_PREVIOUS_GBUFFER 1
 #define RAB_HAS_RTXDI_RESERVOIRS 1
-#define RAB_HAS_RESTIR_GI_RESERVOIRS 1
 // Note: Opacity lighting approximation used in the indirect integration pass due to particle lighting being somewhat
 // important in reflections off shiny surfaces (as without this it can make areas with many particles look weird in reflections).
 #define RESOLVE_OPACITY_LIGHTING_APPROXIMATION 1

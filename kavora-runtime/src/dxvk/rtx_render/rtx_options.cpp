@@ -30,12 +30,10 @@
 #include "rtx_terrain_baker.h"
 #include "rtx_nee_cache.h"
 #include "rtx_rtxdi_rayquery.h"
-#include "rtx_restir_gi_rayquery.h"
 #include "rtx_composite.h"
 #include "rtx_demodulate.h"
 #include "rtx_dlfg.h"
 #include "rtx_neural_radiance_cache.h"
-#include "rtx_spatially_hashed_radiance_cache.h"
 #include "rtx_ray_reconstruction.h"
 #include "rtx_sparse_rendering.h"
 #include "../util/util_global_time.h"
@@ -334,11 +332,6 @@ namespace dxvk {
       DxvkRtxdiRayQuery::disocclusionSamples.setDeferred(2);
       DxvkRtxdiRayQuery::enableSampleStealing.setDeferred(false);
 
-      // ReSTIR GI
-      if (RtxOptions::useReSTIRGI()) {
-        DxvkReSTIRGIRayQuery::setToRayReconstructionPreset();
-      }
-
       // Integrator
       minOpaqueDiffuseLobeSamplingProbability.setDeferred(0.05f);
       minOpaqueSpecularLobeSamplingProbability.setDeferred(0.05f);
@@ -350,10 +343,6 @@ namespace dxvk {
 
       // Demodulate
       DemodulatePass::enableDirectLightBoilingFilter.setDeferred(false);
-
-      // Composite
-      CompositePass::postFilterThreshold.setDeferred(10.0f);
-      CompositePass::usePostFilter.setDeferred(false);
 
     } else if (preset == PathTracerPreset::Default) {
       // This is the default setting used by NRD
@@ -367,11 +356,6 @@ namespace dxvk {
       DxvkRtxdiRayQuery::disocclusionSamplesObject().resetToDefault();
       DxvkRtxdiRayQuery::enableSampleStealingObject().resetToDefault();
 
-      // ReSTIR GI
-      if (RtxOptions::useReSTIRGI()) {
-        DxvkReSTIRGIRayQuery::setToNRDPreset();
-      }
-
       // Integrator
       minOpaqueDiffuseLobeSamplingProbabilityObject().resetToDefault();
       minOpaqueSpecularLobeSamplingProbabilityObject().resetToDefault();
@@ -383,10 +367,6 @@ namespace dxvk {
 
       // Demodulate
       DemodulatePass::enableDirectLightBoilingFilterObject().resetToDefault();
-
-      // Composite
-      CompositePass::postFilterThresholdObject().resetToDefault();
-      CompositePass::usePostFilterObject().resetToDefault();
     }
   }
 
@@ -472,7 +452,6 @@ namespace dxvk {
     auto common = device->getCommon();
     DxvkPostFx& postFx = common->metaPostFx();
     DxvkRtxdiRayQuery& rtxdiRayQuery = common->metaRtxdiRayQuery();
-    DxvkReSTIRGIRayQuery& restirGiRayQuery = common->metaReSTIRGIRayQuery();
 
     // Handle Graphics Presets
     auto lowGraphicsPresetCommonSettings = [&]() {
@@ -483,35 +462,8 @@ namespace dxvk {
       denoiseDirectAndIndirectLightingSeparately.setDeferred(false);
       enableUnorderedResolveInIndirectRays.setDeferred(false);
       rtxdiRayQuery.enableRayTracedBiasCorrection.setDeferred(false);
-      restirGiRayQuery.biasCorrectionMode.setDeferred(ReSTIRGIBiasCorrection::BRDF);
-      restirGiRayQuery.useReflectionReprojection.setDeferred(false);
       common->metaComposite().enableStochasticAlphaBlend.setDeferred(false);
       postFx.enable.setDeferred(false);
-    };
-
-    auto applyIndirectPreset = [&](NeuralRadianceCache::QualityPreset nrcPreset, SpatiallyHashedRadianceCache::QualityPreset sharcPreset) {
-      // Preserve ReSTIR GI selected by a cache support fallback.
-      if (RtxOptions::integrateIndirectMode() == IntegrateIndirectMode::ReSTIRGI) {
-        return;
-      }
-
-      if (RtxOptions::integrateIndirectMode() == IntegrateIndirectMode::NeuralRadianceCache) {
-        if (NeuralRadianceCache::checkIsSupported(device)) {
-          RtxOptions::integrateIndirectMode.setImmediately(IntegrateIndirectMode::NeuralRadianceCache);
-          common->metaNeuralRadianceCache().setQualityPreset(nrcPreset);
-        } else {
-          Logger::warn("[RTX] Neural Radiance Cache is not supported. Switching indirect illumination mode to ReSTIR GI.");
-          RtxOptions::integrateIndirectMode.setImmediately(IntegrateIndirectMode::ReSTIRGI);
-        }
-      } else if (SpatiallyHashedRadianceCache::checkIsSupported(device)) {
-        RtxOptions::integrateIndirectMode.setImmediately(IntegrateIndirectMode::SHaRC);
-        using SharcOptions = SpatiallyHashedRadianceCache::SharcOptions;
-        SharcOptions::qualityPreset.setImmediately(sharcPreset);
-        SharcOptions::onQualityPresetChanged(device);
-      } else {
-        Logger::warn("[RTX] SHaRC requires shaderInt64 and shaderBufferInt64Atomics. Switching to ReSTIR GI.");
-        RtxOptions::integrateIndirectMode.setImmediately(IntegrateIndirectMode::ReSTIRGI);
-      }
     };
 
     auto applySparseRenderingPreset = [](const float samplingRate,
@@ -543,12 +495,10 @@ namespace dxvk {
       russianRoulette1stBounceMinContinueProbability.setDeferred(0.6f);
 
       rtxdiRayQuery.enableRayTracedBiasCorrection.setDeferred(true);
-      restirGiRayQuery.biasCorrectionMode.setDeferred(ReSTIRGIBiasCorrection::PairwiseRaytrace);
-      restirGiRayQuery.useReflectionReprojection.setDeferred(true);
       common->metaComposite().enableStochasticAlphaBlend.setDeferred(true);
       postFx.enable.setDeferred(true);
 
-      applyIndirectPreset(NeuralRadianceCache::QualityPreset::Ultra, SpatiallyHashedRadianceCache::QualityPreset::Ultra);
+      common->metaNeuralRadianceCache().setQualityPreset(NeuralRadianceCache::QualityPreset::Ultra);
       applySparseRenderingPreset(0.357f, 0.69f, true);
 
     } else if (graphicsPreset() == GraphicsPreset::High) {
@@ -560,15 +510,13 @@ namespace dxvk {
       enableUnorderedResolveInIndirectRays.setDeferred(true);
 
       rtxdiRayQuery.enableRayTracedBiasCorrection.setDeferred(true);
-      restirGiRayQuery.biasCorrectionMode.setDeferred(ReSTIRGIBiasCorrection::PairwiseRaytrace);
-      restirGiRayQuery.useReflectionReprojection.setDeferred(true);
       common->metaComposite().enableStochasticAlphaBlend.setDeferred(true);
       postFx.enable.setDeferred(true);
 
       russianRouletteMaxContinueProbability.setDeferred(0.9f);
       russianRoulette1stBounceMinContinueProbability.setDeferred(0.6f);
 
-      applyIndirectPreset(NeuralRadianceCache::QualityPreset::High, SpatiallyHashedRadianceCache::QualityPreset::High);
+      common->metaNeuralRadianceCache().setQualityPreset(NeuralRadianceCache::QualityPreset::High);
       applySparseRenderingPreset(0.228f, 0.83f, true);
 
     } else if (graphicsPreset() == GraphicsPreset::Medium) {
@@ -579,7 +527,7 @@ namespace dxvk {
       russianRouletteMaxContinueProbability.setDeferred(0.7f);
       russianRoulette1stBounceMinContinueProbability.setDeferred(0.4f);
 
-      applyIndirectPreset(NeuralRadianceCache::QualityPreset::Medium, SpatiallyHashedRadianceCache::QualityPreset::Medium);
+      common->metaNeuralRadianceCache().setQualityPreset(NeuralRadianceCache::QualityPreset::Medium);
       applySparseRenderingPreset(0.125f, 0.83f, false);
     } else if (graphicsPreset() == GraphicsPreset::Low) {
       DxvkDLFG::litePreset.setDeferred(true);
@@ -589,7 +537,7 @@ namespace dxvk {
       russianRouletteMaxContinueProbability.setDeferred(0.7f);
       russianRoulette1stBounceMinContinueProbability.setDeferred(0.4f);
 
-      applyIndirectPreset(NeuralRadianceCache::QualityPreset::Medium, SpatiallyHashedRadianceCache::QualityPreset::Medium);
+      common->metaNeuralRadianceCache().setQualityPreset(NeuralRadianceCache::QualityPreset::Medium);
       applySparseRenderingPreset(0.1f, 0.91f, false);
 
     }

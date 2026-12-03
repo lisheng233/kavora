@@ -40,7 +40,7 @@ class PublicBoundaryTests(unittest.TestCase):
 # outside this repository and can be passed to the same scan functions.
 # Each row is (label, byte regex, exact repository-relative exception paths).
 # Upstream license texts retain their published addresses. All other paths are
-# scanned, including new files beside these two verbatim license copies.
+# scanned, including new files beside the verbatim license copy.
 PUBLIC_LEAK_PATTERNS = [
     (
         "merge request reference",
@@ -59,8 +59,7 @@ PUBLIC_LEAK_PATTERNS = [
         "nvidia.com e-mail",
         re.compile(rb"[a-z0-9._%+-]+@nvidia\.com", re.IGNORECASE),
         {
-            "packaging/licenses/runtime/LICENSE.sharc.txt",
-            "packaging/licenses/runtime/ThirdPartyLicenses.txt",
+            "packaging/licenses/remix-runtime/ThirdPartyLicenses.txt",
         },
     ),
     ("author TODO in shipped text", re.compile(rb"\bTODO\b"), set()),
@@ -338,11 +337,11 @@ class PublicLeakPatternTests(unittest.TestCase):
         sample = b"license-questions@nvidia.com"
         self.assertEqual(
             [],
-            leak_labels(sample, PUBLIC_LEAK_PATTERNS, name="packaging/licenses/runtime/LICENSE.sharc.txt"),
+            leak_labels(sample, PUBLIC_LEAK_PATTERNS, name="packaging/licenses/remix-runtime/ThirdPartyLicenses.txt"),
         )
         self.assertIn(
             "nvidia.com e-mail",
-            leak_labels(sample, PUBLIC_LEAK_PATTERNS, name="packaging/licenses/runtime/new.txt"),
+            leak_labels(sample, PUBLIC_LEAK_PATTERNS, name="packaging/licenses/remix-runtime/new.txt"),
         )
 
     def test_public_packman_bootstrap_host_is_allowed(self):

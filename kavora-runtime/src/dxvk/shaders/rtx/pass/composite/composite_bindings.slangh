@@ -70,9 +70,6 @@ Texture2D<float4> SecondaryCombinedSpecularRadianceHitDistance;
 
 layout(binding = COMPOSITE_BSDF_FACTOR_INPUT)
 Texture2D<float2> BSDFFactor;
-layout(binding = COMPOSITE_BSDF_FACTOR2_INPUT)
-Texture2D<float2> BSDFFactor2;
-
 layout(binding = COMPOSITE_VOLUME_FILTERED_RADIANCE_INPUT)
 Sampler3D<float4> VolumeFilteredRadiance;
 
@@ -114,8 +111,6 @@ RWTexture2D<float4> AccumulatedFinalOutput;
 // Outputs
 layout(binding = COMPOSITE_FINAL_OUTPUT)
 RWTexture2D<float4> FinalOutput;
-layout(binding = COMPOSITE_LAST_FINAL_OUTPUT)
-RWTexture2D<float4> LastFinalOutput;
 layout(binding = COMPOSITE_ALPHA_BLEND_RADIANCE_OUTPUT)
 RWTexture2D<float4> AlphaBlendRadiance;
 

@@ -33,9 +33,7 @@
 #include "rtx_render/rtx_ray_reconstruction.h"
 #include "rtx_render/rtx_postFx.h"
 #include "rtx_render/rtx_rtxdi_rayquery.h"
-#include "rtx_render/rtx_restir_gi_rayquery.h"
 #include "rtx_render/rtx_neural_radiance_cache.h"
-#include "rtx_render/rtx_spatially_hashed_radiance_cache.h"
 #include "rtx_render/rtx_global_volumetrics.h"
 #include "rtx_render/rtx_option_layer_gui.h"
 #include "rtx_render/rtx_scene_manager.h"
@@ -51,7 +49,6 @@ namespace dxvk {
   // Combo boxes shared with dxvk_imgui.cpp
   extern RemixGui::ComboWithKey<DLSSProfile> dlssProfileCombo;
   extern RemixGui::ComboWithKey<DxvkDLSS::DLSSPreset> dlssRenderPresetCombo;
-  extern RemixGui::ComboWithKey<SpatiallyHashedRadianceCache::QualityPreset> sharcQualityPresetCombo;
 
   // Combo boxes used only by the user menu
   static RemixGui::ComboWithKey<DlssPreset> dlssPresetCombo{
@@ -497,7 +494,6 @@ namespace dxvk {
     auto common = ctx->getCommonObjects();
     DxvkPostFx& postFx = common->metaPostFx();
     DxvkRtxdiRayQuery& rtxdiRayQuery = common->metaRtxdiRayQuery();
-    DxvkReSTIRGIRayQuery& restirGiRayQuery = common->metaReSTIRGIRayQuery();
 
     // Describe the tab
 
@@ -531,22 +527,9 @@ namespace dxvk {
       indirectLightingParticlesCombo.getKey(&indirectLightParticlesLevel);
       RemixGui::SetTooltipToLastWidgetOnHover("Controls the quality of particles in indirect (reflection/GI) rays.");
 
-      // NRC Quality Preset dropdown
-      NeuralRadianceCache& nrc = common->metaNeuralRadianceCache();
-      if (nrc.checkIsSupported(m_device)) {
-        bool enableNeuralRadianceCache = RtxOptions::integrateIndirectMode() == IntegrateIndirectMode::NeuralRadianceCache;
-
-        // Disable NRC quality preset combo when NRC is not enabled.
-        ImGui::BeginDisabled(!enableNeuralRadianceCache);
-        
+      if (NeuralRadianceCache::checkIsSupported(m_device)) {
+        ImGui::BeginDisabled(RtxOptions::useDenoiserReferenceMode());
         neuralRadianceCacheQualityPresetCombo.getKey(&NeuralRadianceCache::NrcOptions::qualityPresetObject());
-
-        ImGui::EndDisabled();
-      }
-
-      if (SpatiallyHashedRadianceCache::checkIsSupported(m_device)) {
-        ImGui::BeginDisabled(RtxOptions::integrateIndirectMode() != IntegrateIndirectMode::SHaRC);
-        sharcQualityPresetCombo.getKey(&SpatiallyHashedRadianceCache::SharcOptions::qualityPresetObject());
         ImGui::EndDisabled();
       }
 

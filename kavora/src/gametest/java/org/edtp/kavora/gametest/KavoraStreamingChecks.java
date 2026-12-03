@@ -225,7 +225,7 @@ final class KavoraStreamingChecks {
                 "rtx.debugView.accumulation.numberOfFramesToAccumulate",
                 "rtx.sparseRendering.enableSparseRendering", "rtx.translucentMaterial.normalIntensity",
                 "rtx.enableFog", "rtx.volumetrics.enable", "rtx.viewDistance.distanceMode",
-                "rtx.spatiallyHashedRadianceCache.enableResolve", "rtx.shadowTerminator.enableOffset"};
+                "rtx.useDenoiserReferenceMode", "rtx.shadowTerminator.enableOffset"};
         String[] previous = context.computeOnClient(client -> java.util.Arrays.stream(keys)
                 .map(KavoraMod.renderer.getRemixApi()::getConfigVariableResolved).toArray(String[]::new));
         try {
@@ -246,12 +246,12 @@ final class KavoraStreamingChecks {
             }
             if (Boolean.getBoolean("kavora.gametest.waterBoundaryOnly")) return;
             setWaterOptions(context, new String[]{keys[0], keys[3], keys[10]},
-                    new String[]{"0", "False", "False"});
-            captureSettledWaterFrame(context, "radiance-no-cache-query");
-            captureAccumulatedWaterView(context, 159, "radiance-no-cache-query-indirect");
-            captureAccumulatedWaterView(context, 160, "radiance-no-cache-query-total");
+                    new String[]{"0", "False", "True"});
+            captureSettledWaterFrame(context, "radiance-reference");
+            captureAccumulatedWaterView(context, 159, "radiance-reference-indirect");
+            captureAccumulatedWaterView(context, 160, "radiance-reference-total");
             setWaterOptions(context, new String[]{keys[0], keys[3], keys[10], keys[11]},
-                    new String[]{"0", "False", previous[10], "False"});
+                    new String[]{"0", "False", "False", "False"});
             captureSettledWaterFrame(context, "radiance-no-terminator-offset");
             captureAccumulatedWaterView(context, 158, "radiance-no-terminator-offset-direct");
         } finally {

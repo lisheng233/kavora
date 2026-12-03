@@ -137,8 +137,8 @@ namespace dxvk {
 
   }
 
-  void NeuralRadianceCache::prewarmShaders(DxvkPipelineManager& pipelineManager) const {
-    if (RtxOptions::integrateIndirectMode() != IntegrateIndirectMode::NeuralRadianceCache) {
+  void NeuralRadianceCache::prewarmShaders(const DxvkDevice& device) const {
+    if (RtxOptions::useDenoiserReferenceMode() || !checkIsSupported(&device)) {
       return;
     }
 
@@ -204,7 +204,8 @@ namespace dxvk {
   }
 
 
-  NeuralRadianceCache::NeuralRadianceCache(dxvk::DxvkDevice* device) : RtxPass(device) {
+  NeuralRadianceCache::NeuralRadianceCache(dxvk::DxvkDevice* device)
+    : RtxPass(device), m_device(device) {
     m_nrcCtxSettings = std::make_unique<nrc::ContextSettings>();
     m_delayedEnableCustomNetworkConfig = NrcCtxOptions::enableCustomNetworkConfig();
   }
@@ -250,7 +251,7 @@ namespace dxvk {
 
   void NeuralRadianceCache::showImguiSettings(DxvkContext& ctx) {
     // Ensure the NRC has been initialized since Imgui thread may call this before the initialization occus
-    if (!isActive()) {
+    if (!isFrameReady()) {
       return;
     }
 
@@ -371,10 +372,6 @@ namespace dxvk {
     ImGui::Text("Training Dimension Height Active (Max): %u (%u)", m_activeTrainingDimensions.y, m_nrcCtxSettings->trainingDimensions.y);
   }
 
-  static bool checkIsSupported(const DxvkDevice* device) {
-    return NrcContext::checkIsSupported(device);
-  }
-
   void NeuralRadianceCache::NrcOptions::onQualityPresetChanged(DxvkDevice* device) {
     // Code-driven changes for NRC preset (automatically routes to User layer when graphics preset is Custom)
     RtxOptionLayerTarget layerTarget(RtxOptionEditTarget::Derived);
@@ -428,7 +425,7 @@ namespace dxvk {
   }
 
   void NeuralRadianceCache::setRaytraceArgs(RaytraceArgs& constants, ivec2 sceneOrigin) {
-    if (!isActive()) {
+    if (!isFrameReady()) {
       return;
     }
 
@@ -533,7 +530,7 @@ namespace dxvk {
   DxvkBufferSlice NeuralRadianceCache::getBufferSlice(
     RtxContext& ctx,
     ResourceType resourceType) {
-    if (!isActive()) {
+    if (!isFrameReady()) {
       return DxvkBufferSlice();
     }
     switch (resourceType) {
@@ -554,7 +551,7 @@ namespace dxvk {
   }
 
   VkExtent3D NeuralRadianceCache::calcRaytracingResolution() const {
-    assert(isActive() && "This requires NRC to be enabled and onFrameStart() to have been called prior.");
+    assert(isFrameReady() && "This requires NRC to be enabled and onFrameStart() to have been called prior.");
     
     // NRC Query and Update pixels are executed in a single dispatch for performance.
     // Calculate raytracing resolution to cover both.
@@ -587,7 +584,8 @@ namespace dxvk {
   }
 
   bool NeuralRadianceCache::isEnabled() const {
-    return RtxOptions::integrateIndirectMode() == IntegrateIndirectMode::NeuralRadianceCache;
+    // The uncached reference image does not need the SDK. Volume lighting uses it when available.
+    return !hasFailed() && (!RtxOptions::useDenoiserReferenceMode() || checkIsSupported(m_device));
   }
 
   void NeuralRadianceCache::onFrameBegin(
@@ -629,13 +627,13 @@ namespace dxvk {
       m_nrcCtx = new NrcContext(*ctx->getDevice(), nrcContextCfg);
 
       if (m_nrcCtx->initialize() != nrc::Status::OK) {
-        Logger::err(str::format("[RTX Neural Radiance Cache] Failed to initialize NRC context"));
+        Logger::err("[RTX Neural Radiance Cache] Failed to recreate the NRC context.");
+        m_frameReady.store(false, std::memory_order_relaxed);
+        m_failed.store(true, std::memory_order_relaxed);
         return;
       }
     }
 
-    bool hasNrcSetupSucceeded = true;
-   
     // Check supported limits
     if (frameBeginCtx.downscaledExtent.width > NRC_MAX_RAYTRACING_RESOLUTION_X ||
         frameBeginCtx.downscaledExtent.height > NRC_MAX_RAYTRACING_RESOLUTION_Y) {
@@ -648,12 +646,9 @@ namespace dxvk {
         "  Max supported resolution: ", NRC_MAX_RAYTRACING_RESOLUTION_X, " x ", NRC_MAX_RAYTRACING_RESOLUTION_Y, "\n"
         "  Requested resolution: ", frameBeginCtx.downscaledExtent.width, " x ", frameBeginCtx.downscaledExtent.height)));
 
-      // Fallback to Basic mode if NRC setup failed.
-      // Note: it would be preferable to fallback to ReSTIRGI, but that would require delaying that change to the beginning of the next frame
-      // to ensure consistent mode state in the frame. That is something to consider in the future. For now this will do for the sake of simpler logic
-      Logger::warn(str::format("[RTX Neural Radiance Cache] Neural Radiance Cache per frame setup failed. Switching to importance sampled indirect illumination mode."));
-      RtxOptions::integrateIndirectMode.setDeferred(IntegrateIndirectMode::ImportanceSampled);
-      
+      m_frameReady.store(false, std::memory_order_relaxed);
+
+      m_failed.store(true, std::memory_order_relaxed);
       return;
     }
 
@@ -805,7 +800,12 @@ namespace dxvk {
     }
     
     bool hasCacheBeenReset;
-    m_nrcCtx->onFrameBegin(*ctx, *m_nrcCtxSettings, nrcFrameSettings, &hasCacheBeenReset);
+    if (!m_nrcCtx->onFrameBegin(*ctx, *m_nrcCtxSettings, nrcFrameSettings, &hasCacheBeenReset)) {
+      m_frameReady.store(false, std::memory_order_relaxed);
+      m_failed.store(true, std::memory_order_relaxed);
+      return;
+    }
+    m_frameReady.store(true, std::memory_order_relaxed);
 
     // Propagate the cache reset, since the runtime queries this after the onFrameBegin calls
     if (hasCacheBeenReset) {
@@ -832,7 +832,7 @@ namespace dxvk {
     // Reset the reservoir to empty each frame. This condition mirrors sparseRenderingArgs.resampledNrcTrainingPaths,
     // which gates every read and write of the reservoir.
     const bool resamplesTrainingPaths =
-      ctx->getCommonObjects()->metaSparseRendering().resamplesNrcTrainingPaths(isActive());
+      ctx->getCommonObjects()->metaSparseRendering().resamplesNrcTrainingPaths(isFrameReady());
 
     if (resamplesTrainingPaths && m_trainingQueryReservoir.image != nullptr) {
       VkImageSubresourceRange subRange = {};
@@ -847,33 +847,23 @@ namespace dxvk {
   }
 
   bool NeuralRadianceCache::onActivation(Rc<DxvkContext>& ctx) {
-    m_isActiveForStats.store(false, std::memory_order_relaxed);
     m_numberOfTrainingRecords.store(0, std::memory_order_relaxed);
 
-    // Fallback to Importance Sampled mode if NRC setup failed.
-    // Note: it would be preferable to fallback to ReSTIRGI, but that would require delaying that change to the beginning of the next frame
-    // to ensure consistent mode state in the frame. That is something to consider in the future. For now this will do for sake of simpler logic
-
-    if (!checkIsSupported(ctx->getDevice().ptr())) {
-      ONCE(Logger::warn("[RTX Neural Radiance Cache] Neural Radiance Cache is not supported. Switching to importance sampled indirect illumination mode."));
-      RtxOptions::integrateIndirectMode.setDeferred(IntegrateIndirectMode::ImportanceSampled);
-      return false;
-    }
-
-    if (!initialize(*ctx->getDevice())) {
-      Logger::err("[RTX Neural Radiance Cache] Neural Radiance Cache failed to get initialized. Switching to importance sampled indirect illumination mode.");
-      RtxOptions::integrateIndirectMode.setDeferred(IntegrateIndirectMode::ImportanceSampled);
+    if (!checkIsSupported(ctx->getDevice().ptr()) || !initialize(*ctx->getDevice())) {
+      Logger::err("[RTX Neural Radiance Cache] NRC gameplay requires a supported NVIDIA GPU, driver, and working NRC SDK.");
+      m_frameReady.store(false, std::memory_order_relaxed);
+      m_failed.store(true, std::memory_order_relaxed);
       return false;
     }
 
     m_initSceneBounds = true;
-    m_isActiveForStats.store(true, std::memory_order_relaxed);
 
     return true;
   }
 
   void NeuralRadianceCache::onDeactivation() {
-    m_isActiveForStats.store(false, std::memory_order_relaxed);
+    m_frameReady.store(false, std::memory_order_relaxed);
+    m_resetHistory = false;
     m_numberOfTrainingRecords.store(0, std::memory_order_relaxed);
     m_nrcCtx = nullptr;
     m_numberOfTrainingRecordsStaging = nullptr;
@@ -920,7 +910,7 @@ namespace dxvk {
     ctx.bindResourceView(GBUFFER_BINDING_NRC_QUERY_PATH_DATA0_OUTPUT, m_queryPathData0.view, nullptr);
 
     // Aliased resource methods must not be called when the resource is invalid
-    if (isActive()) {
+    if (isFrameReady()) {
       ctx.bindResourceView(GBUFFER_BINDING_NRC_QUERY_PATH_DATA1_OUTPUT, m_queryPathData1.view(Resources::AccessType::Write), nullptr);
       ctx.bindResourceView(GBUFFER_BINDING_NRC_TRAINING_PATH_DATA1_OUTPUT, m_trainingPathData1.view(Resources::AccessType::Write), nullptr);
     } else {
@@ -942,7 +932,7 @@ namespace dxvk {
     ctx.bindResourceView(INTEGRATE_INDIRECT_BINDING_NRC_PATH_DATA0_INPUT, m_queryPathData0.view, nullptr);
 
     // Aliased resource methods must not be called when the resource is invalid
-    if (isActive()) {
+    if (isFrameReady()) {
       ctx.bindResourceView(INTEGRATE_INDIRECT_BINDING_NRC_PATH_DATA1_INPUT, m_queryPathData1.view(Resources::AccessType::Read), nullptr);
       ctx.bindResourceView(INTEGRATE_INDIRECT_BINDING_NRC_UPDATE_PATH_DATA1_INPUT, m_trainingPathData1.view(Resources::AccessType::Read), nullptr);
     } else {
@@ -1268,7 +1258,7 @@ namespace dxvk {
   void NeuralRadianceCache::dispatchTrainingAndResolve(
     RtxContext& ctx,
     NrcResolveFrame frame) {
-    if (!isActive()) {
+    if (!isFrameReady()) {
       return;
     }
 
@@ -1324,11 +1314,13 @@ namespace dxvk {
       copyNumberOfTrainingRecords(ctx);
     }
 
-    dispatchResolve(ctx, frame);
+    if (!frame.get<&RaytracingFrame::m_raytraceArgs>().offlineReferenceAccumulation) {
+      dispatchResolve(ctx, frame);
+    }
   }
 
   void NeuralRadianceCache::onFrameEnd(DxvkContext& ctx) {
-    if (!isActive()) {
+    if (!isFrameReady()) {
       return;
     }
 
@@ -1348,7 +1340,7 @@ int remixinternal_GetNrcStatus(uint32_t* outTrainingRecords) {
     return -1;
   }
   dxvk::NeuralRadianceCache& nrc = pDevice->getCommon()->metaNeuralRadianceCache();
-  if (!nrc.isActiveForStats()) {
+  if (!nrc.isFrameReady()) {
     return 0;
   }
   if (outTrainingRecords != nullptr) {

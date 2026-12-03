@@ -47,9 +47,6 @@
 #define GBUFFER_BINDING_TILE_ACTIVE_COUNTS_INPUT                                53
 
 // Input / Output
-#define GBUFFER_BINDING_BINDING_SHARC_HASH_ENTRIES_INPUT_OUTPUT                 54
-#define GBUFFER_BINDING_BINDING_SHARC_ACCUMULATION_INPUT_OUTPUT                 55
-#define GBUFFER_BINDING_BINDING_SHARC_RESOLVED_INPUT_OUTPUT                     56
 
 // Outputs
 

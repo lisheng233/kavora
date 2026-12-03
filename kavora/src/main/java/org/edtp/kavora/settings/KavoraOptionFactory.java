@@ -138,7 +138,6 @@ final class KavoraOptionFactory {
                     : Component.translatable("kavora.settings.value.visibilityMeters", value);
         }
         if (settingId.equals("fog.integration") || settingId.equals("materials.pom")
-                || settingId.equals("lighting.indirect") || settingId.equals("cache.filter")
                 || settingId.equals(KavoraNeuralRenderingSettings.MODEL)) {
             return Component.translatable("kavora.settings.value." + settingId + "." + value);
         }

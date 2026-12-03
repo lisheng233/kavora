@@ -404,12 +404,14 @@ benchmark requirements. Inspect the effective plan with `run --dry-run`.
 | `graphicsMode` | `<gameDir>/options.txt` | 1 (Fancy) |
 | `modSettings` | `<gameDir>/config/kavora.json` | `dist.light` 0, `dist.entity` 0, `light.reach` 192 |
 
-`modSettings` maps mod setting IDs to values in the version 3 settings file.
-The runner merges these IDs into `settings` and preserves other settings and
-any existing `quality` selection. It starts over if the file is unparseable
-or uses another version. Without a saved `quality` selection, explicit visual
-values are treated as custom settings based on Ultra. `0` is Auto for both
-cull distances, which follow Minecraft's view distance.
+`modSettings` maps mod setting IDs to values in the visual settings file.
+The runner writes new files using schema 7 and merges pins into existing files
+in schemas 3 through 7. The mod migrates earlier schemas on startup. Other
+settings and the saved quality selection carry over. Pinning reports an error
+if a file is unreadable or uses an unsupported schema. A launch without pins
+leaves the file untouched. Without a saved quality selection, the mod uses
+Ultra as the source tier. `0` is Auto for both cull distances, which follow
+Minecraft's view distance.
 
 ```json
 "render": {

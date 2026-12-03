@@ -567,7 +567,6 @@ public final class KavoraWorldGameTest implements FabricClientGameTest {
         for (String key : new String[] { "rtx.materials.enableUvBoundsLooping",
                 "rtx.ignoreSkyIfCameraInMedium", "rtx.gpuResidentScene",
                 "rtx.neuralRadianceCache.wrapPositionsToSceneBounds",
-                "rtx.spatiallyHashedRadianceCache.queryForThinOpaquePrimaryView",
                 "rtx.subsurface.disableThinOpaqueInSecondaryRays" }) {
             require(Boolean.parseBoolean(api.getConfigVariableResolved(key)),
                     "Shipped native policy is missing or disabled: " + key);

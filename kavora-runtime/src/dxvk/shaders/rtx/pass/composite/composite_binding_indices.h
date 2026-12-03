@@ -49,7 +49,6 @@
 #define COMPOSITE_CONSTANTS_INPUT                                   16
 
 #define COMPOSITE_BSDF_FACTOR_INPUT                                 17
-#define COMPOSITE_BSDF_FACTOR2_INPUT                                18
 
 #define COMPOSITE_VOLUME_FILTERED_RADIANCE_INPUT                  21
 #define COMPOSITE_ALPHA_GBUFFER_INPUT                               23
@@ -75,7 +74,6 @@
 // Outputs
 
 #define COMPOSITE_FINAL_OUTPUT                                      51
-#define COMPOSITE_LAST_FINAL_OUTPUT                                 52
 #define COMPOSITE_ALPHA_BLEND_RADIANCE_OUTPUT                       53
 
 #define COMPOSITE_DEBUG_VIEW_OUTPUT                                 54

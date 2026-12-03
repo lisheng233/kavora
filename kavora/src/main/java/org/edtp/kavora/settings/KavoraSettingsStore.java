@@ -21,6 +21,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.List;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.Optional;
@@ -32,7 +33,7 @@ public final class KavoraSettingsStore {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(KavoraSettingsStore.class);
     private static final int FIRST_RELEASE_SCHEMA = 3;
-    private static final int VERSION = 6;
+    private static final int VERSION = 7;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     private final Path file;
@@ -149,6 +150,7 @@ public final class KavoraSettingsStore {
                 case 3 -> migrateRelease3To4(root.getAsJsonObject("settings"));
                 case 4 -> migrateRelease4To5(root.getAsJsonObject("settings"));
                 case 5 -> migrateRelease5To6(root);
+                case 6 -> migrateRelease6To7(root.getAsJsonObject("settings"));
                 default -> throw new IllegalArgumentException("No migration from settings schema " + version);
             }
             root.addProperty("version", ++version);
@@ -210,6 +212,13 @@ public final class KavoraSettingsStore {
         if (custom == null || !custom.isJsonPrimitive() || !custom.getAsJsonPrimitive().isBoolean()
                 || custom.getAsBoolean()) return Optional.empty();
         return QualityPreset.byId(selection.get("base").getAsString());
+    }
+
+    private static void migrateRelease6To7(JsonObject values) {
+        for (String id : List.of("lighting.indirect", "cache.records", "cache.primary", "cache.filter",
+                "cache.spatialJitter", "cache.lodJitter", "materials.pomRestir")) {
+            values.remove(id);
+        }
     }
 
     private static void dropStockValue(JsonObject values, String id, int previousDefault) {

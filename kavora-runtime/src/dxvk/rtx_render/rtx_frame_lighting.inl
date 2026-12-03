@@ -35,11 +35,9 @@
 #include "rtx_neural_radiance_cache.h"
 #include "rtx_pathtracer_integrate_direct.h"
 #include "rtx_pathtracer_integrate_indirect.h"
-#include "rtx_restir_gi_rayquery.h"
 #include "rtx_rtxdi_rayquery.h"
 #include "rtx_scene_manager.h"
 #include "rtx_sparse_rendering.h"
-#include "rtx_spatially_hashed_radiance_cache.h"
 #include "rtx/pass/raytrace_args.h"
 
 namespace dxvk {
@@ -48,17 +46,13 @@ namespace dxvk {
       &NeuralRadianceCache::dispatchTrainingAndResolve, NrcResolveFrame>{};
     constexpr auto rtxdiConfidence = frame::BorrowedPass<&DxvkObjects::metaRtxdiRayQuery,
       &DxvkRtxdiRayQuery::dispatchConfidence, DxvkRtxdiRayQuery::ConfidenceDispatchResources>{};
-    constexpr auto restirGi = frame::BorrowedPass<&DxvkObjects::metaReSTIRGIRayQuery,
-      &DxvkReSTIRGIRayQuery::dispatch, DxvkReSTIRGIRayQuery::DispatchResources>{};
-
     using Lighting = frame::Schedule<recordCloudSky, dispatchVolumetrics, recordPrimaryTraversal,
-      dispatchPathTracing, resolveNrc, rtxdiConfidence, restirGi>;
+      dispatchPathTracing, resolveNrc, rtxdiConfidence>;
     static_assert(Lighting::orders<recordCloudSky, dispatchVolumetrics>);
     static_assert(Lighting::orders<dispatchVolumetrics, recordPrimaryTraversal>);
     static_assert(Lighting::orders<dispatchVolumetrics, dispatchPathTracing>);
     static_assert(Lighting::orders<dispatchPathTracing, resolveNrc>);
     static_assert(Lighting::orders<dispatchPathTracing, rtxdiConfidence>);
-    static_assert(Lighting::orders<resolveNrc, restirGi>);
 
     using Composition = frame::Schedule<captureLighting, recordDemodulation, recordDenoising, recordComposition>;
     static_assert(Composition::orders<captureLighting, recordDemodulation>);
@@ -192,14 +186,9 @@ namespace dxvk {
     {
       ScopedGpuProfileZone(&ctx, "Indirect Integration Pipeline");
 
-      SpatiallyHashedRadianceCache& sharc = ctx.m_common->metaSpatiallyHashedRadianceCache();
       ctx.setFramePassStage(RtxFramePassStage::IndirectIntegration);
       ctx.m_common->metaPathtracerIntegrateIndirect().dispatch(&ctx, IndirectIntegrationResources(rtOutput));
 
-      // Resolve combined update samples after queries have read the previous frame's cache.
-      if (sharc.isActive()) {
-        sharc.dispatch(ctx);
-      }
     }
 
     // Integrate indirect - NEE Cache pass

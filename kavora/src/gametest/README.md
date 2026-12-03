@@ -124,7 +124,7 @@ terrain, successful submission/presentation and a nonblack scene.
 |---|---|
 | `materials-day` | Stone relief, lava, metal PBR, glass, ice, leaves, stairs/slabs, chest, banner, sign, item frames with a map/item, cow, sheep and armor stand |
 | `materials-relief-smooth` / `materials-relief-point` | Native normal/height filtering switch with colour sampling preserved |
-| `materials-foliage-sharc` / `materials-foliage-nrc` | Backed oak, cherry and birch leaf panels under both radiance caches, switching modes in a live world |
+| `materials-foliage-nrc` / `materials-foliage-reference` | Backed oak, cherry and birch leaf panels under NRC and offline reference accumulation, with NRC training checked on both sides of the transition |
 | `materials-underwater` | Water surface from below, absorption, refraction and the submerged room |
 | `materials-foliage-refraction` | Waterlogged leaves viewed through the water surface, with the native thin opaque refraction policy |
 | `materials-emission-night` | Sea lantern, torch, glowstone, soul lantern and campfire |

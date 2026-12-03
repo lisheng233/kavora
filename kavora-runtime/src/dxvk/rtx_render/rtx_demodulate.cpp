@@ -31,7 +31,6 @@
 #include "rtx_imgui.h"
 #include "rtx/pass/raytrace_args.h"
 #include "rtx_neural_radiance_cache.h"
-#include "rtx_render/rtx_restir_gi_rayquery.h"
 #include "rtx_debug_view.h"
 
 #include <rtx_shaders/demodulate.h>
@@ -116,15 +115,7 @@ namespace dxvk {
     ctx->bindResourceView(DEMODULATE_BINDING_SECONDARY_LINEAR_VIEW_Z_INPUT, resources.get<&RaytracingFrame::m_secondaryLinearViewZ>().view, nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_SECONDARY_ALBEDO_INPUT, resources.get<&RaytracingFrame::m_secondaryAlbedo>().view, nullptr);
 
-    // m_indirectRadianceHitDistance and m_primaryIndirectDiffuseRadiance are aliased
-    // RestirGI already updated m_primaryIndirectDiffuseRadiance for primary surface pixels
-    // For secondary surfaces pixels m_indirectRadianceHitDistance is still valid
-    // Therefore we suppress the alias check for m_indirectRadianceHitDistance 
-    // since m_primaryIndirectDiffuseRadiance already took ownership of the shared resource
-    const bool isPrimaryIndirectRadianceResourceRead = ctx->getCommonObjects()->metaReSTIRGIRayQuery().isActive();
-    const bool suppressIndirectRadianceAliasCheck = isPrimaryIndirectRadianceResourceRead;
-
-    ctx->bindResourceView(DEMODULATE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT, resources.get<&RaytracingFrame::m_indirectRadianceHitDistance>().view(Resources::AccessType::Read, !suppressIndirectRadianceAliasCheck), nullptr);
+    ctx->bindResourceView(DEMODULATE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT, resources.get<&RaytracingFrame::m_indirectRadianceHitDistance>().view(Resources::AccessType::Read), nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_ACTIVE_LOCAL_PIXEL_COORDS_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingActiveLocalPixelCoords>().view, nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_TILE_ACTIVE_COUNTS_INPUT, resources.get<&RaytracingFrame::m_sparseRenderingTileActiveCounts>().view, nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_PRIMARY_BASE_REFLECTIVITY_INPUT, resources.get<&RaytracingFrame::m_primaryBaseReflectivity>().view(Resources::AccessType::Read), nullptr);
@@ -135,20 +126,9 @@ namespace dxvk {
     ctx->bindResourceView(DEMODULATE_BINDING_PRIMARY_DIRECT_DIFFUSE_RADIANCE_INPUT_OUTPUT, resources.get<&RaytracingFrame::m_primaryDirectDiffuseRadiance>().view(Resources::AccessType::ReadWrite), nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_PRIMARY_DIRECT_SPECULAR_RADIANCE_INPUT_OUTPUT, resources.get<&RaytracingFrame::m_primaryDirectSpecularRadiance>().view(Resources::AccessType::ReadWrite), nullptr);
 
-    const bool isPrimaryIndirectRadianceResourceWritten = resources.get<&RaytracingFrame::m_raytraceArgs>().enableSeparatedDenoisers;
-    const bool isPrimaryIndirectRadianceResourceUsed = isPrimaryIndirectRadianceResourceRead || isPrimaryIndirectRadianceResourceWritten;
-    Resources::AccessType primaryIndirectRadianceAccessType;
-
-    if (isPrimaryIndirectRadianceResourceRead && isPrimaryIndirectRadianceResourceWritten) {
-      primaryIndirectRadianceAccessType = Resources::AccessType::ReadWrite;
-    } else if (isPrimaryIndirectRadianceResourceRead) {
-      primaryIndirectRadianceAccessType = Resources::AccessType::Read;
-    } else {
-      primaryIndirectRadianceAccessType = Resources::AccessType::Write;
-    }
-
-    ctx->bindResourceView(DEMODULATE_BINDING_PRIMARY_INDIRECT_DIFFUSE_RADIANCE_INPUT_OUTPUT, resources.get<&RaytracingFrame::m_primaryIndirectDiffuseRadiance>().view(primaryIndirectRadianceAccessType, isPrimaryIndirectRadianceResourceUsed), nullptr);
-    ctx->bindResourceView(DEMODULATE_BINDING_PRIMARY_INDIRECT_SPECULAR_RADIANCE_INPUT_OUTPUT, resources.get<&RaytracingFrame::m_primaryIndirectSpecularRadiance>().view(primaryIndirectRadianceAccessType, isPrimaryIndirectRadianceResourceUsed), nullptr);
+    const bool separateIndirect = resources.get<&RaytracingFrame::m_raytraceArgs>().enableSeparatedDenoisers;
+    ctx->bindResourceView(DEMODULATE_BINDING_PRIMARY_INDIRECT_DIFFUSE_RADIANCE_INPUT_OUTPUT, resources.get<&RaytracingFrame::m_primaryIndirectDiffuseRadiance>().view(Resources::AccessType::Write, separateIndirect), nullptr);
+    ctx->bindResourceView(DEMODULATE_BINDING_PRIMARY_INDIRECT_SPECULAR_RADIANCE_INPUT_OUTPUT, resources.get<&RaytracingFrame::m_primaryIndirectSpecularRadiance>().view(Resources::AccessType::Write, separateIndirect), nullptr);
 
     ctx->bindResourceView(DEMODULATE_BINDING_SECONDARY_COMBINED_DIFFUSE_RADIANCE_INPUT_OUTPUT, resources.get<&RaytracingFrame::m_secondaryCombinedDiffuseRadiance>().view(Resources::AccessType::ReadWrite), nullptr);
     ctx->bindResourceView(DEMODULATE_BINDING_SECONDARY_COMBINED_SPECULAR_RADIANCE_INPUT_OUTPUT, resources.get<&RaytracingFrame::m_secondaryCombinedSpecularRadiance>().view(Resources::AccessType::ReadWrite), nullptr);

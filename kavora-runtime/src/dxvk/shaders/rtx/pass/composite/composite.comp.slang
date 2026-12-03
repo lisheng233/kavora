@@ -195,7 +195,6 @@ vec3 loadSecondaryRadiance(
 // Loads, combines, and remodulates the primary direct + indirect radiance contribution.
 // Caller must gate this on pixelIsActive — the radiance inputs are only valid on active pixels.
 vec3 loadPrimaryRadiance(
-  uint2 pixelCoordinate,
   uvec2 compactedCoordinate,
   vec3 primaryAlbedo,
   vec3 primarySpecularAlbedo,
@@ -215,19 +214,11 @@ vec3 loadPrimaryRadiance(
 
   if (cb.enableSeparatedDenoisers)
   {
-    if (cb.usePostFilter)
-    {
-      primaryIndirectDiffuseRadiance = applyPostFilter(PrimaryIndirectDiffuseRadianceHitDistance, pixelCoordinate, cb.primaryIndirectDenoiser);
-      primaryIndirectSpecularRadiance = applyPostFilter(PrimaryIndirectSpecularRadianceHitDistance, pixelCoordinate, cb.primaryIndirectDenoiser);
-    }
-    else
-    {
-      primaryIndirectDiffuseRadiance = PrimaryIndirectDiffuseRadianceHitDistance[compactedCoordinate].xyz;
-      primaryIndirectSpecularRadiance = PrimaryIndirectSpecularRadianceHitDistance[compactedCoordinate].xyz;
+    primaryIndirectDiffuseRadiance = PrimaryIndirectDiffuseRadianceHitDistance[compactedCoordinate].xyz;
+    primaryIndirectSpecularRadiance = PrimaryIndirectSpecularRadianceHitDistance[compactedCoordinate].xyz;
 
-      unpackDenoiserRadiance(primaryIndirectDiffuseRadiance, cb.primaryIndirectDenoiser);
-      unpackDenoiserRadiance(primaryIndirectSpecularRadiance, cb.primaryIndirectDenoiser);
-    }
+    unpackDenoiserRadiance(primaryIndirectDiffuseRadiance, cb.primaryIndirectDenoiser);
+    unpackDenoiserRadiance(primaryIndirectSpecularRadiance, cb.primaryIndirectDenoiser);
   }
 
   if (!cb.compositePrimaryDirectDiffuse)
@@ -253,31 +244,18 @@ vec3 loadPrimaryRadiance(
     bsdfFactor = BSDFFactor[compactedCoordinate].xy;
   }
 
-  vec2 bsdfFactor2 = vec2(1);
-  if (cb.enableReSTIRGI)
-  {
-    bsdfFactor2 = BSDFFactor2[pixelCoordinate].xy;
-  }
-
-  if (cb.enhanceAlbedo && cb.enableReSTIRGI)
-  {
-    // Note: this is not a reachable path when Sparse Rendering is enabled (bsdfFactor2.x == 1.0f),
-    // since only NRC path is supported. Otherwise, this would have to be done for inactive pixels as well.
-    PrimaryAlbedo[compactedCoordinate].xyz = primaryAlbedo * sqrt(bsdfFactor2.x);
-  }
-
   vec3 primaryCombinedDiffuseRadiance;
   vec3 primaryCombinedSpecularRadiance;
 
   if (cb.enableSeparatedDenoisers)
   {
-    primaryCombinedDiffuseRadiance = primaryDirectDiffuseRadiance * bsdfFactor.x + primaryIndirectDiffuseRadiance * bsdfFactor2.x;
-    primaryCombinedSpecularRadiance = primaryDirectSpecularRadiance * bsdfFactor.y + primaryIndirectSpecularRadiance * bsdfFactor2.y;
+    primaryCombinedDiffuseRadiance = primaryDirectDiffuseRadiance * bsdfFactor.x + primaryIndirectDiffuseRadiance;
+    primaryCombinedSpecularRadiance = primaryDirectSpecularRadiance * bsdfFactor.y + primaryIndirectSpecularRadiance;
   }
   else
   {
     bsdfFactor.x = clamp(bsdfFactor.x, 0.7f, 1.3f);
-    bsdfFactor = 0.5f * (bsdfFactor + bsdfFactor2);
+    bsdfFactor = 0.5f * (bsdfFactor + vec2(1));
     primaryCombinedDiffuseRadiance = primaryDirectDiffuseRadiance * bsdfFactor.x;
     primaryCombinedSpecularRadiance = primaryDirectSpecularRadiance * bsdfFactor.y;
   }
@@ -291,14 +269,6 @@ vec3 loadPrimaryRadiance(
   vec3 remodulatedTotalPrimaryRadiance =
     (primaryCombinedDiffuseRadiance * primaryAlbedo +
      primaryCombinedSpecularRadiance * primarySpecularAlbedo / roughnessFactor) * primaryAttenuation;
-
-  if (cb.enableReSTIRGI)
-  {
-    float specularWeight = pow(perceptualRoughness, cb.pixelHighlightReuseStrength);
-    LastFinalOutput[pixelCoordinate] = primaryMiss
-      ? vec4(0)
-      : vec4(primaryIndirectDiffuseRadiance, calcBt709Luminance(primaryIndirectSpecularRadiance) / roughnessFactor * specularWeight);
-  }
 
   return primaryMiss ? cb.clearColorFinalColor : remodulatedTotalPrimaryRadiance;
 }
@@ -332,7 +302,6 @@ void loadInputRadiance(
   if (pixelIsActive)
   {
     remodulatedTotalPrimaryRadiance = loadPrimaryRadiance(
-      pixelCoordinate,
       compactedCoordinate,
       primaryAlbedo, primarySpecularAlbedo, primaryAttenuation,
       perceptualRoughness, primaryMiss);
@@ -487,7 +456,7 @@ void resolveSpecularMotionGuide(uint2 pixel, uint2 compactedPixel, bool active, 
   float2 motion = primaryMotion;
   if (cb.estimateRRSpecularMotionFromHitDistance && active && !primaryMiss && !flags.performedAnyPSR() &&
       perceptualRoughness < kRRPlanarMotionMaxPerceptualRoughness &&
-      (cb.enableReSTIRGI || !flags.firstSampledLobeUsesDiffuseSignal))
+      !flags.firstSampledLobeUsesDiffuseSignal)
   {
     const float hitDistance = PrimaryIndirectSpecularRadianceHitDistance[compactedPixel].a;
     if (hitDistance > 0.0f && isfinite(hitDistance))

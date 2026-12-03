@@ -43,7 +43,7 @@ REMIX_COMPONENT( \
   /* the UI categories */  "Sense", \
   /* the doc string */     "Reads the current value of a numeric RTX option.\n\n" \
     "Outputs the current value of a given RTX option. Supports both float and int types. " \
-    "The option name should be the full name including category (e.g., 'rtx.pathTracing.enableReSTIRGI').", \
+    "The option name should be the full name including category (e.g., 'rtx.useRTXDI').", \
   /* the version number */ 1, \
   LIST_INPUTS, LIST_STATES, LIST_OUTPUTS);
 

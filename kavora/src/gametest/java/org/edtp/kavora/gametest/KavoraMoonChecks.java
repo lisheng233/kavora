@@ -103,10 +103,8 @@ final class KavoraMoonChecks {
     }
 
     private static void memoryLifecycle(ClientGameTestContext context) {
-        for (String mode : new String[] {"0", "1", "2"}) {
-            try (var ignored = RuntimeOptionScope.acquire(context, "rtx.spatiallyHashedRadianceCache.cellFilterMode", mode)) {
-                capture(context, "memory-filter-" + mode);
-            }
+        try (var ignored = RuntimeOptionScope.acquire(context, "rtx.useDenoiserReferenceMode", "True")) {
+            capture(context, "memory-reference");
         }
         try (var preserve = RuntimeOptionScope.acquire(context, "rtx.rayreconstruction.preserveSettingsInNativeMode", "True")) {
             for (int pass = 0; pass < 2; pass++) {

@@ -1242,14 +1242,14 @@ public class BenchmarkController {
         if (mod != null && mod.getRenderer() != null && mod.getRenderer().getCloudRenderer() != null) {
             mod.getRenderer().getCloudRenderer().setProceduralClouds(shot.proceduralClouds());
         }
-        String auditIndirectMode = System.getProperty("kavora.auditIndirectMode");
+        boolean auditReference = Boolean.getBoolean("kavora.auditReference");
         String auditDlssQuality = System.getProperty("kavora.auditDlssQuality");
         if (auditDlssQuality != null) {
             mod.getRenderer().getRemixApi().setConfigVariable("rtx.graphicsPreset", "4");
             mod.getRenderer().getRemixApi().setConfigVariable("rtx.qualityDLSS", auditDlssQuality);
         }
-        if (auditIndirectMode != null) {
-            mod.getRenderer().getRemixApi().setConfigVariable("rtx.integrateIndirectMode", auditIndirectMode);
+        if (auditReference) {
+            mod.getRenderer().getRemixApi().setConfigVariable("rtx.useDenoiserReferenceMode", "True");
         }
         if (Boolean.getBoolean("kavora.auditViews") && shot.name().startsWith("audit-")) {
             int view = Integer.parseInt(shot.name().split("-")[1]);
@@ -1279,11 +1279,7 @@ public class BenchmarkController {
         if (stillShots.framesSinceApply() == 20) {
             var auditApi = KavoraMod.getInstance().getRenderer().getRemixApi();
             String quality = System.getProperty("kavora.auditDlssQuality");
-            String mode = System.getProperty("kavora.auditIndirectMode");
-            String thinCache = System.getProperty("kavora.auditThinPrimaryCache");
             if (quality != null) auditApi.setConfigVariable("rtx.qualityDLSS", quality);
-            if (mode != null) auditApi.setConfigVariable("rtx.integrateIndirectMode", mode);
-            if (thinCache != null) auditApi.setConfigVariable("rtx.spatiallyHashedRadianceCache.queryForThinOpaquePrimaryView", thinCache);
         }
         captureStillShotAtFrameEnd = stillShots.onFrameEnd(isWorldLoadScreen(client), terrainIdle());
         writeBenchmarkStatus("stills:" + shot.name(), false);
@@ -1666,7 +1662,7 @@ public class BenchmarkController {
             for (String key : new String[] { "rtx.graphicsPreset", "rtx.upscalerType", "rtx.qualityDLSS",
                     "rtx.dlssPreset", "rtx.resolutionScale", "rtx.enableRayReconstruction", "rtx.pathMaxBounces",
                     "rtx.dlfg.enable", "rtx.dlfg.maxInterpolatedFrames", "rtx.displacement.mode",
-                    "rtx.displacement.maxIterations", "rtx.integrateIndirectMode",
+                    "rtx.displacement.maxIterations", "rtx.useDenoiserReferenceMode",
                     "rtx.sparseRendering.enableSparseRendering", "rtx.sparseRendering.enableAdaptiveSamplingRate",
                     "rtx.sparseRendering.samplingRate", "rtx.sparseRendering.samplingRateResolutionExponent",
                     "rtx.sparseRendering.maxSamplingRate", "rtx.sparseRendering.quality",

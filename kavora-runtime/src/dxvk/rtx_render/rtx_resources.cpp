@@ -33,6 +33,7 @@
 #include "rtx/utility/procedural_noise.h"
 #include <assert.h>
 #include "rtx_options.h"
+#include "rtx_neural_radiance_cache.h"
 #include "rtx/utility/gpu_printing.h"
 #include "rtx_terrain_baker.h"
 #include "rtx_scene_manager.h"
@@ -40,7 +41,6 @@
 #include "rtx_asset_data_manager.h"
 #include "rtx_debug_view.h"
 #include "rtx_sparse_rendering.h"
-#include "rtx_restir_gi_rayquery.h"
 #include "rtx_shader_manager.h"
 #include "rtx_ray_reconstruction.h"
 #include "rtx_rtxdi_rayquery.h"
@@ -461,8 +461,7 @@ namespace dxvk {
       return false;
     }
 
-    const bool restirGIValidatesLighting = RtxOptions::useReSTIRGI() && DxvkReSTIRGIRayQuery::validateLightingChange();
-    return needsNrdDenoisingGuideResources() || restirGIValidatesLighting;
+    return needsNrdDenoisingGuideResources();
   }
 
   // Best-light sampling ranks lights by the current illuminance, so it needs the pair even without gradients.
@@ -710,13 +709,13 @@ namespace dxvk {
         m_raytracingOutput.m_primaryRtxdiTemporalPosition = AliasedResource(m_raytracingOutput.m_primaryVirtualWorldShadingNormalPerceptualRoughnessDenoising, ctx, m_downscaledExtent, VK_FORMAT_R32_UINT, "primary rtxdi temporal position", true);
       }
 
-      if (RtxOptions::integrateIndirectMode() == IntegrateIndirectMode::NeuralRadianceCache && RtxOptions::captureDebugImage() == false) {
+      if (device()->getCommon()->metaNeuralRadianceCache().isFrameReady() && !RtxOptions::captureDebugImage()) {
         m_raytracingOutput.m_indirectRadianceHitDistance = AliasedResource(m_raytracingOutput.m_primaryVirtualMotionVector, ctx, compactedExtent, VK_FORMAT_R16G16B16A16_SFLOAT, "Indirect Radiance Hit Distance", true);
 
         // m_primaryRtxdiTemporalPosition and m_primaryVirtualWorldShadingNormalPerceptualRoughnessDenoising has different format, so they have different image views
         isConditionalAliasingsShareSameView = m_raytracingOutput.m_indirectRadianceHitDistance.sharesTheSameView(m_raytracingOutput.m_primaryVirtualMotionVector);
       } else {
-        // Indirect Radiance HitT can't be aliased when using ReSTIR-GI and DLSS-RR is enabled, or debug view is enabled
+        // Preserve the indirect radiance and motion data independently when diagnostics need both.
         m_raytracingOutput.m_indirectRadianceHitDistance = AliasedResource(ctx, compactedExtent, VK_FORMAT_R16G16B16A16_SFLOAT, "Indirect Radiance Hit Distance", true);
       }
     } else {

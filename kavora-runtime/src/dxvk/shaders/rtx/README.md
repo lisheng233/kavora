@@ -66,7 +66,7 @@ therefore share lighting data without creating another atmosphere integrator.
 | --- | --- | --- |
 | Primary resolve | [`gbuffer_primary.slangh`](pass/gbuffer/gbuffer_primary.slangh) | Camera ray and first intersection in. First-hit material, guides and PSR candidates out. |
 | Shared hit resolution | [`gbuffer_segment.slangh`](pass/gbuffer/gbuffer_segment.slangh) | Ray state and nearest candidate in. Runs unordered resolve, then evaluates the ordered hit and its material. Returns the hit and segment contributions for the caller to accumulate. |
-| Shared surface shading | [`gbuffer_shading_cache.slangh`](pass/gbuffer/gbuffer_shading_cache.slangh) | Surface material, layer weight and attenuation in. Surface radiance and optional NRC or SHaRC updates out. |
+| Shared surface shading | [`gbuffer_shading_cache.slangh`](pass/gbuffer/gbuffer_shading_cache.slangh) | Surface material, layer weight and attenuation in. Surface radiance and optional NRC updates out. |
 | Decals | [`gbuffer_decals.slangh`](pass/gbuffer/gbuffer_decals.slangh) | Ray cone and first-hit geometry in. Blended material out. The primary pass can call the same decal operations before publishing the first hit. |
 | PSR setup | [`gbuffer_psr_prepare.slangh`](pass/gbuffer/gbuffer_psr_prepare.slangh) | First-hit material and guides in. Reflection and transmission seeds out. |
 | PSR resolve | [`gbuffer_psr.slangh`](pass/gbuffer/gbuffer_psr.slangh) | A reflection or transmission seed in. Resolved optical surface and guides out. The entry manages its work queue. |
@@ -92,7 +92,7 @@ Indirect lighting is organized in [`pass/integrate`](pass/integrate).
 [`indirect_path.slangh`](pass/integrate/indirect_path.slangh) starts the path
 from the G-buffer, drives the traversal loop and publishes its radiance.
 Ray Query and TraceRay both call [`indirect_vertex.slangh`](pass/integrate/indirect_vertex.slangh)
-to integrate a hit. NRC, SHaRC, ReSTIR GI and NEE each own the state and
+to integrate a hit. NRC and NEE each own the state and
 resource accesses specific to their integration with the path.
 
 Meson generates the surface resampling header from the pinned Remix RTXDI
@@ -148,7 +148,7 @@ build, set `RTX_SLANG_DEBUG_VARIANTS` to their exact,
 comma-separated names before running `meson compile`. For example:
 
 ```powershell
-$env:RTX_SLANG_DEBUG_VARIANTS = 'gbuffer_psr_queue_shade_rr_psr_raygen_ser_sharc'
+$env:RTX_SLANG_DEBUG_VARIANTS = 'gbuffer_psr_queue_shade_rr_psr_raygen_ser_nrc'
 meson compile -C _CompMinecraftRelease_x64 d3d9
 ```
 
@@ -490,7 +490,6 @@ order and variant selection. Common passes include:
 - RTXDI - Handles direct lighting ReSTIR preparation via the RTXDI SDK.
 - Integration - Primarily invokes the integrator, see the Algorithm section for more details.
 - RTXDI Confidence - Computes RTXDI confidence and temporal gradients for usage in denoising.
-- ReSTIR GI - Handles ReSTIR GI evaluation and final shading.
 - Demodulate - Demodulates the rendered signals when denoising is enabled to preserve various noise-free aspects of detail across the denoising process.
 - (Denoise) - Denoising if enabled will implicitly be inserted at this stage (not an actual shader pass on Remix's side).
 - Composite - Handles remodulation of denoised signals and compositing together into a single image.

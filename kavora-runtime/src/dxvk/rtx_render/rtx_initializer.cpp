@@ -34,7 +34,6 @@
 #include "dxvk_raytracing.h"
 #include "rtx_debug_view.h"
 #include "rtx_sparse_rendering.h"
-#include "rtx_restir_gi_rayquery.h"
 #include "rtx_taa.h"
 #include "rtx_nis.h"
 #include "rtx_tone_mapping.h"
@@ -184,11 +183,10 @@ namespace dxvk {
     pCommon->metaDebugView().prewarmShaders(pCommon->pipelineManager());
 
     pCommon->metaSparseRendering().prewarmShaders(pCommon->pipelineManager());
-    pCommon->metaReSTIRGIRayQuery().prewarmShaders(pCommon->pipelineManager());
     pCommon->metaTAA().prewarmShaders(pCommon->pipelineManager());
     pCommon->metaNIS().prewarmShaders(pCommon->pipelineManager());
     pCommon->metaToneMapping().prewarmShaders(pCommon->pipelineManager());
-    pCommon->metaNeuralRadianceCache().prewarmShaders(pCommon->pipelineManager());
+    pCommon->metaNeuralRadianceCache().prewarmShaders(*m_device);
     pCommon->metaRayReconstruction().prewarmShaders(pCommon->pipelineManager());
 
     // Prewarm the rest of the pipelines that can be done automatically

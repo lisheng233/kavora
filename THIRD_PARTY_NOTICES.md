@@ -80,7 +80,6 @@ version those are:
   3D-Guided Neural Rendering models
 - NVIDIA Real-Time Denoisers (NRD)
 - NVIDIA Neural Radiance Cache (NRC)
-- NVIDIA Spatial Hash Radiance Cache (SHaRC)
 - NVIDIA Reflex low latency SDK (`NvLowLatencyVk`)
 - NVIDIA RTX IO
 - NVIDIA Nsight Aftermath
@@ -149,10 +148,6 @@ JARs:
   Turbo colormap approximation, the Meson build system, the ACES tonemapper,
   and xxHash. It is not a complete inventory of the redistributed runtime
   payload, which is why the texts above are shipped separately.
-- [kavora/packaging/licenses/remix-runtime/LICENSE.sharc.txt](kavora/packaging/licenses/remix-runtime/LICENSE.sharc.txt)
-  covers the NVIDIA Spatial Hash Radiance Cache at the pinned source revision, whose shader headers
-  are compiled into `d3d9.dll`; it is the NVIDIA RTX SDKs license as that
-  project publishes it, with its own supplement
 - [kavora/packaging/licenses/remix-runtime/rtxio/licenses.txt](kavora/packaging/licenses/remix-runtime/rtxio/licenses.txt)
   is the third-party notice file shipped with the RTX IO SDK, reproduced
   verbatim: libdeflate 1.8 (MIT) and NVIDIA's Apache License, Version 2.0

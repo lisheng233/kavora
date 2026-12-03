@@ -77,41 +77,12 @@ bool nrcCombinedToGbufferPixelCoordinate(
   else
   {
     gbufferPixelCoordinate = combinedNrcCoordinate;
-    gbufferPixelCoordinate.y -= cb.nrcArgs.numRowsForUpdate;
-  }
-
-#elif SHARC_UPDATE
-  // Calculate the GBuffer pixel coordinate for this SHaRC update pixel
-  isCacheUpdate = true;
-
-  if (!Sharc::isUpdatePixel(combinedNrcCoordinate, cb.sharcArgs))
-  {
-    isCacheUpdate = false;
-    gbufferPixelCoordinate = uvec2(combinedNrcCoordinate.x, combinedNrcCoordinate.y - cb.sharcArgs.numRowsForUpdate);
-    return true;
-  }
-
-  const uvec2 sharcUpdatePixelCoordinate = Sharc::calculateUpdatePixelCoordinateFromCombinedCoordinate(
-    combinedNrcCoordinate, cb.camera.resolution.x, cb.sharcArgs);
-
-  // Reject padded compute threads before reading the update reservoir.
-  if (any(sharcUpdatePixelCoordinate >= uvec2(cb.sharcArgs.activeUpdateDimensions)))
-  {
-    gbufferPixelCoordinate = uvec2(-1, -1);
-    return false;
-  }
-
-  if (cb.sparseRenderingArgs.resampledSharcUpdatePaths)
-  {
-    if (!Sharc::calculateSparseUpdateQueryPixel(
-          sharcUpdatePixelCoordinate, RadianceCacheUpdateQueryReservoir, cb.sharcArgs, gbufferPixelCoordinate))
+    // Reference images use a separate per-pixel launch. This launch only supplies NRC training.
+    if (cb.offlineReferenceAccumulation)
     {
       return false;
     }
-  }
-  else
-  {
-    gbufferPixelCoordinate = Sharc::calculateQueryPixelCoordinate(sharcUpdatePixelCoordinate, cb.sharcArgs);
+    gbufferPixelCoordinate.y -= cb.nrcArgs.numRowsForUpdate;
   }
 
 #else
@@ -188,16 +159,6 @@ void integrate_indirect_pass(uvec2 threadIndex)
   }
 #endif
 
-  uvec2 cacheUpdatePixelCoordinate = threadIndex;
-
-#if SHARC_UPDATE && SHARC_QUERY
-  if (isCacheUpdate)
-  {
-    cacheUpdatePixelCoordinate = Sharc::calculateUpdatePixelCoordinateFromCombinedCoordinate(
-      threadIndex, cb.camera.resolution.x, cb.sharcArgs);
-  }
-#endif
-
   // Deserialize flags
 
   const GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(ivec2(compactedCoordinate), SharedFlags);
@@ -248,7 +209,6 @@ void integrate_indirect_pass(uvec2 threadIndex)
   const vec3 throughput = throughputConeRadius.xyz;
   const float coneRadius = throughputConeRadius.w;
   const float firstHitPerceptualRoughness = FirstHitPerceptualRoughness[compactedCoordinate];
-  const float firstSampledLobePdf = indirectSampleData.firstSampledLobePdf;
   const float firstSampledSolidAnglePdf = indirectSampleData.firstSampledSolidAnglePdf;
 
   const float gbufferSurfaceHitDistance = calculateSelectedIntegrationSurfaceHitDistance(
@@ -270,10 +230,10 @@ void integrate_indirect_pass(uvec2 threadIndex)
   indirectPathTextures.IndirectRadianceHitDistance = IndirectRadianceHitDistance;
   
   integrateIndirectPath(
-    u16vec2(gbufferPixelCoordinate), u16vec2(cacheUpdatePixelCoordinate), u16vec2(compactedCoordinate), u16vec2(nrcPixelIndex),
+    u16vec2(gbufferPixelCoordinate), u16vec2(compactedCoordinate), u16vec2(nrcPixelIndex),
     INTEGRATE_INDIRECT_SBT_OFFSET_STANDARD, indirectPathTextures,
     geometryFlags, mediumState, rayOrigin, rayDirection,
     throughput, coneRadius, firstHitPerceptualRoughness,
-    firstSampledLobePdf, firstSampledSolidAnglePdf, indirectSampleData.firstSampledLobeIsOpacityTransmission,
+    firstSampledSolidAnglePdf, indirectSampleData.firstSampledLobeIsOpacityTransmission,
     gbufferSurfaceHitDistance, isCacheUpdate);
 }

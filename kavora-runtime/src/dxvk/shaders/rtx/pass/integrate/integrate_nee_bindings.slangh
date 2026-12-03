@@ -108,12 +108,6 @@ RWTexture2D<float4> PrimaryIndirectDiffuseLobeRadianceHitDistance;
 layout(rgba16f, binding = INTEGRATE_NEE_BINDING_PRIMARY_INDIRECT_SPECULAR_RADIANCE_HIT_DISTANCE_OUTPUT)
 RWTexture2D<float4> PrimaryIndirectSpecularLobeRadianceHitDistance;
 
-layout(binding = INTEGRATE_NEE_BINDING_RESTIR_GI_RESERVOIR_OUTPUT)
-RWStructuredBuffer<ReSTIRGI_PackedReservoir> RestirGIReservoirBuffer;
-
-layout(rg16f, binding = INTEGRATE_NEE_BINDING_BSDF_FACTOR2_OUTPUT)
-RWTexture2D<float2> BSDFFactor2;
-
 layout(binding = INTEGRATE_NEE_BINDING_NEE_CACHE)
 RWByteAddressBuffer NeeCache;
 

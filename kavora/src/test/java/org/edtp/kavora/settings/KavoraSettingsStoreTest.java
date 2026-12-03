@@ -107,7 +107,7 @@ class KavoraSettingsStoreTest {
         new KavoraSettingsStore(file).save(registryWith(f, i, b));
 
         JsonObject root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
-        assertEquals(6, root.get("version").getAsInt());
+        assertEquals(7, root.get("version").getAsInt());
         JsonObject values = root.getAsJsonObject("settings");
         assertEquals(ULTRA_CLOUD_SAMPLES, values.get("clouds.samples").getAsInt());
         assertEquals(42, values.get("i").getAsInt());
@@ -245,7 +245,7 @@ class KavoraSettingsStoreTest {
     @Test
     void loadRejectsAnyVersionItDoesNotOwn(@TempDir Path dir) throws Exception {
         Path file = dir.resolve("kavora.json");
-        for (int version : new int[]{2, 7}) {
+        for (int version : new int[]{2, 8}) {
             Files.writeString(file, """
                     {"version":%d,"quality":{"base":"low","custom":true},"settings":{"f":9.0,"i":50,"b":false}}
                     """.formatted(version));
@@ -289,7 +289,7 @@ class KavoraSettingsStoreTest {
         assertEquals(new KavoraQualitySelection(QualityPreset.HIGH, false), settings.quality());
         String migrated = Files.readString(file);
         JsonObject root = JsonParser.parseString(migrated).getAsJsonObject();
-        assertEquals(6, root.get("version").getAsInt());
+        assertEquals(7, root.get("version").getAsInt());
         var values = root.getAsJsonObject("settings");
         assertFalse(values.has("fog.heightFalloff"));
         assertFalse(values.has("image.saturation"));
@@ -330,7 +330,7 @@ class KavoraSettingsStoreTest {
         assertEquals(new KavoraQualitySelection(QualityPreset.MEDIUM, false), settings.quality());
         String migrated = Files.readString(file);
         JsonObject root = JsonParser.parseString(migrated).getAsJsonObject();
-        assertEquals(6, root.get("version").getAsInt());
+        assertEquals(7, root.get("version").getAsInt());
         var values = root.getAsJsonObject("settings");
         assertFalse(values.has("water.normalStrength"));
         assertEquals(1.25, values.get("materials.translucentNormalStrength").getAsDouble());
@@ -386,7 +386,7 @@ class KavoraSettingsStoreTest {
                 assertEquals(new KavoraQualitySelection(entry.getKey(), custom), settings.quality());
                 String migrated = Files.readString(file);
                 var root = JsonParser.parseString(migrated).getAsJsonObject();
-                assertEquals(6, root.get("version").getAsInt());
+                assertEquals(7, root.get("version").getAsInt());
                 assertEquals(9, root.getAsJsonObject("settings").get("unknown").getAsInt());
                 assertFalse(root.getAsJsonObject("settings").has("clouds.transport"));
                 assertFalse(root.getAsJsonObject("settings").has("clouds.skyResolution"));
@@ -425,5 +425,39 @@ class KavoraSettingsStoreTest {
     private static KavoraSetting<Double> fog(String id, double[] value, double baseline, double max) {
         return KavoraSetting.ofFloat(id, SettingGroup.FOG, "l", "t", 0, max, baseline,
                 () -> value[0], next -> value[0] = next);
+    }
+
+    @Test
+    void retiresSavedIndirectBackendsAndPreservesNrcAndVisualEdits(@TempDir Path dir) throws Exception {
+        int highSamples = (int) KavoraQualityPresets.values(QualityPreset.HIGH).get("clouds.samples");
+        for (int cloudSamples : new int[]{highSamples, highSamples + 1}) {
+            Path file = dir.resolve("kavora-" + cloudSamples + ".json");
+            Files.writeString(file, """
+                    {"version":6,"quality":{"base":"high","custom":true},
+                     "settings":{"lighting.indirect":0,"cache.records":4096,"cache.primary":false,
+                                 "cache.filter":1,"cache.spatialJitter":false,"cache.lodJitter":true,
+                                 "materials.pomRestir":false,"clouds.samples":%d,"nrc.trainingIterations":8,"f":2.5}}
+                    """.formatted(cloudSamples));
+            double[] artistic = {1.0};
+            int[] trainingIterations = {2};
+            var controls = new ArrayList<>(registryWith(artistic, new int[]{0}, new boolean[]{true}).all());
+            controls.add(KavoraSetting.ofInt("nrc.trainingIterations", SettingGroup.NRC, "l", "t", 1, 16, 2,
+                    () -> trainingIterations[0], next -> trainingIterations[0] = next));
+            var settings = new KavoraSettings(controls);
+            var store = new KavoraSettingsStore(file);
+
+            store.load(settings);
+
+            boolean customized = cloudSamples != highSamples;
+            assertEquals(new KavoraQualitySelection(QualityPreset.HIGH, customized), settings.quality());
+            assertEquals(cloudSamples, settings.byId("clouds.samples").get());
+            assertEquals(8, trainingIterations[0]);
+            assertEquals(2.5, artistic[0]);
+            var root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+            assertEquals(7, root.get("version").getAsInt());
+            assertEquals(customized, root.getAsJsonObject("quality").get("custom").getAsBoolean());
+            assertEquals(java.util.Set.of("clouds.samples", "nrc.trainingIterations", "f"),
+                    root.getAsJsonObject("settings").keySet());
+        }
     }
 }

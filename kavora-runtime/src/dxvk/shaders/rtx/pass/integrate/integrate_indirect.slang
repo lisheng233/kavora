@@ -47,27 +47,9 @@
 //!>       ENABLE_NRC=1
 //!>       NEE_CACHE_ENABLE=1
 
-/* SHaRC Combined Update and Query */
-
-//!variant integrate_indirect_raygen_sharc_combined_neeCache.rgen
-//!>       RT_TRACE_RAY
-//!>       RAY_PIPELINE
-//!>       SHARC_UPDATE=1
-//!>       SHARC_QUERY=1
-//!>       NEE_CACHE_ENABLE=1
-
-//!variant integrate_indirect_raygen_ser_sharc_combined_neeCache.rgen
-//!>       RT_TRACE_RAY
-//!>       RAY_PIPELINE
-//!>       RT_SHADER_EXECUTION_REORDERING
-//!>       SHARC_UPDATE=1
-//!>       SHARC_QUERY=1
-//!>       NEE_CACHE_ENABLE=1
-
 //!end-variants
 
 #define INTEGRATE_INDIRECT
-#define RAB_HAS_PREVIOUS_GBUFFER 1
 #define OPAQUE_MATERIAL_USE_POM 1
 // Note: Opacity lighting approximation used in the indirect integration pass due to particle lighting being somewhat
 // important in reflections off shiny surfaces (as without this it can make areas with many particles look weird in reflections).

@@ -24,7 +24,6 @@
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
 #include "rtx/pass/sparse_rendering/per_pixel_rate.slangh"
 #include "rtx/pass/nrc/nrc_utilities.slangh"
-#include "rtx/pass/sharc/sharc_update_grid.slangh"
 
 layout(binding = CACHE_UPDATE_PIXELS_BINDING_ACTIVE_PIXEL_COUNT_INPUT)
 StructuredBuffer<uint> ActivePixelCount;
@@ -62,23 +61,6 @@ void main(uint listIndex : SV_DispatchThreadID)
 
         InterlockedMax(RadianceCacheUpdateQueryReservoir[trainingPixelCoordinate],
           Nrc::packNrcTrainingQueryReservoirEntry(key, queryPixelOffsetInCell));
-      }
-    }
-  }
-  else
-  {
-    const uvec2 updatePixelCoordinate = Sharc::calculateUpdatePixelCoordinate(pixelCoordinate, cb.sharcArgs);
-    if (all(updatePixelCoordinate < uvec2(cb.sharcArgs.activeUpdateDimensions)))
-    {
-      const uvec2 cellOrigin = Sharc::calculateUpdateCellOriginInQuerySpace(updatePixelCoordinate, cb.sharcArgs);
-      const uvec2 queryPixelOffsetInCell = pixelCoordinate - cellOrigin;
-
-      // Being unsigned, the offset also fails this when the separately rounded scales put the cell origin past the pixel.
-      if (isCacheUpdateQueryPixelOffsetRepresentable(queryPixelOffsetInCell))
-      {
-        const uint key = cacheUpdatePixelKey(packedPixel, cb.frameIdx, kCacheUpdateQueryKeyShift);
-        InterlockedMax(RadianceCacheUpdateQueryReservoir[updatePixelCoordinate],
-          packCacheUpdateQueryReservoirEntry(key, queryPixelOffsetInCell));
       }
     }
   }

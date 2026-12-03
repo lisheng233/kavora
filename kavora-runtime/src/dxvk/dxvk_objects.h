@@ -79,7 +79,6 @@ namespace dxvk {
   class DxvkDenoise;
   class DxvkRayReconstruction;
   class DxvkRtxdiRayQuery;
-  class DxvkReSTIRGIRayQuery;
   class DxvkToneMapping;
   class DxvkBloom;
   class RtxGeometryUtils;
@@ -91,7 +90,6 @@ namespace dxvk {
   class ImGUI;
   class RtxTextureManager;
   class NeuralRadianceCache;
-  class SpatiallyHashedRadianceCache;
   class SparseRendering;
 
   class NGXContext;
@@ -168,10 +166,6 @@ namespace dxvk {
       return m_rtxdiRayQuery.get();
     }
 
-    DxvkReSTIRGIRayQuery& metaReSTIRGIRayQuery() {
-      return m_restirgiRayQuery.get();
-    }
-
     DxvkPathtracerIntegrateDirect& metaPathtracerIntegrateDirect() {
       return m_pathtracerIntegrateDirect.get();
     }
@@ -190,10 +184,6 @@ namespace dxvk {
 
     NeuralRadianceCache& metaNeuralRadianceCache() {
       return m_neuralRadianceCache.get();
-    }
-
-    SpatiallyHashedRadianceCache& metaSpatiallyHashedRadianceCache() {
-      return m_spatiallyHashedRadianceCache.get();
     }
 
     DxvkDenoise& metaPrimaryDirectLightDenoiser() {
@@ -403,13 +393,11 @@ namespace dxvk {
     Active<SparseRendering>                 m_sparseRendering;
     Active<DxvkPathtracerGbuffer>           m_pathtracerGbuffer;
     Active<DxvkRtxdiRayQuery>               m_rtxdiRayQuery;
-    Active<DxvkReSTIRGIRayQuery>            m_restirgiRayQuery;
     Active<DxvkPathtracerIntegrateDirect>   m_pathtracerIntegrateDirect;
     Active<DxvkPathtracerIntegrateIndirect> m_pathtracerIntegrateIndirect;
     Active<DemodulatePass>                  m_demodulate;
     Active<NeeCachePass>                    m_neeCache;
     Active<NeuralRadianceCache>             m_neuralRadianceCache;
-    Active<SpatiallyHashedRadianceCache>    m_spatiallyHashedRadianceCache;
     Active<DxvkDenoise>                     m_primaryDirectLightDenoiser;
     Active<DxvkDenoise>                     m_primaryIndirectLightDenoiser;
     Active<DxvkDenoise>                     m_primaryCombinedLightDenoiser;

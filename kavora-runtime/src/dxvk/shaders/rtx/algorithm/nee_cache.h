@@ -904,7 +904,6 @@ struct NEECache
 
   static bool shouldUseHigherBounceNeeCache(bool isSpecularLobe, float isotropicRoughness)
   {
-    // ReSTIR GI can handle diffuse rays quite well, but not for highly specular surfaces.
     // Skip diffuse and rough specular surfaces to improve performance.
     // The roughness threshold here is based on experiment.
     const float minRoughness = 0.1f;

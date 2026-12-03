@@ -30,7 +30,6 @@
 //!> axis pipeline raygen_ser.rgen RAY_PIPELINE RT_SHADER_EXECUTION_REORDERING
 //!> axis radiance_cache -
 //!> axis radiance_cache nrc ENABLE_NRC=1
-//!> axis radiance_cache sharc SHARC_UPDATE=1
 //!> order features phase pipeline radiance_cache
 //!end-variants
 #define GBUFFER_PSR 1

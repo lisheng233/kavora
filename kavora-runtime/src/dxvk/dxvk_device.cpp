@@ -27,9 +27,7 @@
 #include "rtx_render/rtx_texture_manager.h"
 #include "rtx_render/rtx_neural_radiance_cache.h"
 #include "rtx_render/rtx_nrc_context.h"
-#include "rtx_render/rtx_spatially_hashed_radiance_cache.h"
 #include "rtx_render/rtx_rtxdi_rayquery.h"
-#include "rtx_render/rtx_restir_gi_rayquery.h"
 #include "rtx_render/rtx_composite.h"
 #include "rtx_render/rtx_debug_view.h"
 
@@ -553,13 +551,11 @@ namespace dxvk {
     m_sparseRendering(device),
     m_pathtracerGbuffer(device),
     m_rtxdiRayQuery(device),
-    m_restirgiRayQuery(device),
     m_pathtracerIntegrateDirect(device),
     m_pathtracerIntegrateIndirect(device),
     m_demodulate(device),
     m_neeCache(device),
     m_neuralRadianceCache(device),
-    m_spatiallyHashedRadianceCache(device),
     m_primaryDirectLightDenoiser(device, DenoiserType::DirectLight),
     m_primaryIndirectLightDenoiser(device, DenoiserType::IndirectLight),
     m_primaryCombinedLightDenoiser(device, DenoiserType::DirectAndIndirectLight),

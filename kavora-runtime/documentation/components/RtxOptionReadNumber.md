@@ -1,6 +1,6 @@
 # Rtx Option Read Number
 
-Reads the current value of a numeric RTX option\.<br/><br/>Outputs the current value of a given RTX option\. Supports both float and int types\. The option name should be the full name including category \(e\.g\., 'rtx\.pathTracing\.enableReSTIRGI'\)\.
+Reads the current value of a numeric RTX option\.<br/><br/>Outputs the current value of a given RTX option\. Supports both float and int types\. The option name should be the full name including category \(e\.g\., 'rtx\.pathMaxBounces'\)\.
 
 ## Component Information
 

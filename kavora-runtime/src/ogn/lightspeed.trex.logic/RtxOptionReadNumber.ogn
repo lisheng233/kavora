@@ -1,6 +1,6 @@
 {
   "lightspeed.trex.logic.RtxOptionReadNumber": {
-    "description": ["Reads the current value of a numeric RTX option.\n\nOutputs the current value of a given RTX option. Supports both float and int types. The option name should be the full name including category (e.g., 'rtx.pathTracing.enableReSTIRGI')."],
+    "description": ["Reads the current value of a numeric RTX option.\n\nOutputs the current value of a given RTX option. Supports both float and int types. The option name should be the full name including category (e.g., 'rtx.pathMaxBounces')."],
     "version": 1,
     "uiName": "Rtx Option Read Number",
     "language": "python",

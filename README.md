@@ -16,7 +16,7 @@ Kavora is an independent community project. It is not affiliated with NVIDIA, Mo
 
 - Path-traced lighting, reflections and transmission, with LabPBR resource-pack support.
 - Volumetric clouds, fog and light scattering; an Overworld day and night sky, and a separate End environment.
-- NRC and SHaRC indirect lighting, DLSS Super Resolution, DLAA, Ray Reconstruction and frame generation on supported hardware.
+- NRC indirect lighting, DLSS Super Resolution, DLAA, Ray Reconstruction and frame generation on supported hardware.
 - Iris-style visual settings with editable quality presets. DLSS and frame-generation settings are independent of those presets.
 - Optional **Kavora Horizon** distant terrain: caches terrain loaded by the client and renders it through the same path-tracing pipeline, without generating unexplored chunks.
 
@@ -47,7 +47,7 @@ Open **Shader Settings** to adjust lighting, materials, sky, clouds, fog, water 
 
 ![Kavora visual settings and quality presets](images/settings-visuals.png)
 
-Indirect lighting has a substantial effect on both appearance and performance. **NRC is the default** and requires supported NVIDIA hardware. You can select **SHaRC** before entering a world if NRC is unavailable.
+**Playing requires NVIDIA hardware that supports NRC.** An offline reference mode is available in the developer menu for accumulated still images and lighting comparisons.
 
 ![Indirect lighting settings with NRC selected](images/settings-indirect-lighting.png)
 

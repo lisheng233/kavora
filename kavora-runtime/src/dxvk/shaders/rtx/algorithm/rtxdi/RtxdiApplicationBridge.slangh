@@ -48,15 +48,6 @@ static const uint kReprojectionConfidenceHistoryLength = 16;
 #define RAB_RTXDI_MIN_PERCEPTUAL_ROUGHNESS 0.03
 #define RAB_RTXDI_MIN_ROUGHNESS (RAB_RTXDI_MIN_PERCEPTUAL_ROUGHNESS*RAB_RTXDI_MIN_PERCEPTUAL_ROUGHNESS)
 
-#define RAB_RESTIR_GI_MAX_SPECULAR_BRDF 10000
-// ReSTIR GI doesn't work well for low roughness surfaces, they need to be handled separately.
-// The threshold here is based on experiment, might need further adjustment if we find failed cases.
-#define RAB_RESTIR_GI_MIN_ROUGHNESS 0.3
-#define RAB_RESTIR_GI_DELTA_ROUGHNESS 0.02
-#define RAB_RESTIR_GI_VISIBILITY_SHORTENING 0.98
-
-#define RESTIR_GI_FLAG_NON_OPAQUE_HIT (0x1 << 28)
-
 #ifndef RTXDI_NO_PORTALS
 #define RTXDI_NO_PORTALS 0
 #endif
@@ -579,47 +570,6 @@ SurfaceMaterialInteractionSplitWeight RAB_CalculateBRDF(vec3 L, RAB_Surface surf
   return weight;
 }
 
-float RAB_GetGITargetPdfForSurface(vec3 radiance, vec3 position, RAB_Surface surface)
-{
-  vec3 L = normalize(position - surface.minimalSurfaceInteraction.position);
-
-  if ((dot(L, surface.minimalSurfaceInteraction.geometryNormal) <= 0.0f ||
-       dot(L, surface.opaqueSurfaceMaterialInteraction.shadingNormal) <= 0.0f) &&
-      (!cb.sssArgs.enableThinOpaque || !isThinOpaqueSubsurfaceMaterial(surface.opaqueSurfaceMaterialInteraction)))
-  {
-    return 0;
-  }
-
-  surface.opaqueSurfaceMaterialInteraction.isotropicRoughness = max(surface.opaqueSurfaceMaterialInteraction.isotropicRoughness, cb.reSTIRGIRoughnessClamp);
-  surface.opaqueSurfaceMaterialInteraction.anisotropicRoughness = max(surface.opaqueSurfaceMaterialInteraction.anisotropicRoughness, cb.reSTIRGIRoughnessClamp);
-  if (cb.enableReSTIRGIDemodulatedTargetFunction)
-  {
-    float originalBrightness = max(0.001f,
-      calcBt709Luminance(surface.opaqueSurfaceMaterialInteraction.albedo + surface.opaqueSurfaceMaterialInteraction.baseReflectivity));
-    surface.opaqueSurfaceMaterialInteraction.albedo /= originalBrightness;
-    surface.opaqueSurfaceMaterialInteraction.baseReflectivity /= originalBrightness;
-  }
-  else
-  {
-    surface.opaqueSurfaceMaterialInteraction.albedo = max(0.0, surface.opaqueSurfaceMaterialInteraction.albedo);
-  }
-
-  SurfaceMaterialInteractionSplitWeight weight = opaqueSurfaceMaterialInteractionCalcProjectedWeight(
-    surface.opaqueSurfaceMaterialInteraction, surface.minimalRayInteraction, L);
-  weight.specularReflectionWeight = clamp(weight.specularReflectionWeight, vec3(0), vec3(RAB_RESTIR_GI_MAX_SPECULAR_BRDF));
-
-  const vec3 scatteredRadiance = radiance * (weight.diffuseReflectionWeight + weight.specularReflectionWeight + weight.diffuseTransmissionWeight);
-  return clamp(calcBt709Luminance(scatteredRadiance), 0, 1e4);
-}
-
-float RAB_GetInitialSampleMISWeight(vec3 roughBRDF, vec3 trueBRDF)
-{
-  roughBRDF = clamp(roughBRDF, vec3(1e-4), vec3(RAB_RESTIR_GI_MAX_SPECULAR_BRDF));
-  trueBRDF = clamp(trueBRDF, vec3(0), vec3(RAB_RESTIR_GI_MAX_SPECULAR_BRDF));
-  float initWeight = calcBt709Luminance(trueBRDF) / calcBt709Luminance(trueBRDF + roughBRDF);
-  return initWeight*initWeight*initWeight;
-}
-
 float RAB_GetLightSampleTargetPdfForVolume(RAB_LightSample lightSample, RAB_VolumeInteraction volumeInteraction)
 {
   // Check for invalid Light Samples
@@ -737,13 +687,6 @@ void RAB_StoreReservoir(RTXDI_Reservoir reservoir, int2 pixel, int page)
 #endif
 }
 
-void RAB_StoreGIReservoir(ReSTIRGI_Reservoir reservoir, int2 pixel, int page)
-{
-#ifdef RAB_HAS_RESTIR_GI_RESERVOIRS
-    RestirGIReservoirBuffer[RTXDI_ReservoirPositionToPointer(pixel, cb.camera.resolution, page)] = reservoir.pack();
-#endif
-}
-
 RTXDI_Reservoir RAB_LoadReservoir(int2 pixel, int page)
 {
 #ifdef RAB_HAS_RTXDI_RESERVOIRS
@@ -760,22 +703,6 @@ RTXDI_Reservoir RAB_LoadReservoir(int2 pixel, int page)
     return RTXDI_UnpackReservoir(packedReservoir);
 #else
     return RTXDI_EmptyReservoir();
-#endif
-}
-
-ReSTIRGI_Reservoir RAB_LoadGIReservoir(int2 pixel, int page)
-{
-#ifdef RAB_HAS_RESTIR_GI_RESERVOIRS
-    ReSTIRGI_Reservoir reservoir = ReSTIRGI_Reservoir.createFromPacked(
-      RestirGIReservoirBuffer[RTXDI_ReservoirPositionToPointer(ivec2(pixel), cb.camera.resolution, int(page))]);
-#ifdef RAB_GI_TEMPORAL_REUSE
-    // Page 1 is the prior frame's spatial output in this pass.
-    if (page == ReSTIRGI_GetTemporalInputPage())
-      reservoir.position.xz += cb.previousSceneOffset;
-#endif
-    return reservoir;
-#else
-    return ReSTIRGI_Reservoir.createEmpty();
 #endif
 }
 
@@ -972,30 +899,6 @@ bool RAB_TraceLightSampleVisibility(RAB_Surface surface, RAB_LightSample lightSa
   return !visibility.hasOpaqueHit;
 }
 
-bool RAB_TraceGISampleVisibility(RAB_Surface surface, RAB_Surface neighborSurface, ReSTIRGI_Reservoir reservoir, int numPortals)
-{
-  uint8_t portalID = ReSTIRGI_PortalID2BitTo8Bit(reservoir.getPortalID());
-  if (portalID == RTXDI_INVALID_PORTAL_INDEX || portalID < numPortals)
-  {
-    uint8_t rayMask = OBJECT_MASK_OPAQUE | (surface.objectMask & OBJECT_MASK_ALL_DYNAMIC);
-    rayMask |= (cb.enableIndirectAlphaBlendShadows) ? OBJECT_MASK_ALPHA_BLEND : 0;
-
-    const float3 dstPosition = reservoir.getVisibilityPoint(neighborSurface.minimalSurfaceInteraction.position);
-
-    const VisibilityResult visibility = traceVisibilityRay<visibilityModeNone>(
-      neighborSurface.minimalSurfaceInteraction, dstPosition,
-      rayMask, portalID, surface.portalSpace, false,
-      0, 0, RAB_RESTIR_GI_VISIBILITY_SHORTENING,
-      surface.isViewModel);
-
-    return !visibility.hasOpaqueHit;
-  }
-  else
-  {
-    return false;
-  }
-}
-
 
 uint RAB_GetLightCount()
 {
@@ -1055,31 +958,6 @@ int2 RAB_GetTemporalSamplePosition(int2 pixelPos)
 #else
   return -1.0;
 #endif
-}
-
-int ReSTIRGI_GetInitSamplePage()
-{
-  return 0;
-}
-
-int ReSTIRGI_GetTemporalInputPage()
-{
-  return 1;
-}
-
-int ReSTIRGI_GetTemporalOutputPage()
-{
-  return 2;
-}
-
-int ReSTIRGI_GetSpatialInputPage()
-{
-  return 2;
-}
-
-int ReSTIRGI_GetSpatialOutputPage()
-{
-  return 1;
 }
 
 uint32_t RAB_EncodeNormal(float3 normal)

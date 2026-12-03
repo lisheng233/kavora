@@ -20,16 +20,7 @@
 * DEALINGS IN THE SOFTWARE.
 */
 
-//!variant integrate_nee.comp
-//!>       INTEGRATE_NEE_RESTIR_GI=0
-
-//!variant integrate_nee_restir_gi.comp
-//!>       INTEGRATE_NEE_RESTIR_GI=1
-
-//!end-variants
-
 #define RAB_HAS_CURRENT_GBUFFER 1
-#define RAB_HAS_RESTIR_GI_RESERVOIRS 1
 #define OPAQUE_MATERIAL_USE_POM 1
 #define ENABLE_NRC 1
 
@@ -42,7 +33,6 @@
 #include "rtx/utility/gbuffer_helpers.slangh"
 #include "rtx/utility/debug_view_helpers.slangh"
 #include "rtx/algorithm/integrator_helpers.slangh"
-#include "rtxdi/DlssEnhancementFilterFunctions.slangh"
 #include "rtx/algorithm/nee_cache.h"
 #include "rtx/algorithm/integrator.slangh"
 #include "rtx/pass/nrc/nrc_utilities.slangh"
@@ -169,11 +159,6 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
     SharedMaterialData0, SharedMaterialData1, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
 
   // Perform next event estimation on cached emissive triangle list
-  // Also add NEE sample to sample reservoir
-  // ToDo - calculate non-Restir GI portion to secondary signal as well
-#if INTEGRATE_NEE_RESTIR_GI
-  ReSTIRGI_Reservoir resultReservoir = ReSTIRGI_Reservoir.createEmpty();
-#endif
   if (cb.neeCacheArgs.enable && cb.neeCacheArgs.enableOnFirstBounce &&
       polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque)
   {
@@ -222,7 +207,6 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
 
       if (any(lightSample.radiance > 0))
       {
-        bool isVisible = false;
         vec3 diffuseLight = 0;
         vec3 specularLight = 0;
         vec3 inputDirection = normalize(lightSample.position - minimalSurfaceInteraction.position);
@@ -237,7 +221,7 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
         rayMask |= (cb.enableIndirectAlphaBlendShadows) ? OBJECT_MASK_ALPHA_BLEND : 0;
 
         bool pomOpaqueSurfaceEncountered = cb.pomEnableNEECache && opaqueSurfaceMaterialInteractionHasHeightTexture(opaqueSurfaceMaterialInteraction);
-        isVisible = evalNEESecondary(
+        evalNEESecondary(
           lightSample, invalidRayPortalIndex, geometryFlags.portalSpace, rayMask, pomOpaqueSurfaceEncountered,
           geometryFlags.isViewModel, primaryRay,
           minimalRayInteraction, minimalSurfaceInteraction, opaqueSurfaceMaterialInteraction,
@@ -249,7 +233,7 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
         uvec2 nrcTrainingPixelCoordinate;
         bool hasNrcTrainingPath = false;
 
-        if (cb.enableNrc)
+        if (cb.enableNrc && cb.allowNrcTraining)
         {
           // Resampling picks a cell's query pixel out of pixel activity, so the deterministic lattice would credit
           // this radiance to a cell whose path was drawn from some other pixel.
@@ -283,36 +267,9 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
           const vec3 neeRadiance = diffuseLight + specularLight;
           addRadianceToNrcTrainingPathVertex(nrcTrainingPixelCoordinate, bounceIndex, neeRadiance);
         }
-
-#if INTEGRATE_NEE_RESTIR_GI
-        if (isVisible)
-        {
-          ReSTIRGI_Reservoir neeSample = ReSTIRGI_Reservoir.createEmpty();
-          neeSample.M = 1;
-          neeSample.avgWeight = 1;
-          neeSample.flagsAndVirtualFraction = 0;
-          neeSample.radiance = vec3(0);
-          neeSample.setPortalID(RESTIR_GI_INVALID_INDIRECT_LIGHT_PORTAL_ID);
-          neeSample.position = lightSample.position;
-          neeSample.normal = lightSample.normal;
-          // TODO: The radiance value is stored in 16bit floats and clamping is needed to avoid NaN issue.
-          // Need to move clamping to the ReSTIRGI_Reservoir::pack() function.
-          neeSample.radiance = min(lightSample.radiance / lightSample.solidAnglePdf, float16Max);
-          neeSample.setVirtualFraction(0.0);
-
-          // Only ReSTIR GI's target PDF needs the full surface.
-          const RAB_Surface surface = RAB_GetGBufferSurface(pixelCoordinate, false, compactedCoordinate);
-          float wi = RAB_GetGITargetPdfForSurface(neeSample.radiance, neeSample.position, surface);
-          resultReservoir.update(wi, neeSample, 0.5);
-        }
-#endif
       }
     }
   }
-
-#if INTEGRATE_NEE_RESTIR_GI
-  RAB_StoreGIReservoir(resultReservoir, pixelCoordinate, ReSTIRGI_GetInitSamplePage());
-#endif
 
   PrimaryIndirectDiffuseLobeRadianceHitDistance[compactedCoordinate] = indirectDiffuseOutput;
   PrimaryIndirectSpecularLobeRadianceHitDistance[compactedCoordinate] = indirectSpecularOutput;

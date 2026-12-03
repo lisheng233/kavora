@@ -140,7 +140,7 @@ namespace dxvk {
     SparseRendering(dxvk::DxvkDevice* device);
 
     // Config-only mirror of isEnabled(): true iff the RTX options required for sparse rendering
-    // (SR option, DLSS-RR, NRC indirect mode) are configured to be enabled. Safe to call at
+    // (sparse sampling and DLSS-RR during play) are configured to be enabled. Safe to call at
     // startup before NRC/RR have finished initialising. Use this for shader prewarming;
     // use isActive() for per-frame dispatch decisions.
     static bool isEnabledByOptions();

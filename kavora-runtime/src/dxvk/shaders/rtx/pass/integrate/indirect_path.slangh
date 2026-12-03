@@ -22,7 +22,6 @@
 #pragma once
 
 #include "rtx/pass/integrate/indirect_vertex.slangh"
-#include "rtx/pass/integrate/indirect_sharc.slangh"
 
 // Coordinates the indirect path and publishes the selected cache or lighting result.
 
@@ -53,8 +52,6 @@ struct IndirectRayResolve : IRayResolveStep<PathState, IndirectPathTextures>
 void integrateIndirectPath(
   // Raw query pixel for RNG and screen-space outputs.
   u16vec2 gbufferPixelCoordinate,
-  // Addresses a SHaRC update path's resources in update space.
-  u16vec2 cacheUpdatePixelCoordinate,
   // Addresses compacted GBuffer and lighting resources.
   u16vec2 compactedCoordinate,
   // Addresses this thread's NRC path buffers. See PathState::nrcPixelIndex.
@@ -63,7 +60,7 @@ void integrateIndirectPath(
   IndirectPathTextures indirectPathTextures,
   GeometryFlags geometryFlags, uint mediumState, vec3 rayOrigin, vec3 rayDirection,
   vec3 throughput, float rayConeRadius, float firstHitPerceptualRoughness,
-  float firstSampledLobePdf, float firstSampledSolidAnglePdf,
+  float firstSampledSolidAnglePdf,
   bool firstSampledLobeIsOpacityTransmission,
   float gbufferSurfaceHitDistance, bool isCacheUpdate)
 {
@@ -85,7 +82,7 @@ void integrateIndirectPath(
   if (cb.enableRaytracedRenderTarget) {
     pathState.specularOnlyCameraPath = geometryFlags.firstSampledLobeIsSpecular || firstSampledLobeIsOpacityTransmission;
   }
-  // Enable nee cache for PSR reflection, which cannot be handled by ReSTIR GI.
+  // Enable NEE cache for PSR reflections.
   pathState.enableNeeCacheAfterFirstBounce =
     (geometryFlags.performPSRR || NEECache.shouldUseHigherBounceNeeCache(geometryFlags.firstSampledLobeIsSpecular, calcRoughness(firstHitPerceptualRoughness)));
   pathState.gbufferPerceptualRoughness = firstHitPerceptualRoughness;
@@ -96,12 +93,8 @@ void integrateIndirectPath(
   unused(nrcPixelIndex);
 #endif
 
-  pathState.isSharcUpdate = isCacheUpdate;
-
   initNrc(pathState, compactedCoordinate, isCacheUpdate, geometryFlags, firstSampledSolidAnglePdf,
     firstSampledLobeIsOpacityTransmission);
-
-  initReSTIRGI(pathState, geometryFlags, firstHitPerceptualRoughness, firstSampledLobePdf, firstSampledSolidAnglePdf);
 
   // Note: Initialize the continue path flag based on if an indirect ray should actually be cast, e.g. if the PDF
   // and throughput are non-zero (as these being 0 indicates often that the sampled ray direction is invalid and should
@@ -179,10 +172,6 @@ void integrateIndirectPath(
     }
 #endif
   }
-  // Init sharc after all throughput modifications to the primary vertex
-  initSharc(pathState, compactedCoordinate, cacheUpdatePixelCoordinate, geometryFlags, rayOrigin,
-    firstHitPerceptualRoughness, firstSampledLobeIsOpacityTransmission);
-
   // Integrate Secondary Vertices
 
   if (cb.enableSecondaryBounces)
@@ -219,36 +208,10 @@ void integrateIndirectPath(
     }
   }
 
-  if (SHARC_QUERY && !pathState.isSharcUpdate && cb.debugView == DEBUG_VIEW_SHARC_QUERY_NUMBER_OF_BOUNCES ||
-      pathState.isSharcUpdate && cb.debugView == DEBUG_VIEW_SHARC_UPDATE_NUMBER_OF_BOUNCES)
-  {
-    float ratioMaxBounces = float(pathState.bounceIteration) / pathState.pathMaxBounces;
-    // white is zero
-    // otherwise, use RGB as a 3 bit number (0->7)
-    float red = float(pathState.bounceIteration & 1);
-    float green = float(pathState.bounceIteration & 2);
-    float blue = float(pathState.bounceIteration & 4);
-    float3 debugColor = pathState.bounceIteration == 0 ? float3(1.f,1.f,1.f) : float3(red, green, blue);
-
-    const u16vec2 debugPixelCoordinate = pathState.isSharcUpdate
-      ? cacheUpdatePixelCoordinate
-      : pathState.pixelCoordinate;
-    storeInDebugView(debugPixelCoordinate, debugColor);
-  }
-
-  // All writes for SHaRC update are done in the integratePathVertex function,
-  // so we can just return here.
-  if (pathState.isSharcUpdate)
-  {
-    return;
-  }
-
   if (TRUE_OR_CHECK_WHEN_NRC_ENABLED(pathState.isNrcQuery))
   {
     // Re-load geometry flags from the resource so that they're not carried around as live state during a ray path integration
     geometryFlags = geometryFlagsReadFromGBuffer(ivec2(compactedCoordinate), SharedFlags);
-
-    storeRestirGIRadiance(pathState, geometryFlags, compactedCoordinate);
 
     vec4 indirectOutData = vec4(pathState.radiance, pathState.firstBounceHitDistance);
 

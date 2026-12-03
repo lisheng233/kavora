@@ -14,11 +14,8 @@ The independent shader screen adapts Iris's compact two-column menu, option
 widgets, and widget texture. Edits remain pending across folders. **Apply**
 commits them together; **Cancel** discards pending edits; **Done** applies and
 closes. Drag an Iris numeric slider to adjust it, or right-click or Ctrl-click
-for exact input. Named choices such as SHaRC and NRC use Iris cycle rows:
-left-click advances and right-click goes back. They never open numeric input.
-New configurations and the visual presets use NRC for indirect lighting.
-The indirect-lighting row remains independently editable, with SHaRC and the
-other modes available through the same cycle control.
+for exact input. For named choices such as the relief algorithm, left-click
+advances and right-click goes back.
 Shift-click stages the default for either kind. The menu uses a full-screen
 background. **Preview** hides the controls and background
 to inspect the applied effect. This interface has no shader-pack or OpenGL
@@ -90,8 +87,17 @@ It does not change Super Resolution quality, water normals, or ray counts.
 Applying a multiplier switches presentation live. Menus, overlays, and paused
 screens use rendered frames only.
 
-Indirect lighting, bounce limits, RTXDI, sparse rendering and radiance-cache
-controls are in the shader screen's Ray Tracing folders.
+NRC provides indirect lighting during play and requires supported NVIDIA hardware.
+The shader screen's Ray Tracing folders expose bounce limits, RTXDI direct
+lighting, sparse sampling and NRC training controls.
+
+For a still-image reference, press **Alt+X** and enable **Reference Mode |
+Accumulation** under **Rendering → Denoising**. The corresponding runtime key
+is `rtx.useDenoiserReferenceMode`. Every internal render pixel traces uncached
+surface lighting. The renderer accumulates linear HDR before the selected display
+reconstruction. For a native comparison with RR enabled, select DLAA and capture
+the composite and RR output from the same frame. Disable accumulation when you
+return to play.
 
 Distance controls trade scene coverage for performance. The two cull distances
 cannot exceed Minecraft's render distance, and the far right of each of those
@@ -189,7 +195,7 @@ menu folder.
 
 **Image → Lens Effects** contains chromatic aberration, vignette, and motion
 blur. Bloom radius lives with bloom, while color inversion lives under Color
-Grading. **Path Tracing → Radiance Cache → NRC Training** controls the neural
+Grading. **Indirect Lighting → NRC Training** controls the neural
 cache's training and path termination.
 
 Fog's **Integration & Sampling** folder selects standard two-pixel columns
@@ -304,8 +310,8 @@ Sodium's reset controls stage defaults; **Apply** commits them. Shader settings
 reset a folder, a category, or all visual settings, leaving performance
 settings alone. Their resets remain pending until Apply, including Block Lights.
 
-Visual settings use `config/kavora.json` format version 5. Earlier development
-formats are not migrated. Preset-owned values and the source tier are saved;
+Visual settings use `config/kavora.json` format version 7. Preset-owned values
+and the source tier are saved;
 other visual controls are saved only when overridden, so unedited defaults
 remain available to world and biome profiles.
 
@@ -359,7 +365,9 @@ The visual settings schema advances one version at a time. Kavora 1.0.0 and
 vanilla dimension profiles and removes the old saturation setting. Schema 5
 moves the shared transparent normal strength to Materials while keeping saved
 water edits. New water controls start at the previous runtime and underwater
-profile defaults. The preset label is recalculated from the saved
+profile defaults. Schema 7 removes the old indirect-lighting selector, SHaRC
+controls and ReSTIR GI relief toggle. Current controls retain their saved values.
+The preset label is recalculated from the saved
 preset-controlled values. The upgraded file is saved automatically. Unknown
 schema versions are preserved on disk.
 Unknown setting IDs and out-of-range values are logged and skipped while the

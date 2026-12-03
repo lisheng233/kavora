@@ -196,7 +196,6 @@ namespace dxvk {
 
     void checkOpacityMicromapSupport();
     void checkShaderExecutionReorderingSupport();
-    void checkIndirectLightingSupport();
 
     VkExtent3D setDownscaleExtent(const VkExtent3D& upscaleExtent);
 
@@ -264,7 +263,7 @@ namespace dxvk {
     uint32_t m_terminateAppFrameNum = -1;
     CaptureTerminationGuard m_captureTerminationGuard;
     uint32_t m_framesWithoutValidScene = 0;
-    IntegrateIndirectMode m_prevIntegrateIndirectMode = IntegrateIndirectMode::Count;
+    bool m_prevReferenceAccumulation = false;
     float m_prevSparseRenderingSamplingRate = 1.0f;
 
     DxvkRaytracingInstanceState m_rtState;

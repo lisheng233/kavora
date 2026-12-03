@@ -25,7 +25,6 @@
 #include "rtx/pass/gbuffer/gbuffer_water_bindings.h"
 
 #include "rtx/utility/shader_types.slangh"
-#include "rtx/pass/sharc/sharc.slangh"
 
 #include "rtxdi/RtxdiParameters.h"
 
@@ -65,15 +64,6 @@ SamplerCube<float3> SkyProbe;
 layout(binding = GBUFFER_BINDING_SKY_BACKGROUND_SAMPLER)
 SamplerState SkyBackgroundSampler;
 
-
-layout(binding = GBUFFER_BINDING_BINDING_SHARC_HASH_ENTRIES_INPUT_OUTPUT)
-RWStructuredBuffer<uint64_t> SharcHashEntriesBuffer;
-
-layout(binding = GBUFFER_BINDING_BINDING_SHARC_ACCUMULATION_INPUT_OUTPUT)
-RWStructuredBuffer<SharcAccumulationData> SharcAccumulationBuffer;
-
-layout(binding = GBUFFER_BINDING_BINDING_SHARC_RESOLVED_INPUT_OUTPUT)
-RWStructuredBuffer<SharcPackedData> SharcResolvedBuffer;
 
 // Maps a pixel to its slot in the compacted GBuffer. See loadGBufferStoreCoordinate.
 // The texture is bound null when sparse rendering is inactive and is only read while sparse rendering is active.

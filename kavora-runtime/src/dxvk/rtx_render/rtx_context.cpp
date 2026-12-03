@@ -40,10 +40,8 @@
 #include "rtx_terrain_baker.h"
 #include "rtx_texture_manager.h"
 #include "rtx_neural_radiance_cache.h"
-#include "rtx_spatially_hashed_radiance_cache.h"
 #include "rtx_ray_reconstruction.h"
 #include "rtx_rtxdi_rayquery.h"
-#include "rtx_restir_gi_rayquery.h"
 #include "rtx_composite.h"
 #include "rtx_debug_view.h"
 
@@ -226,7 +224,6 @@ namespace dxvk {
 
     checkOpacityMicromapSupport();
     checkShaderExecutionReorderingSupport();
-    checkIndirectLightingSupport();
     reportCpuSimdSupport();
 
     GlobalTime::get().init(RtxOptions::timeDeltaBetweenFrames() * 0.001f);
@@ -393,12 +390,10 @@ namespace dxvk {
     const RtCamera& mainCamera = getSceneManager().getCamera();
     m_resetHistory = m_resetHistory || mainCamera.isViewHistoryInvalidated(m_device->getCurrentFrameId());
 
-    checkIndirectLightingSupport();
-
-    // Force history reset on integrate indirect mode change to discard incompatible history
-    if (RtxOptions::integrateIndirectMode() != m_prevIntegrateIndirectMode) {
+    const bool referenceAccumulation = RtxOptions::useDenoiserReferenceMode();
+    if (referenceAccumulation != m_prevReferenceAccumulation) {
       m_resetHistory = true;
-      m_prevIntegrateIndirectMode = RtxOptions::integrateIndirectMode();
+      m_prevReferenceAccumulation = referenceAccumulation;
     }
 
     // Force history reset on sparse rendering sampling rate change, so the image converges at the new rate from scratch
@@ -414,8 +409,7 @@ namespace dxvk {
     getResourceManager().onFrameBegin(this, getCommonObjects()->getTextureManager(), getSceneManager(), downscaledExtent,
                                       upscaledExtent, m_resetHistory, mainCamera.isCameraCut());
 
-    if (RtxOptions::integrateIndirectMode() == IntegrateIndirectMode::NeuralRadianceCache &&
-        m_common->metaNeuralRadianceCache().isResettingHistory()) {
+    if (m_common->metaNeuralRadianceCache().isResettingHistory()) {
       m_resetHistory = true;
     }
 
@@ -443,7 +437,6 @@ namespace dxvk {
       Resources::RaytracingOutput& rtOutput = getResourceManager().getRaytracingOutput();
 
       m_common->metaNeuralRadianceCache().onFrameEnd(*this);
-      m_common->metaSpatiallyHashedRadianceCache().onFrameEnd();
       rtOutput.onFrameEnd();
     }
 
@@ -1145,13 +1138,11 @@ namespace dxvk {
       constants.pomEnableDirectLighting = false;
       constants.pomEnableIndirectLighting = false;
       constants.pomEnableNEECache = false;
-      constants.pomEnableReSTIRGI = false;
       constants.pomEnablePSR = true; // enable PSR for materials with heightmaps if POM is completely disabled.
     } else {
       constants.pomEnableDirectLighting = RtxOptions::Displacement::enableDirectLighting();
       constants.pomEnableIndirectLighting = RtxOptions::Displacement::enableIndirectLighting();
       constants.pomEnableNEECache = RtxOptions::Displacement::enableNEECache();
-      constants.pomEnableReSTIRGI = RtxOptions::Displacement::enableReSTIRGI();
       constants.pomEnablePSR = RtxOptions::Displacement::enablePSR();
     }
     constants.pomMaxIterations = RtxOptions::Displacement::maxIterations();
@@ -1197,67 +1188,16 @@ namespace dxvk {
       static_cast<uint16_t>(RtxOptions::SubsurfaceScattering::diffusionProfileDebugPixelPosition().x),
       static_cast<uint16_t>(RtxOptions::SubsurfaceScattering::diffusionProfileDebugPixelPosition().y) };
 
-    auto& restirGI = m_common->metaReSTIRGIRayQuery();
-    ReSTIRGISampleStealing restirGISampleStealingMode = restirGI.useSampleStealing();
-    // Stealing pixels requires indirect light stored in separated buffers instead of combined with direct light,
-    // steal samples if separated denoiser is disabled.
-    if (restirGISampleStealingMode == ReSTIRGISampleStealing::StealPixel 
-        && !RtxOptions::denoiseDirectAndIndirectLightingSeparately()) {
-      restirGISampleStealingMode = ReSTIRGISampleStealing::StealSample;
-    }
-    constants.enableReSTIRGI = restirGI.isActive();
-    constants.enableReSTIRGITemporalReuse = restirGI.useTemporalReuse();
-    constants.enableReSTIRGISpatialReuse = restirGI.useSpatialReuse();
-    constants.reSTIRGIMISMode = (uint32_t)restirGI.misMode();
-    constants.enableReSTIRGIFinalVisibility = restirGI.useFinalVisibility();
-    constants.enableReSTIRGIReflectionReprojection = restirGI.useReflectionReprojection();
-    constants.restirGIReflectionMinParallax = restirGI.reflectionMinParallax();
-    constants.enableReSTIRGIVirtualSample = restirGI.useVirtualSample();
-    constants.reSTIRGIMISModePairwiseMISCentralWeight = restirGI.pairwiseMISCentralWeight();
-    constants.reSTIRGIVirtualSampleLuminanceThreshold = restirGI.virtualSampleLuminanceThreshold();
-    constants.reSTIRGIVirtualSampleRoughnessThreshold = restirGI.virtualSampleRoughnessThreshold();
-    constants.reSTIRGIVirtualSampleSpecularThreshold = restirGI.virtualSampleSpecularThreshold();
-    constants.reSTIRGIVirtualSampleMaxDistanceRatio = restirGI.virtualSampleMaxDistanceRatio();
-    constants.reSTIRGIBiasCorrectionMode = (uint32_t) restirGI.biasCorrectionMode();
-    constants.enableReSTIRGIPermutationSampling = restirGI.usePermutationSampling();
-    constants.enableReSTIRGISampleStealing = (uint32_t)restirGISampleStealingMode;
-    constants.reSTIRGISampleStealingJitter = restirGI.sampleStealingJitter();
-    constants.enableReSTIRGIStealBoundaryPixelSamplesWhenOutsideOfScreen = (uint32_t)restirGI.stealBoundaryPixelSamplesWhenOutsideOfScreen();
-    constants.enableReSTIRGIBoilingFilter = restirGI.useBoilingFilter();
-    constants.boilingFilterLowerThreshold = restirGI.boilingFilterMinThreshold();
-    constants.boilingFilterHigherThreshold = restirGI.boilingFilterMaxThreshold();
-    constants.boilingFilterRemoveReservoirThreshold = restirGI.boilingFilterRemoveReservoirThreshold();
-    constants.temporalHistoryLength = restirGI.getTemporalHistoryLength(GlobalTime::get().deltaTimeMs());
-    constants.permutationSamplingSize = restirGI.permutationSamplingSize();
-    constants.enableReSTIRGIDLSSRRCompatibilityMode = useRR ? restirGI.useDLSSRRCompatibilityMode() : 0;
-    constants.reSTIRGIDLSSRRTemporalRandomizationRadius = constants.camera.resolution.x / 960.0f * restirGI.DLSSRRTemporalRandomizationRadius();
-    constants.enableReSTIRGITemporalBiasCorrection = restirGI.useTemporalBiasCorrection();
-    constants.enableReSTIRGIDiscardEnlargedPixels = restirGI.useDiscardEnlargedPixels();
-    constants.reSTIRGIHistoryDiscardStrength = restirGI.historyDiscardStrength();
-    constants.enableReSTIRGITemporalJacobian = restirGI.useTemporalJacobian();
-    constants.reSTIRGIRoughnessClamp = restirGI.roughnessClamp();
-    constants.reSTIRGIMISRoughness = restirGI.misRoughness();
-    constants.reSTIRGIMISParallaxAmount = restirGI.parallaxAmount();
-    constants.enableReSTIRGIDemodulatedTargetFunction = restirGI.useDemodulatedTargetFunction();
-    constants.enableReSTIRGILightingValidation = RtxOptions::useRTXDI() && rtxdi.getEnableDenoiserGradient(*this) && restirGI.validateLightingChange();
-    constants.reSTIRGISampleValidationThreshold = restirGI.lightingValidationThreshold();
-    constants.enableReSTIRGIVisibilityValidation = restirGI.validateVisibilityChange();
-    constants.reSTIRGIVisibilityValidationRange = 1.0f + restirGI.visibilityValidationRange();
-
     constants.rtxdiGradientResourcesAllocated = getResourceManager().areRtxdiGradientResourcesAllocated();
     constants.rtxdiIlluminanceAllocated = getResourceManager().areRtxdiIlluminanceResourcesAllocated();
 
     // Neural Radiance Cache
     NeuralRadianceCache& nrc = m_common->metaNeuralRadianceCache();
-    constants.enableNrc = nrc.isActive();
+    constants.enableNrc = nrc.isFrameReady();
+    constants.offlineReferenceAccumulation = RtxOptions::useDenoiserReferenceMode();
     constants.allowNrcTraining = NeuralRadianceCache::NrcOptions::trainCache();
     const auto sceneOrigin = getSceneManager().getSceneOrigin();
     nrc.setRaytraceArgs(constants, sceneOrigin);
-
-    // Spatially Hashed Radiance Cache
-    SpatiallyHashedRadianceCache& sharc = m_common->metaSpatiallyHashedRadianceCache();
-    constants.enableSharc = sharc.isActive();
-    sharc.setRaytraceArgs(*this, constants);
 
     const auto previousSceneOrigin = getSceneManager().getPreviousSceneOrigin();
     const bool originChanged = previousSceneOrigin.x != sceneOrigin.x || previousSceneOrigin.y != sceneOrigin.y;
@@ -1382,7 +1322,6 @@ namespace dxvk {
     constants.skyBrightness = RtxOptions::skyBrightness();
     constants.ignoreSkyIfCameraInMedium = RtxOptions::ignoreSkyIfCameraInMedium()
       && constants.startInMediumMaterialIndex != SURFACE_INDEX_INVALID;
-    constants.isLastCompositeOutputValid = restirGI.isActive() && restirGI.getLastCompositeOutput().matchesWriteFrameIdx(frameIdx - 1);
     constants.isZUp = RtxOptions::zUp();
     constants.enableCullingSecondaryRays = RtxOptions::enableCullingInSecondaryRays();
 
@@ -1419,10 +1358,9 @@ namespace dxvk {
       constants.writeSecondaryDenoisingGuides = willNrdDenoise;
       constants.writePrimaryDenoisingNormal = willNrdDenoise;
 
-      // The primary virtual motion vector is not an NRD guide alone - RTXDI temporal reuse and gradients,
-      // ReSTIR GI temporal reuse and the worldMotion debug screenshot all read it.
+      // RTXDI temporal reuse, gradients and the worldMotion debug screenshot also read this guide.
       constants.writePrimaryVirtualMotionVector =
-        willNrdDenoise || RtxOptions::useRTXDI() || restirGI.isActive() || RtxOptions::captureDebugImage();
+        willNrdDenoise || RtxOptions::useRTXDI() || RtxOptions::captureDebugImage();
     }
 
     // Force static-scene primary motion vectors (camera motion still accounted for), avoiding
@@ -1592,31 +1530,6 @@ namespace dxvk {
 
     Logger::info(str::format("[RTX info] Shader Execution Reordering: ", isShaderExecutionReorderingEnabled ? "enabled" : "disabled"));
   }
-
-  void RtxContext::checkIndirectLightingSupport() {
-    const IntegrateIndirectMode integrateMode = RtxOptions::integrateIndirectMode();
-    const bool sharcSupported = SpatiallyHashedRadianceCache::checkIsSupported(m_device.ptr());
-
-    if (static_cast<uint32_t>(integrateMode) >= static_cast<uint32_t>(IntegrateIndirectMode::Count)) {
-      Logger::warn("[RTX] Unsupported indirect illumination mode selected. Switching to a supported mode.");
-      RtxOptions::integrateIndirectMode.setImmediately(sharcSupported ? IntegrateIndirectMode::SHaRC : IntegrateIndirectMode::ReSTIRGI, RtxOptionLayer::getQualityLayer());
-      return;
-    }
-
-    if (integrateMode == IntegrateIndirectMode::NeuralRadianceCache &&
-        !NeuralRadianceCache::checkIsSupported(m_device.ptr())) {
-
-      Logger::warn("[RTX] Neural Radiance Cache is not supported. Switching indirect illumination mode to ReSTIR GI.");
-      // TODO[REMIX-4105] trying to use NRC for a frame when it isn't supported will cause a crash, so this needs to be setImmediately.
-      // Should refactor this to use a separate global for the final state, and indicate user preference with the option.
-      // Use Quality layer to ensure this overrides the Environment layer (where env vars are stored).
-      RtxOptions::integrateIndirectMode.setImmediately(IntegrateIndirectMode::ReSTIRGI, RtxOptionLayer::getQualityLayer());
-    } else if (integrateMode == IntegrateIndirectMode::SHaRC && !sharcSupported) {
-      Logger::warn("[RTX] SHaRC requires shaderInt64 and shaderBufferInt64Atomics. Switching to ReSTIR GI.");
-      RtxOptions::integrateIndirectMode.setImmediately(IntegrateIndirectMode::ReSTIRGI, RtxOptionLayer::getQualityLayer());
-    }
-  }
-
 
   namespace
   {

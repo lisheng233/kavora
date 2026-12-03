@@ -36,8 +36,8 @@ final class KavoraCloudMirrorChecks {
             "rtx.debugView.accumulation.enable", "rtx.debugView.accumulation.numberOfFramesToAccumulate",
             "rtx.enableFog", "rtx.volumetrics.enable", "rtx.viewDistance.distanceMode",
             "rtx.sparseRendering.enableSparseRendering", "rtx.useRTXDI",
-            "rtx.spatiallyHashedRadianceCache.enableResolve", "rtx.translucentMaterial.normalIntensity",
-            "rtx.graphicsPreset", "rtx.integrateIndirectMode",
+            "rtx.useDenoiserReferenceMode", "rtx.translucentMaterial.normalIntensity",
+            "rtx.graphicsPreset",
             "rtx.enableTransmissionApproximationInIndirectRays", "rtx.enableFirstBounceLobeProbabilityDithering",
             "rtx.enablePSRR", "rtx.enablePSTR"
     };
@@ -75,11 +75,11 @@ final class KavoraCloudMirrorChecks {
                     + Arrays.toString(Arrays.stream(KEYS).map(k -> k + "=" + api().getConfigVariableResolved(k)).toArray())));
             capture(context, "water", new int[]{0, 150, 155, 156, 158, 159, 160, 203, 204, 205, 206, 202});
             options(context, new String[]{KEYS[12]}, new String[]{"4"});
-            options(context, new String[]{KEYS[13], KEYS[14], KEYS[15]}, new String[]{"0", "False", "False"});
+            options(context, new String[]{KEYS[10], KEYS[13], KEYS[14]}, new String[]{"True", "False", "False"});
             var plainPath = capture(context, "plain-path", new int[]{0, 150, 156, 159});
-            options(context, new String[]{KEYS[16]}, new String[]{"False"});
+            options(context, new String[]{KEYS[15]}, new String[]{"False"});
             var randomLobe = capture(context, "random-lobe", new int[]{150, 159});
-            options(context, new String[]{KEYS[16]}, new String[]{"True"});
+            options(context, new String[]{KEYS[15]}, new String[]{"True"});
             var ditheredLobe = capture(context, "dithered-lobe", new int[]{150});
             context.runOnClient(client -> probe.openWaterAperture());
             camera(context, world, 90);
@@ -147,7 +147,7 @@ final class KavoraCloudMirrorChecks {
         // Taking differences removes the sky contribution without depending on its absolute brightness.
         Path[] screenshots = new Path[4];
         for (int psr = 0; psr < 2; psr++) {
-            options(context, new String[]{KEYS[17], KEYS[18]},
+            options(context, new String[]{KEYS[16], KEYS[17]},
                     new String[]{Boolean.toString(psr != 0), Boolean.toString(psr != 0)});
             for (int emission = 0; emission < 2; emission++) {
                 int level = emission;
