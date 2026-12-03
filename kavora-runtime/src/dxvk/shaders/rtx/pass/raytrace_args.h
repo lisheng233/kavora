@@ -23,6 +23,7 @@
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/utility/shader_types.h"
+#include "rtx/utility/atlas_sampler_filters.h"
 #ifdef __cplusplus
 #include "rtx/concept/camera/camera.h"
 #include "rtx/concept/ray_portal/ray_portal.h"
@@ -205,6 +206,7 @@ struct RaytraceArgs {
   Camera renderTargetCamera;
 
   SparseRenderingArgs sparseRenderingArgs;
+  AtlasSamplerFilters atlasSamplerFilters;
 
   // ------------------------- Structs above this line, non structs below this line -----------------------------------
 

@@ -24,7 +24,7 @@ public struct AtlasSampleRegion
 
 // Bounds have zero extent when a surface does not opt into atlas wrapping.
 [ForceInline]
-public AtlasSampleRegion atlasSampleRegionCreate(float4 bounds, float2 textureSize, float mip = 0.f)
+public AtlasSampleRegion atlasSampleRegionCreate(float4 bounds, float2 textureSize, float mip = 0.f, bool nearest = false)
 {
   AtlasSampleRegion region = {};
   region.origin = bounds.xy;
@@ -32,18 +32,19 @@ public AtlasSampleRegion atlasSampleRegionCreate(float4 bounds, float2 textureSi
   region.enabled = all(region.extent > 0.f) && all(isfinite(bounds));
   if (region.enabled)
   {
-    region.minimum = float2(AtlasSampling::firstCenter(bounds.x, textureSize.x, mip),
-      AtlasSampling::firstCenter(bounds.y, textureSize.y, mip));
-    region.maximum = float2(AtlasSampling::lastCenter(bounds.z, textureSize.x, mip),
-      AtlasSampling::lastCenter(bounds.w, textureSize.y, mip));
+    region.minimum = float2(AtlasSampling::firstCenter(bounds.x, textureSize.x, mip, nearest),
+      AtlasSampling::firstCenter(bounds.y, textureSize.y, mip, nearest));
+    region.maximum = float2(AtlasSampling::lastCenter(bounds.z, textureSize.x, mip, nearest),
+      AtlasSampling::lastCenter(bounds.w, textureSize.y, mip, nearest));
   }
   return region;
 }
 
 [ForceInline]
-public float2 wrapAtlasCoordinates(float2 coordinates, float4 bounds, float2 textureSize, float mip = 0.f)
+public float2 wrapAtlasCoordinates(float2 coordinates, float4 bounds, float2 textureSize, float mip = 0.f,
+  bool nearest = false)
 {
-  return atlasSampleRegionCreate(bounds, textureSize, mip).wrap(coordinates);
+  return atlasSampleRegionCreate(bounds, textureSize, mip, nearest).wrap(coordinates);
 }
 
 [ForceInline]

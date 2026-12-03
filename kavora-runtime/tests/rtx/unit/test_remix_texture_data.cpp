@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "texture_mip_reference.h"
 #include "../../../src/dxvk/shaders/rtx/utility/atlas_mip_bounds.h"
+#include "../../../src/dxvk/shaders/rtx/utility/atlas_sampler_filters.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -109,6 +110,15 @@ int main() {
     }
   }
   {
+    AtlasSamplerFilters filters {};
+    for (uint32_t slot : { 0u, 31u, 32u, 127u, 128u, kBindlessSamplerLimit - 1 }) {
+      filters.setNearest(slot);
+    }
+    require(filters.nearest[0][0] == 0x80000001u && filters.nearest[0][1] == 1u &&
+      filters.nearest[0][2] == 0u && filters.nearest[0][3] == 0x80000000u && filters.nearest[1][0] == 1u &&
+      filters.nearest[kBindlessSamplerLimit / 128 - 1][3] == 0x80000000u,
+      "point filter classifications preserve bindless indices across word and vector boundaries");
+
     require(AtlasSampling::displacementScale(0.f, 0.f, 0.f, 0.f) == 1.f,
       "standalone texture displacement preserves its full UV scale");
     for (float extent : { 1.f / 16.f, 1.f / 64.f, 1.f / 256.f }) {
@@ -134,9 +144,38 @@ int main() {
           float halfCell = std::exp2(mip) / 32.f;
           require(first <= last && first - halfCell >= lo && last + halfCell <= hi,
             "every allowed mip has complete texel footprints within the sprite");
+
+          const float nearestFirst = AtlasSampling::firstCenter(lo, 16.f, mip, true);
+          const float nearestLast = AtlasSampling::lastCenter(hi, 16.f, mip, true);
+          const float boundaryBegin = first - halfCell;
+          const float boundaryEnd = last + halfCell;
+          require(nearestFirst <= nearestLast && nearestFirst > boundaryBegin && nearestLast < boundaryEnd,
+            "point clamps lie strictly within the complete mip cells");
+          for (float sampledMip : { mip, std::max(mip - 1.f, 0.f) }) {
+            const float sampledSize = 16.f / std::exp2(sampledMip);
+            require(std::floor(nearestFirst * sampledSize) == std::floor(boundaryBegin * sampledSize) &&
+              std::floor(nearestLast * sampledSize) == std::floor(std::nextafter(boundaryEnd, 0.f) * sampledSize),
+              "point clamps preserve the outermost fine and coarse texels for unaligned sprites");
+          }
         }
       }
     }
+    constexpr float atlasWidth = 1024.f;
+    constexpr float spriteLeft = 64.f / atlasWidth, spriteRight = 80.f / atlasWidth;
+    const float major = 10.f, lod = std::log2(major);
+    const float upperMip = std::ceil(lod);
+    const auto pointTexel = [](float coordinate, float mip) {
+      return int(coordinate * (atlasWidth / std::exp2(mip)));
+    };
+    for (bool nearest : { false, true }) {
+      const float left = AtlasSampling::firstCenter(spriteLeft, atlasWidth, upperMip, nearest);
+      const float right = AtlasSampling::lastCenter(spriteRight, atlasWidth, upperMip, nearest);
+      require(pointTexel(left, 4.f) == 4 && pointTexel(right, 4.f) == 4,
+        "both ends still sample the same owned coarse cell");
+      require(pointTexel(left, 3.f) == (nearest ? 8 : 9) && pointTexel(right, 3.f) == 9,
+        "the 10-pixel footprint keeps both finer texels for point filtering");
+    }
+
     std::vector<uint8_t> pixels(16 * 16 * 4);
     for (int y = 0; y < 16; y++) {
       for (int x = 0; x < 16; x++) {
@@ -155,6 +194,16 @@ int main() {
     size_t offset = (texel * mip.width + texel) * 4;
     require(mip.pixels[offset] == 255 && mip.pixels[offset + 2] == 0,
       "mip-aware edge clamping samples only the red sprite");
+    const float edge[] = { AtlasSampling::firstCenter(3.f / 16.f, 16.f, 2.f, true),
+      AtlasSampling::lastCenter(11.f / 16.f, 16.f, 2.f, true) };
+    for (const auto level : { 1, 2 }) {
+      const auto& image = atlas.levels()[level];
+      for (float y : edge) for (float x : edge) {
+        const size_t i = (size_t(y * image.height) * image.width + size_t(x * image.width)) * 4;
+        require(image.pixels[i] == 255 && image.pixels[i + 2] == 0,
+          "point filtering never samples the blue neighbor at either participating mip");
+      }
+    }
   }
   const uint8_t srgb[] = { 0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255 };
   TextureData color(2, 2, 1, 0, srgb);

@@ -1159,7 +1159,18 @@ namespace dxvk {
       (constants.pomMode == DisplacementMode::QuadtreePOM || constants.pomMode == DisplacementMode::RaymarchPOM) &&
       RtxOptions::Displacement::silhouettesBehindTranslucency();
 
-    constants.totalMipBias = getSceneManager().getTotalMipBias(); 
+    constants.totalMipBias = getSceneManager().getTotalMipBias();
+    const auto& samplers = getSceneManager().getSamplerTable();
+    const bool supportsAnisotropy = m_device->features().core.features.samplerAnisotropy;
+    const auto samplerCount = std::min(samplers.size(), size_t(BindlessResourceManager::kMaxBindlessSamplers));
+    for (uint32_t index = 0; index < samplerCount; ++index) {
+      if (samplers[index] == nullptr) continue;
+      const auto& info = samplers[index]->info();
+      if (info.minFilter == VK_FILTER_NEAREST && info.magFilter == VK_FILTER_NEAREST &&
+          !(supportsAnisotropy && info.useAnisotropy)) {
+        constants.atlasSamplerFilters.setNearest(index);
+      }
+    }
     constants.hairCardMipBias = RtxOptions::hairCardMipBias();
     constants.hairCardRoughnessScale = RtxOptions::hairCardRoughnessScale();
 

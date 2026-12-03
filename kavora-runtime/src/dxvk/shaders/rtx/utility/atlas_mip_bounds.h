@@ -35,13 +35,15 @@ namespace AtlasSampling {
     return mip;
   }
 
-  inline float firstCenter(float minimum, float textureSize, float mip) {
+  // For point filtering, the centers of the outer texels of the next finer
+  // mip preserve its texel choices without rounding across the coarse edge.
+  inline float firstCenter(float minimum, float textureSize, float mip, bool nearest = false) {
     float cell = exp2(mip);
-    return (ceil(minimum * textureSize / cell) + 0.5f) * cell / textureSize;
+    return (ceil(minimum * textureSize / cell) + (nearest ? 0.25f : 0.5f)) * cell / textureSize;
   }
 
-  inline float lastCenter(float maximum, float textureSize, float mip) {
+  inline float lastCenter(float maximum, float textureSize, float mip, bool nearest = false) {
     float cell = exp2(mip);
-    return (floor(maximum * textureSize / cell) - 0.5f) * cell / textureSize;
+    return (floor(maximum * textureSize / cell) - (nearest ? 0.25f : 0.5f)) * cell / textureSize;
   }
 }

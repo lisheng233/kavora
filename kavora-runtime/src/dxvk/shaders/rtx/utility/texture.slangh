@@ -45,7 +45,13 @@ vec4 textureReadWithMipBias(uint16_t textureIndex, uint16_t samplerIndex, Surfac
     const float gradientScale = exp2(min(0.f, maximumMip - lod));
     gradientX *= gradientScale;
     gradientY *= gradientScale;
-    coordinates = wrapAtlasCoordinates(coordinates, bounds, size, ceil(clamp(lod, 0.f, maximumMip)));
+    const uint index = uint(samplerIndex);
+    bool nearest = false;
+    if (index < kBindlessSamplerLimit) {
+      const uint4 filters = cb.atlasSamplerFilters.nearest[index / 128];
+      nearest = ((filters[index / 32 % 4] >> (index % 32)) & 1u) != 0;
+    }
+    coordinates = wrapAtlasCoordinates(coordinates, bounds, size, ceil(clamp(lod, 0.f, maximumMip)), nearest);
   }
 
   // Note: The nonuniform decoration on the texture index here and returned Sampler2D does not propagate through function calls due to a rather

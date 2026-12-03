@@ -27,6 +27,7 @@
 #include "rtx_utils.h"
 #include "rtx_common_object.h"
 #include "rtx_bindless_buffer_mirror.h"
+#include "rtx/utility/atlas_sampler_filters.h"
 
 namespace dxvk {
   class DxvkDevice;
@@ -44,7 +45,7 @@ namespace dxvk {
     };
 
     static const uint32_t kMaxBindlessResources = 64 * 1024; // our indices are uint16_t...
-    static const uint32_t kMaxBindlessSamplers = 2048; // this is the lowest max number of samplers our device base supports for remix (VkPhysicalDeviceLimits::maxDescriptorSetSamplers)
+    static const uint32_t kMaxBindlessSamplers = kBindlessSamplerLimit;
 
     BindlessResourceManager() = delete;
 
@@ -143,4 +144,4 @@ namespace dxvk {
 
     void writeBufferDescriptorSet();
   };
-} // namespace dxvk 
+} // namespace dxvk
