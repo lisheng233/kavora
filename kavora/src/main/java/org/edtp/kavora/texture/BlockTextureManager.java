@@ -501,7 +501,7 @@ public class BlockTextureManager {
             normalAtlas[idx4 + 3] = (byte) 255;
         }
 
-        boolean hasAnyNormal = false, hasAnyHeight = false, hasAnyEmissive = false, hasAnySSS = false;
+        boolean hasAnyNormal = false, hasAnyEmissive = false, hasAnySSS = false;
         var diffuseEmission = new HashMap<Identifier, SpriteEmission>();
 
         for (SpriteEntry se : sprites) {
@@ -516,7 +516,6 @@ public class BlockTextureManager {
                     LabPBRConverter.applyAO(albedoRGBA, atlasW, nI, se.pixX, se.pixY, se.pixW, se.pixH);
                     LabPBRConverter.applyAO(sssAlbedoAtlas, atlasW, nI, se.pixX, se.pixY, se.pixW, se.pixH);
                     hasAnyNormal = true;
-                    hasAnyHeight = true;
                 }
                 if (sI != null) {
                     LabPBRConverter.blitRoughnessMetallic(roughnessMetallicAtlas, atlasW, sI, se.pixX, se.pixY, se.pixW, se.pixH);
@@ -647,6 +646,7 @@ public class BlockTextureManager {
 
         KavoraTexture normalTex = hasAnyNormal ? uploadCompressed("atlas_normal", normalAtlas, atlasW, atlasH,
                 AtlasBlockCompression.Encoding.NORMAL) : null;
+        boolean hasAnyHeight = hasAnyNormal && hasHeightDisplacement(heightAtlas);
         KavoraTexture heightTex    = hasAnyHeight ? upload(api, "atlas_height", heightAtlas, atlasW, atlasH,
                 TextureFormat.R8_UNORM, TexturePurpose.HEIGHTMAP, true) : null;
         KavoraTexture roughnessMetallicTex = animatedRoughness || animatedMetallic
@@ -682,6 +682,13 @@ public class BlockTextureManager {
         }
         LOGGER.info("Atlas materials created (normal={} height={} emissive={} sss={}, sssSprites={}{})",
                 hasAnyNormal, hasAnyHeight, hasAnyEmissive, hasAnySSS, sssCount, sssSprites);
+    }
+
+    static boolean hasHeightDisplacement(byte[] heightAtlas) {
+        for (byte height : heightAtlas) {
+            if (height != (byte) 255) return true;
+        }
+        return false;
     }
 
     private KavoraMaterial createAtlasOpaqueMaterial(int lt, KavoraTexture normalTex,

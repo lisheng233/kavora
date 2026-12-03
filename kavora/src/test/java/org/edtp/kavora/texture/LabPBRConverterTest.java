@@ -8,11 +8,32 @@ import com.mojang.blaze3d.platform.NativeImage;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LabPBRConverterTest {
+
+    @Test
+    void blockHeightUploadUsesOnlyDisplacementWrittenToTheAtlas() {
+        try (NativeImage source = new NativeImage(1, 2, false)) {
+            source.setPixel(0, 0, 0xFF4080A0);
+            source.setPixel(0, 1, 0x004080A0);
+            byte[] heights = new byte[9];
+            Arrays.fill(heights, (byte) 255);
+
+            // The terrain height channel is initialized from the top-left frame.
+            LabPBRConverter.blitHeight(heights, 3, source, 1, 1, 1, 1);
+            assertFalse(BlockTextureManager.hasHeightDisplacement(heights));
+
+            source.setPixel(0, 0, 0xFE4080A0);
+            LabPBRConverter.blitHeight(heights, 3, source, 1, 1, 1, 1);
+            assertEquals(254, unsigned(heights[4]));
+            assertTrue(BlockTextureManager.hasHeightDisplacement(heights));
+        }
+    }
 
     @Test
     void roughnessAtlasAndAnimationTablesMatchRemixPerceptualEncoding() {
