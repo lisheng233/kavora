@@ -33,6 +33,32 @@ vec4 sampleMaterialTextureGrad(uint16_t textureIndex, uint16_t samplerIndex, vec
   return textures[nonuniformEXT(uint(textureIndex))].SampleGrad(samplers[nonuniformEXT(uint(samplerIndex))], uv, dx, dy);
 }
 
+// A material can sample several textures, including during alpha traversal.
+// Compile the ellipse integration once per shader for all of those reads.
+[noinline]
+bool sampleProjectedAtlasFootprint(uint16_t textureIndex, uint16_t samplerIndex, vec2 coordinates, vec4 bounds,
+  vec2 size, vec2 dx, vec2 dy, float gradBias, float samplerMipBias, float maximumMip, bool nearest, out vec4 value)
+{
+  value = 0.0f;
+  const AtlasOpticalFilter footprint = createAtlasOpticalFilter(dx, dy, exp2(-samplerMipBias));
+  if (footprint.count == 1u)
+    return false;
+
+  const float lod = min(log2(footprint.width) + samplerMipBias, maximumMip);
+  const AtlasSampleRegion tile = atlasSampleRegionCreate(bounds, size, ceil(max(lod, 0.0f)), nearest);
+  const vec2 tapWidth = exp2(lod - samplerMipBias) / size;
+  const vec2 texelToUV = rcp(size * gradBias);
+  // Each tap wraps in its own sprite even when the major axis crosses its edge.
+  [loop]
+  for (uint tap = 0; tap < footprint.count; ++tap)
+  {
+    const vec2 uv = tile.wrap(coordinates + footprint.offset(tap) * texelToUV);
+    value += sampleMaterialTextureGrad(textureIndex, samplerIndex, uv, vec2(tapWidth.x, 0.0f), vec2(0.0f, tapWidth.y));
+  }
+  value /= float(footprint.count);
+  return true;
+}
+
 vec4 textureReadWithMipBias(uint16_t textureIndex, uint16_t samplerIndex, SurfaceInteraction surfaceInteraction,
   float lodBias, float samplerMipBias)
 {
@@ -55,28 +81,15 @@ vec4 textureReadWithMipBias(uint16_t textureIndex, uint16_t samplerIndex, Surfac
       ? (cb.atlasSamplerFilters.words[index / 64][index / 16 % 4] >> (2u * (index % 16))) & 3u
       : kAtlasLinear;
     const bool nearest = filter == kAtlasNearest;
+#ifdef MATERIAL_PROJECTED_TEXTURE_FOOTPRINTS
     if (surfaceInteraction.hasProjectedTextureFootprint && filter != kAtlasHardwareAnisotropic)
     {
-      const AtlasOpticalFilter footprint = createAtlasOpticalFilter(dx, dy, exp2(-samplerMipBias));
-      if (footprint.count > 1u)
-      {
-        const float lod = min(log2(footprint.width) + samplerMipBias, maximumMip);
-        const AtlasSampleRegion tile = atlasSampleRegionCreate(bounds, size, ceil(max(lod, 0.0f)), nearest);
-        const float2 tapWidth = exp2(lod - samplerMipBias) / size;
-        const float2 texelToUV = rcp(size * gradBias);
-        vec4 sum = 0.0f;
-        // UV wrapping belongs to each sample. The elongated footprint may
-        // cross either edge of a repeating tile within the packed atlas.
-        [loop]
-        for (uint tap = 0; tap < footprint.count; ++tap)
-        {
-          const float2 uv = tile.wrap(coordinates + footprint.offset(tap) * texelToUV);
-          sum += sampleMaterialTextureGrad(textureIndex, samplerIndex, uv,
-            float2(tapWidth.x, 0.0f), float2(0.0f, tapWidth.y));
-        }
-        return sum / float(footprint.count);
-      }
+      vec4 filtered;
+      if (sampleProjectedAtlasFootprint(textureIndex, samplerIndex, coordinates, bounds, size, dx, dy,
+          gradBias, samplerMipBias, maximumMip, nearest, filtered))
+        return filtered;
     }
+#endif
     const float lod = 0.5f * log2(max(max(dot(dx, dx), dot(dy, dy)), 1.e-20f)) + samplerMipBias;
     const float gradientScale = exp2(min(0.f, maximumMip - lod));
     gradientX *= gradientScale;

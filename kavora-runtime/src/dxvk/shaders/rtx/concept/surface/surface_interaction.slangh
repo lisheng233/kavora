@@ -443,6 +443,7 @@ SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let
   const vec3 bary = uintToBarycentrics(rayInteraction.barycentricCoordinates);
 
   SurfaceInteraction surfaceInteraction;
+  surfaceInteraction.hasProjectedTextureFootprint = false;
 
   const mat4x3 objectToWorld = usePreviousPositions && !surface.isStatic
     ? surface.prevObjectToWorld : surface.objectToWorld;
