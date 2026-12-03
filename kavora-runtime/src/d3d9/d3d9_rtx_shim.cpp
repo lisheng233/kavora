@@ -93,6 +93,7 @@ namespace {
     PFN_RtxSentryShutdown                        RtxSentryShutdown = nullptr;
     PFN_remixapi_InitializeLibrary               remixapi_InitializeLibrary = nullptr;
     PFN_remixapi_UpdateLight                    remixapi_UpdateLight = nullptr;
+    PFN_remixapi_GetShaderCompilationProgress   remixapi_GetShaderCompilationProgress = nullptr;
     PFN_remixinternal_GetNrcStatus               remixinternal_GetNrcStatus = nullptr;
     PFN_remixinternal_GetShaderCompilationCount  remixinternal_GetShaderCompilationCount = nullptr;
     PFN_writeAllMarkdownDocs                     writeAllMarkdownDocs = nullptr;
@@ -178,6 +179,7 @@ namespace {
     LOAD_SHIM_EXPORT(RtxSentryShutdown);
     LOAD_SHIM_EXPORT(remixapi_InitializeLibrary);
     LOAD_SHIM_EXPORT(remixapi_UpdateLight);
+    LOAD_SHIM_EXPORT(remixapi_GetShaderCompilationProgress);
     LOAD_SHIM_EXPORT(remixinternal_GetNrcStatus);
     LOAD_SHIM_EXPORT(remixinternal_GetShaderCompilationCount);
     LOAD_SHIM_EXPORT(writeAllMarkdownDocs);
@@ -327,6 +329,12 @@ extern "C" {
 
   REMIXAPI int remixinternal_GetNrcStatus(uint32_t* outTrainingRecords) {
     return shim().remixinternal_GetNrcStatus ? shim().remixinternal_GetNrcStatus(outTrainingRecords) : -1;
+  }
+
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_GetShaderCompilationProgress(uint32_t* total, uint32_t* remaining) {
+    return shim().remixapi_GetShaderCompilationProgress
+      ? shim().remixapi_GetShaderCompilationProgress(total, remaining)
+      : REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
   }
 
   REMIXAPI uint32_t remixinternal_GetShaderCompilationCount() {

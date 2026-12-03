@@ -1104,6 +1104,18 @@ public class RemixAPI {
         return RemixBridge.getDlssNeuralRenderingStatus();
     }
 
+    public record ShaderCompilationProgress(long total, long remaining) {
+        public long completed() {
+            return total - remaining;
+        }
+    }
+
+    /** Queries the runtime's Vulkan pipeline compilation queue on the render thread. */
+    public ShaderCompilationProgress getShaderCompilationProgress() {
+        checkInitialized();
+        return RemixBridge.getShaderCompilationProgress();
+    }
+
     /** Queries NGX after Vulkan interop initialization; does not enable or allocate frame generation. */
     public void getFrameGenerationCapabilities(FrameGenerationCapabilities output) {
         checkInitialized();

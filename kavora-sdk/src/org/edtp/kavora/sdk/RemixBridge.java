@@ -204,6 +204,7 @@ public final class RemixBridge {
             int result = (int) bind(runtime, "remixapi_InitializeLibrary", descriptor(ADDRESS, ADDRESS)).invokeExact(init, table);
             if (result != ErrorCode.SUCCESS) { arena.close(); runtime = null; return result; }
             bindTable(table);
+            functions.put("GetShaderCompilationProgress", bind(runtime, "remixapi_GetShaderCompilationProgress", descriptor(ADDRESS, ADDRESS)));
             functions.put("GetNrcStatus", bind(runtime, "remixinternal_GetNrcStatus", descriptor(ADDRESS)));
             runtime.find("remixinternal_GetDlssNeuralRenderingStatus").ifPresent(address ->
                     functions.put("GetDlssNeuralRenderingStatus", LINKER.downcallHandle(address, descriptor())));
@@ -664,6 +665,17 @@ public final class RemixBridge {
             return call("SetConfigVariable", arena.allocateFrom(key), arena.allocateFrom(value));
         }
     }
+    static RemixAPI.ShaderCompilationProgress getShaderCompilationProgress() {
+        try (Scratch arena = scratch()) {
+            MemorySegment total = arena.allocate(JAVA_INT);
+            MemorySegment remaining = arena.allocate(JAVA_INT);
+            int result = call("GetShaderCompilationProgress", total, remaining);
+            if (result != ErrorCode.SUCCESS) throw new RemixException("Shader compilation progress query failed", result);
+            return new RemixAPI.ShaderCompilationProgress(Integer.toUnsignedLong(total.get(JAVA_INT, 0)),
+                    Integer.toUnsignedLong(remaining.get(JAVA_INT, 0)));
+        }
+    }
+
     public static long getNeuralRadianceCacheTrainingRecords() {
         try (Scratch arena = scratch()) {
             MemorySegment records = arena.allocate(JAVA_INT);

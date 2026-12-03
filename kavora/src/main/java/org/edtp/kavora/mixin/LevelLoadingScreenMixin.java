@@ -23,7 +23,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * tick, so the screen closes on the first tick after the hold ends.
  */
 @Mixin(LevelLoadingScreen.class)
-public abstract class DownloadingTerrainScreenMixin {
+public abstract class LevelLoadingScreenMixin {
 
     private boolean kavora$holdBegun;
     @Shadow private LevelLoadTracker loadTracker;
@@ -35,14 +35,6 @@ public abstract class DownloadingTerrainScreenMixin {
 
     @Inject(method = "onClose", at = @At("HEAD"), cancellable = true)
     private void kavora$holdUntilSettled(CallbackInfo ci) {
-        KavoraRenderer renderer = org.edtp.kavora.KavoraMod.renderer;
-        if (org.edtp.kavora.KavoraMod.isRtxEnabled()
-                && renderer != null && renderer.isInitialized() && !renderer.isSceneReady()) {
-            net.minecraft.client.Minecraft.getInstance().gui.setScreen(
-                    new org.edtp.kavora.KavoraPreparationScreen((LevelLoadingScreen) (Object) this));
-            ci.cancel();
-            return;
-        }
         JoinBurstHold hold = KavoraRenderer.activeJoinBurstHold();
         if (hold == null) {
             return;

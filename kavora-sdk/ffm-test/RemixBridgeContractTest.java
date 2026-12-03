@@ -47,6 +47,10 @@ public final class RemixBridgeContractTest {
         equal(0x7777, host.device); equal(1, host.enabledExtensionCount);
         if (host.enabledExtensionsAddress == 0) throw new AssertionError("Missing enabled Vulkan extensions");
         equal(0, RemixBridge.adoptVulkanDevice(host.device));
+        var compilation = RemixBridge.getShaderCompilationProgress();
+        equal(287, compilation.total());
+        equal(43, compilation.remaining());
+        equal(244, compilation.completed());
         long zone = RemixBridge.tracyZoneBegin("zone");
         equal((1L << 32) | 77L, zone);
         RemixBridge.tracyZoneEnd(zone);

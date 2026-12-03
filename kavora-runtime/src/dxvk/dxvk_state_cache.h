@@ -128,6 +128,8 @@ namespace dxvk {
     uint32_t remixShaderCompilationCount() const {
       return m_workerCompilingRemixShaders.load();
     }
+
+    void getRemixShaderCompilationProgress(uint32_t& total, uint32_t& remaining);
 // NV-DXVK end
 
   private:
@@ -186,6 +188,9 @@ namespace dxvk {
     std::atomic<uint32_t>             m_workerBusy;
     // NV-DXVK start
     std::atomic<uint32_t>             m_workerCompilingRemixShaders;
+    uint32_t                          m_workerSubmittedRemixShaders = 0;
+    // Caller holds m_workerLock.
+    bool enqueueWorkerItem(const WorkerItem& item);
     // NV-DXVK end
     std::vector<dxvk::thread>         m_workerThreads;
 

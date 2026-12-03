@@ -503,6 +503,13 @@ __declspec(dllexport) void ___tracy_emit_message(const char* text, size_t length
 __declspec(dllexport) void ___tracy_emit_frame_mark(const char* name) { if(strcmp(name,"frame")) mock_tracy_errors++; mock_tracy_calls |= 64; }
 __declspec(dllexport) int mock_tracy_validate(void) { return mock_tracy_calls == 127 && mock_tracy_errors == 0; }
 
+REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_GetShaderCompilationProgress(uint32_t* total, uint32_t* remaining) {
+    if (!total || !remaining) return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    *total = 287;
+    *remaining = 43;
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
 __declspec(dllexport) int remixinternal_GetNrcStatus(uint32_t* records) {
     if (records) *records = 0;
     return 0;

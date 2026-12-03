@@ -143,6 +143,7 @@ namespace dxvk {
 
 // NV-DXVK start
     uint32_t remixShaderCompilationCount() const;
+    void getRemixShaderCompilationProgress(uint32_t& total, uint32_t& remaining) const;
 // NV-DXVK end
 
     // NV-DXVK start: Optional driver executable statistics.

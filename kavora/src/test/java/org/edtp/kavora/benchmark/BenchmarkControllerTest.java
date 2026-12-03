@@ -30,7 +30,7 @@ class BenchmarkControllerTest {
     void isWorldLoadScreenNameMatchesLoadingScreensOnly() {
         assertTrue(BenchmarkController.isWorldLoadScreenName("DownloadingTerrainScreen"));
         assertTrue(BenchmarkController.isWorldLoadScreenName("LevelLoadingScreen"));
-        assertTrue(BenchmarkController.isWorldLoadScreenName("KavoraPreparationScreen"));
+        assertTrue(BenchmarkController.isWorldLoadScreenName("KavoraShaderCompilationScreen"));
         assertFalse(BenchmarkController.isWorldLoadScreenName("GameMenuScreen"));
         assertFalse(BenchmarkController.isWorldLoadScreenName("ChatScreen"));
     }

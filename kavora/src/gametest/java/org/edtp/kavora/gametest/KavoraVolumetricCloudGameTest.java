@@ -5,7 +5,6 @@
 package org.edtp.kavora.gametest;
 
 import org.edtp.kavora.KavoraMod;
-import org.edtp.kavora.KavoraPreparationScreen;
 import org.edtp.kavora.UnfocusedFramerateLimit;
 import org.edtp.kavora.logic.WeatherVisibility;
 import java.io.IOException;
@@ -313,10 +312,6 @@ public final class KavoraVolumetricCloudGameTest implements FabricClientGameTest
         context.waitFor(client -> {
             if (client.level == null || client.player == null || client.getSingleplayerServer() == null) {
                 return false;
-            }
-            // Only the fixture bypasses the interactive timeout during cold pipeline compilation.
-            if (allowColdCompile && client.gui.screen() instanceof KavoraPreparationScreen) {
-                client.gui.setScreen(null);
             }
             return KavoraMod.renderer.isSceneReady();
         }, allowColdCompile ? 12000 : 2400);

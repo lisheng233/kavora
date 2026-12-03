@@ -229,6 +229,14 @@ namespace dxvk {
   uint32_t DxvkPipelineManager::remixShaderCompilationCount() const {
     return m_stateCache != nullptr ? m_stateCache->remixShaderCompilationCount() : 0;
   }
+
+  void DxvkPipelineManager::getRemixShaderCompilationProgress(uint32_t& total, uint32_t& remaining) const {
+    if (m_stateCache != nullptr) {
+      m_stateCache->getRemixShaderCompilationProgress(total, remaining);
+    } else {
+      total = remaining = 0;
+    }
+  }
 // NV-DXVK end
 
 

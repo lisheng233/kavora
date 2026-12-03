@@ -2524,6 +2524,23 @@ namespace {
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
+  remixapi_ErrorCode getShaderCompilationProgress(uint32_t* total, uint32_t* remaining) {
+    if (!total || !remaining) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    std::lock_guard lock { s_mutex };
+    auto* device = tryAsDxvk();
+    if (!device) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    const auto& dxvkDevice = device->GetDXVKDevice();
+    if (dxvkDevice->getDeviceStatus() != VK_SUCCESS) {
+      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+    }
+    dxvkDevice->getCommon()->pipelineManager().getRemixShaderCompilationProgress(*total, *remaining);
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
   template<typename T> struct GuardApi;
   template<typename... Args> struct GuardApi<remixapi_ErrorCode(REMIXAPI_PTR*)(Args...)> {
     template<auto Function> static remixapi_ErrorCode REMIXAPI_CALL invoke(Args... args) noexcept {
@@ -2545,6 +2562,10 @@ namespace {
 
 extern "C"
 {
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_GetShaderCompilationProgress(uint32_t* total, uint32_t* remaining) {
+    return GuardApi<PFN_remixapi_GetShaderCompilationProgress>::invoke<getShaderCompilationProgress>(total, remaining);
+  }
+
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_UpdateLight(
     remixapi_LightHandle handle, const remixapi_LightInfo* info) {
     return GuardApi<PFN_remixapi_UpdateLight>::invoke<updateApiLight>(handle, info);

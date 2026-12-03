@@ -1758,6 +1758,13 @@ extern "C" {
     const remixapi_InitializeLibraryInfo* info,
     remixapi_Interface*                   out_result);
 
+  // Reports Remix pipeline compilation jobs submitted on the current device and those still queued or running.
+  // This query is available before the first scene submission.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_GetShaderCompilationProgress)(
+    uint32_t* out_total, uint32_t* out_remaining);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_GetShaderCompilationProgress(
+    uint32_t* out_total, uint32_t* out_remaining);
+
 #ifndef REMIX_WINAPI_NO_LIBRARY_LOADER
   REMIXAPI_INLINE remixapi_ErrorCode REMIXAPI_CALL remixapi_lib_loadRemixDllAndInitialize(
     const wchar_t*      remixD3D9DllPath,

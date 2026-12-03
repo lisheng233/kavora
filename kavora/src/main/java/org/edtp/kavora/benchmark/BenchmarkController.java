@@ -403,7 +403,7 @@ public class BenchmarkController {
 
     static boolean isWorldLoadScreenName(String screenSimpleName) {
         return screenSimpleName.contains("LevelLoading") || screenSimpleName.contains("DownloadingTerrain")
-                || screenSimpleName.equals("KavoraPreparationScreen");
+                || screenSimpleName.equals("KavoraShaderCompilationScreen");
     }
 
     private boolean isWorldLoadScreen(Minecraft client) {

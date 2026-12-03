@@ -325,14 +325,7 @@ namespace dxvk {
         workerLock = std::unique_lock<dxvk::mutex>(m_workerLock);
 
       // NV-DXVK start: do not compile same shader multiple times
-      if (m_workerItemsInFlight.count(item.hash()) == 0) {
-        if (item.isRemixShader) {
-          ++m_workerCompilingRemixShaders;
-        }
-
-        m_workerQueue.push(item);
-        m_workerItemsInFlight.insert(item.hash());
-      }
+      enqueueWorkerItem(item);
       // NV-DXVK end
     };
 
@@ -384,16 +377,29 @@ namespace dxvk {
 
     std::unique_lock<dxvk::mutex> workerLock(m_workerLock);
 
-    // Do not compile same shader multiple times
-    if (m_workerItemsInFlight.count(item.hash()) == 0) {
-      assert(item.isRemixShader);
-      ++m_workerCompilingRemixShaders;
-
-      m_workerQueue.push(item);
-      m_workerItemsInFlight.insert(item.hash());
-
+    if (enqueueWorkerItem(item)) {
       m_workerCond.notify_all();
     }
+  }
+  // NV-DXVK end
+
+  // NV-DXVK start: Track submitted Remix shader compilation jobs.
+  bool DxvkStateCache::enqueueWorkerItem(const WorkerItem& item) {
+    if (!m_workerItemsInFlight.insert(item.hash()).second) {
+      return false;
+    }
+    if (item.isRemixShader) {
+      ++m_workerSubmittedRemixShaders;
+      ++m_workerCompilingRemixShaders;
+    }
+    m_workerQueue.push(item);
+    return true;
+  }
+
+  void DxvkStateCache::getRemixShaderCompilationProgress(uint32_t& total, uint32_t& remaining) {
+    std::lock_guard<dxvk::mutex> lock(m_workerLock);
+    total = m_workerSubmittedRemixShaders;
+    remaining = remixShaderCompilationCount();
   }
   // NV-DXVK end
 
