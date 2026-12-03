@@ -59,22 +59,12 @@ NrcProgressState updateNrcOnHit(
 }
 
 #if ENABLE_NRC
-// Loads radiance integrated for a path prior to indirect integrate pass for an NRC update pass
-vec3 loadIntegratedRadiancePriorToIntegrateIndirect(
-  u16vec2 nrcPixelCoordinate,
+vec3 loadNrcTrainingSurfaceRadiance(
+  u16vec2 nrcTrainingCoordinate,
   u16vec2 compactedRadianceCoordinate,
-  PathState pathState,
-  GeometryFlags geometryFlags)
+  GeometryFlags geometryFlags,
+  float integrationSurfacePdf)
 {
-  // Reload integrated radiance up to this point for training paths as that is what NRC expects.
-  // NRC does not care about nor manage the path state radiance for query paths.
-  // In query paths, it is up to the path tracer to manage it, so we skip reloading it here and
-  // preserve default non-NRC behavior of the integrator
-  if (pathState.isNrcQuery)
-  {
-    return vec3(0.f);
-  }
-  // Direct lighting radiance
   vec3 directLightingRadiance;
   {
     vec3 diffuseRadiance;
@@ -95,10 +85,10 @@ vec3 loadIntegratedRadiancePriorToIntegrateIndirect(
   }
 
   const vec3 primarySurfaceRadiance = vec3(
-    RadianceCacheUpdateGBufferSurfaceRadianceRG[nrcPixelCoordinate],
-    RadianceCacheUpdateGBufferSurfaceRadianceB[nrcPixelCoordinate]);
+    RadianceCacheUpdateGBufferSurfaceRadianceRG[nrcTrainingCoordinate],
+    RadianceCacheUpdateGBufferSurfaceRadianceB[nrcTrainingCoordinate]);
 
-  return primarySurfaceRadiance + directLightingRadiance;
+  return primarySurfaceRadiance + directLightingRadiance * integrationSurfacePdf;
 }
 #endif
 
@@ -142,6 +132,15 @@ void initNrc(
   // and we don't pass all the data needed to do so from GBuffer pass, so disable duplicatively writing it again
   pathState.writeFinalPathInfo = isNrcUpdate || prevHitNrcProgressState != NrcProgressState::TerminateImmediately;
 
+  if (isNrcUpdate)
+  {
+    // Training starts at the selected surface. Remove the camera's selection weight from direct light and the first scatter.
+    const float integrationSurfacePdf = SharedIntegrationSurfacePdf[compactedRadianceCoordinate];
+    pathState.throughput *= float16_t(integrationSurfacePdf);
+    pathState.radiance += loadNrcTrainingSurfaceRadiance(
+      pathState.nrcPixelIndex, compactedRadianceCoordinate, geometryFlags, integrationSurfacePdf);
+  }
+
   if (cb.debugView == DEBUG_VIEW_NRC_UPDATE_IS_UNBIASED && isNrcUpdate)
   {
     storeInDebugView(nrcPixelCoordinate, NrcGetFlag(pathState.nrcPathState.packedData, nrcPathFlagIsUnbiased));
@@ -169,12 +168,6 @@ void initNrc(
     pathState.continuePath = false;
     return;
   }
-
-  pathState.radiance += loadIntegratedRadiancePriorToIntegrateIndirect(nrcPixelCoordinate, compactedRadianceCoordinate, pathState, geometryFlags);
-
-  // ToDo: obsolete comment?
-  // Note: Remix PT separates throughput prior to GBuffer hit and after, so thus NRC doesn't change it on a GBuffer hit for training paths.
-  // Therefore, default non-NRC behavior applies to it - we keep the one already initialized in the PathState
 
   NrcSetBrdfPdf(pathState.nrcPathState, firstSampledSolidAnglePdf);
   if (firstSampledLobeIsOpacityTransmission)

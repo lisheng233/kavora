@@ -226,6 +226,7 @@ void updateNrcOnPrimaryHit(
   PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction,
   vec3 viewVector,
   float pathSegmentHitDistance,
+  float initialThroughput,
   float rand01,
   RWTexture2D<uvec2> NrcPathData0,
   RWTexture2D<uvec4> NrcPathData1)
@@ -235,23 +236,21 @@ void updateNrcOnPrimaryHit(
 
   const uint bounce = 0; // ~ GBuffer hit bounce
 
-  // NRC disregards radiance for query paths and expects a path tracer to accumulate it.
-  // NRC backpropagates radiance for training paths so any radiance accumulated up to the GBuffer hit
-  // does not need to be registered with NRC since it can't backpropagate it to the eye.
-  // Therefore, we can simply pass empty values to NRC on a GBuffer hit
-  f16vec3 dummyThroughput = f16vec3(1);
+  // The SDK stores the camera weight only if it creates a query at this vertex.
+  // Training starts at the hit, with no incoming radiance.
+  f16vec3 throughput = f16vec3(initialThroughput);
   vec3 dummyRadiance = vec3(0);
 
   // Register a gbuffer surface hit
   // Note: NRC zeroes out radiance and throughput on updates for training paths
   NrcProgressState nrcProgressState = updateNrcOnHit(nrcPathPixelCoordinate, nrcPixelIndex, NrcIsUpdateMode(),
     surfacePosition, polymorphicSurfaceMaterialInteraction, viewVector, bounce,
-    pathSegmentHitDistance, true, cb.nrcArgs, dummyThroughput, dummyRadiance, nrcPathState);
+    pathSegmentHitDistance, true, cb.nrcArgs, throughput, dummyRadiance, nrcPathState);
 
   if (NrcIsQueryMode() && nrcProgressState == NrcProgressState::TerminateImmediately)
   {
     const NrcContext nrcContext = createNrcContext(nrcPixelIndex);
-    NrcWriteFinalPathInfo(nrcContext, nrcPathState, dummyThroughput, dummyRadiance);
+    NrcWriteFinalPathInfo(nrcContext, nrcPathState, throughput, dummyRadiance);
   }
 
   // Store NRC path state for subsequent path tracer passes to continue with
@@ -301,7 +300,7 @@ void registerNrcTrainingPathPrimaryHit(
     trainingPixelCoordinateInTrainingSpace, trainingPixelCoordinateInTrainingSpace,
     surfacePosition, polymorphicSurfaceMaterialInteraction, viewVector,
     // Note: NrcQueryPathData0 is unused for the Update path
-    primaryPathHitDistance, rand01, NrcQueryPathData0, NrcTrainingPathData1);
+    primaryPathHitDistance, 1.0f, rand01, NrcQueryPathData0, NrcTrainingPathData1);
 
   g_nrcMode = NrcMode::Disabled;
 }
@@ -320,15 +319,6 @@ void registerNrcTrainingPathPrimaryMiss(uvec2 trainingPixelCoordinateInTrainingS
 void invalidateNrcTrainingPath(uvec2 trainingPixelCoordinateInTrainingSpace)
 {
   registerNrcTrainingPathPrimaryMiss(trainingPixelCoordinateInTrainingSpace);
-}
-
-void invalidateNrcQueryData(uvec2 pixelCoordinate, uvec2 nrcPixelIndex)
-{
-  g_nrcMode = NrcMode::Query;
-
-  updateNrcOnPrimaryMiss(pixelCoordinate, nrcPixelIndex);
-
-  g_nrcMode = NrcMode::Disabled;
 }
 
 #endif

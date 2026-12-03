@@ -133,11 +133,15 @@ void updateGBufferHitCaches(
   {
     g_nrcMode = NrcMode::Query;
 
+    float queryThroughput = 1.0f;
+#ifdef GBUFFER_PSR
+    // The endpoint can create a query before the indirect integrator applies this camera weight.
+    queryThroughput = rcp(SharedIntegrationSurfacePdf[compactedCoordinate]);
+#endif
     const float rand01 = getNextSampleBlueNoise(randomState);
-
     Nrc::updateNrcOnPrimaryHit(queryPixelCoordinate, compactedCoordinate,
       surfaceInteraction.position, polymorphicSurfaceMaterialInteraction, -rayDirection,
-      primaryPathHitDistance, rand01, NrcQueryPathData0, NrcQueryPathData1);
+      primaryPathHitDistance, queryThroughput, rand01, NrcQueryPathData0, NrcQueryPathData1);
   }
 
   g_nrcMode = NrcMode::Disabled;

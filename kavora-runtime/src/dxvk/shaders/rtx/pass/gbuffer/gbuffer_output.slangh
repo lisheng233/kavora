@@ -175,13 +175,6 @@ void geometryResolverOutputMiss<
       SecondaryVirtualWorldShadingNormalPerceptualRoughnessDenoising,
       SecondaryAlbedo, SecondaryBaseReflectivity, SecondaryWorldPositionWorldTriangleNormal);
   }
-
-#if ENABLE_NRC
-  if (storesGBuffer)
-  {
-    Nrc::invalidateNrcQueryData(pixelCoordinate, compactedCoordinate);
-  }
-#endif
 }
 
 void geometryResolverOutputMissDynamic(
