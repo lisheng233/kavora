@@ -536,7 +536,8 @@ void geometryResolverOutputSurfaceDynamic(
     }
   }
 
-  vec4 pairedWaterGuide = vec4(0.0f);
+  bool hasBothWaterReceivers = false;
+  vec4 dominantWaterGuide = vec4(0.0f);
   if (waterOpticalPath)
   {
     const GBufferMemoryPolymorphicSurfaceMaterialInteraction rrMaterial =
@@ -552,19 +553,19 @@ void geometryResolverOutputSurfaceDynamic(
       const float reflectionWeight = asfloat(reflectionGuide.x & kOpticalWeightMagnitudeMask);
       if (asint(reflectionGuide.x) >= 0 && reflectionWeight > 0.0f && weight > 0.0f)
       {
-        const vec3 reflectionNormal = snorm2x16ToSphereDirection(reflectionGuide.z);
-        const float reflectionRoughness = unorm4x8ToFloat4x32(reflectionGuide.w).w;
-        pairedWaterGuide = rrCombineSurfaceGuides(vec4(reflectionNormal * reflectionWeight, reflectionRoughness),
-          vec4(normal, rrMaterial.perceptualRoughness), weight);
-        // Only prepare RR reads this tag. The SDK receives the decoded roughness.
-        pairedWaterGuide.w = -1.0f - pairedWaterGuide.w;
+        hasBothWaterReceivers = true;
+        dominantWaterGuide = vec4(snorm2x16ToSphereDirection(reflectionGuide.z), unorm4x8ToFloat4x32(reflectionGuide.w).w);
         endpointFraction = weight / (reflectionWeight + weight);
       }
     }
     const bool dominant = resolveWaterReflectionGuide(pixelCoordinate, waterTransmission,
       weight, projection.hardwareDepth(), optical,
       normal, rrMaterial.perceptualRoughness, vec3(rrMaterial.albedo) * tint, false);
-    if ((dominant || pairedWaterGuide.w < 0.0f) && cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
+    if (hasBothWaterReceivers && dominant)
+    {
+      dominantWaterGuide = vec4(normal, rrMaterial.perceptualRoughness);
+    }
+    if ((dominant || hasBothWaterReceivers) && cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
     {
       guidesWriteOpticalAlbedo(pixelCoordinate, rrMaterial, normal, tint, endpointFraction);
     }
@@ -623,8 +624,10 @@ void geometryResolverOutputSurfaceDynamic(
         useAlternateDisocclusionThreshold, isViewModel, waterOpticalPath);
     }
   }
-  if (pairedWaterGuide.w < 0.0f)
+  if (hasBothWaterReceivers)
   {
-    PrimaryWorldShadingNormalDLSSRR[pixelCoordinate] = pairedWaterGuide;
+    // Depth and motion identify one receiver. Its normal and roughness must follow the same choice.
+    // Prepare RR removes the paired-material tag before the SDK reads roughness.
+    PrimaryWorldShadingNormalDLSSRR[pixelCoordinate] = vec4(dominantWaterGuide.xyz, -1.0f - dominantWaterGuide.w);
   }
 }
