@@ -122,7 +122,7 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
   }
 
   // The primary-only NEE resolve cannot contribute to an indirect path selected on the secondary endpoint.
-  if (!cb.neeCacheArgs.enable || (geometryFlags.pairedOpticalDirect && !geometryFlags.primarySelectedIntegrationSurface))
+  if (!cb.neeCacheArgs.enable || !geometryFlags.primarySelectedIntegrationSurface)
   {
     PrimaryIndirectDiffuseLobeRadianceHitDistance[compactedCoordinate] = indirectDiffuseOutput;
     PrimaryIndirectSpecularLobeRadianceHitDistance[compactedCoordinate] = indirectSpecularOutput;
@@ -135,7 +135,7 @@ void main(uint2 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Group
   // Note: Re-derive the original primary ray direction.
   const Ray originalPrimaryRay = rayCreatePrimaryFromPixel(cb.camera, pixelCoordinate);
 
-  RAB_RandomSamplerState rtxdiRNG = RAB_InitRandomSampler(pixelCoordinate, cb.frameIdx, 7);
+  RAB_RandomSamplerState rtxdiRNG = RAB_InitRandomSampler(pixelCoordinate, cb.frameIdx, kFirstBounceNeeCacheSamplerIndex);
 
   // Deserialize the Ray
   GBufferMemoryMinimalRay gBufferMemoryMinimalRay;

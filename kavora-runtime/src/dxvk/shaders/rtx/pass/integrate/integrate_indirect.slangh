@@ -226,7 +226,6 @@ void integrate_indirect_pass(uvec2 threadIndex)
 
   IndirectPathTextures indirectPathTextures;
 
-  indirectPathTextures.PrimaryWorldPositionWorldTriangleNormal = PrimaryWorldPositionWorldTriangleNormal;
   indirectPathTextures.IndirectRadianceHitDistance = IndirectRadianceHitDistance;
   
   integrateIndirectPath(

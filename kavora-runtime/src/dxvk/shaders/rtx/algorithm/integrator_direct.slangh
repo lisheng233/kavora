@@ -376,8 +376,9 @@ void sampleAndStoreIndirectRayPathSample(
   uvec2 compactedCoordinate,
   Ray primaryRay,
   float integrationSurfacePdf,
-  MinimalRayInteraction primaryMinimalRayInteraction, 
+  MinimalRayInteraction primaryMinimalRayInteraction,
   MinimalSurfaceInteraction primarySurfaceInteraction,
+  uint packedGeometryTBN,
   PolymorphicSurfaceMaterialInteraction primaryPolymorphicSurfaceMaterialInteraction,
   inout GeometryFlags geometryFlags)
 {
@@ -441,8 +442,26 @@ void sampleAndStoreIndirectRayPathSample(
       primaryMinimalRayInteraction.viewDirection, sampledRay.direction, firstSampledSolidAnglePdf,
       diffuseProposalPdf, firstSampledLobeIsSpecular);
   }
-  
-  NeeCacheThreadTask[compactedCoordinate] = asuint(vec2(totalPdf, 0));
+
+  // Resolve the selected receiver's cell before its GBuffer storage is reused.
+#if NEE_CACHE_TOTAL_PROBE > 0x8000
+  #error "The first-bounce NEE cache cell must fit in 15 bits"
+#endif
+  const bool neeCacheEnabled = cb.neeCacheArgs.enable && cb.neeCacheArgs.enableOnFirstBounce;
+  uint neeCell = 0;
+  if (neeCacheEnabled && firstSampledSolidAnglePdf > 0.0f && any(throughput > 0.0f))
+  {
+    RAB_RandomSamplerState rng = RAB_InitRandomSampler(pixelCoordinate, cb.frameIdx, kFirstBounceNeeCacheSamplerIndex);
+    neeCell = uint(NEECache.pointToOffset(primarySurfaceInteraction.position, primarySurfaceInteraction.geometryNormal,
+      sampleUniformIntRng(rng)));
+  }
+
+  // First-bounce NEE samples only the primary opaque receiver. Secondary paths can still populate the cache.
+  const bool usesNeeCache = neeCacheEnabled && geometryFlags.primarySelectedIntegrationSurface &&
+    materialType == surfaceMaterialTypeOpaque;
+  const uint packedNeeData = uint(float16BitsToUint16(float16_t(totalPdf))) | (neeCell << 16) |
+    (usesNeeCache ? kFirstBounceNeeCacheMisBit : 0u);
+  NeeCacheThreadTask[compactedCoordinate] = uint2(packedNeeData, packedGeometryTBN);
 
   // Store the Geometry Flags with the new path information if it changed
   const bool firstSampledLobeUsesDiffuseSignal =

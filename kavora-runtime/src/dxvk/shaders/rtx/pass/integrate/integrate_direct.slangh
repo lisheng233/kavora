@@ -182,7 +182,7 @@ void integrate_direct_pass(uvec2 threadIndex)
     if (!companion)
     {
       sampleAndStoreIndirectRayPathSample(pixelCoordinate, compactedCoordinate, viewRay, selectionPdf,
-        rayHit, surface, material, endpoint);
+        rayHit, surface, packedTbn, material, endpoint);
     }
 #ifdef SHADOW_TERMINATOR_FIX_ALLOWED
     if (cb.shadowTerminatorArgs.enableOffset)

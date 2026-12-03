@@ -255,10 +255,14 @@ void integratePathVertex(
       int prefixTask = NEECacheUtils.convertIDToPrefixSumID(surfaceIndex, primitiveIndex, PrimitiveIDPrefixSum);
       cell.insertSlotTask(prefixTask, emissiveLight * pathState.calculateFullThroughput(), false);
 
-      lightSelectionPDF = cell.searchCandidate(surfaceIndex, primitiveIndex);
-      if (lightSelectionPDF > 0.0 && shouldSampleObject)
+      // Discover emitters even when this receiver had no competing first-bounce NEE sample.
+      if (pathState.bounceIteration > 1 || pathState.firstBounceUsesNeeCache)
       {
-        lightSelectionPDF /= NEECacheUtils.getSurfacePrimitiveCount(surfaceIndex, PrimitiveIDPrefixSum);
+        lightSelectionPDF = cell.searchCandidate(surfaceIndex, primitiveIndex);
+        if (lightSelectionPDF > 0.0 && shouldSampleObject)
+        {
+          lightSelectionPDF /= NEECacheUtils.getSurfacePrimitiveCount(surfaceIndex, PrimitiveIDPrefixSum);
+        }
       }
     }
 

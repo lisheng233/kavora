@@ -116,7 +116,6 @@ void main(inout PathState rayPayload : SV_RayPayload, in float2 barycentricCoord
 
   IndirectPathTextures indirectPathTextures;
 
-  indirectPathTextures.PrimaryWorldPositionWorldTriangleNormal = PrimaryWorldPositionWorldTriangleNormal;
   indirectPathTextures.IndirectRadianceHitDistance = IndirectRadianceHitDistance;
 
   integratePathVertex(indirectPathTextures, rayHitInfo, rayPayload);

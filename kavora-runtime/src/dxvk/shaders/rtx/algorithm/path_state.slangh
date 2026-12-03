@@ -43,6 +43,10 @@ static const uint kApproxRNGSamplesPerBounce = 16;
 // operations as well. Set similarly to the materialMaximum value just below the limit of 16 bit floats.
 static const float kThroughputClampedDivisionMaximum = 65000.0f;
 
+// Integrate NEE and the first BSDF segment must address the same cache cell.
+static const uint kFirstBounceNeeCacheSamplerIndex = 7;
+static const uint kFirstBounceNeeCacheMisBit = 1u << 31;
+
 #define NEE_CACHE_STATE_DISABLED 0
 #define NEE_CACHE_STATE_LAST_ENABLED 1
 #define NEE_CACHE_STATE_ENABLED 2
@@ -83,7 +87,8 @@ struct PathState : IBasePayloadState
                      //   continuePath(bool:1b)
                      //   unused(1b)
                      //   decalEncountered(bool:1b)
-                     //   unused(2b)
+                     //   firstBounceUsesNeeCache(bool:1b)
+                     //   unused(1b)
                      //   enableNeeCacheAfterFirstBounce(bool:1b)
                      //   unused(1b)
                      // [8-15]: rayMask
@@ -398,6 +403,12 @@ struct PathState : IBasePayloadState
       set { _packedBytes = packedFlagAssign(_packedBytes, 1u << 3, newValue); }
   }
 
+  property bool firstBounceUsesNeeCache
+  {
+      get { return packedFlagGet(_packedBytes, 1u << 4); }
+      set { _packedBytes = packedFlagAssign(_packedBytes, 1u << 4, newValue); }
+  }
+
   property bool enableNeeCacheAfterFirstBounce
   {
       get { return packedFlagGet(_packedBytes, 1u << 6); }
@@ -553,6 +564,5 @@ struct IndirectPathTextures
   // empty ctor works around this --- see https://github.com/NVIDIAGameWorks/dxvk-remix/pull/117 for details
   __init() {}
 
-  Texture2D<float4> PrimaryWorldPositionWorldTriangleNormal;
   RWTexture2D<float4> IndirectRadianceHitDistance;
 };

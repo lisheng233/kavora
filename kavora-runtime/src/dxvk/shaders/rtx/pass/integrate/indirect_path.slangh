@@ -77,7 +77,10 @@ void integrateIndirectPath(
   pathState.mediumState = mediumState;
   pathState.throughput = throughput;
   pathState.accumulatedHitDistance = gbufferSurfaceHitDistance;
-  pathState.solidAnglePdf = asfloat(NeeCacheThreadTask[compactedCoordinate].x);
+  const uint2 firstBounceNeeData = NeeCacheThreadTask[compactedCoordinate];
+  pathState.solidAnglePdf = uint16BitsToHalf(uint16_t(firstBounceNeeData.x));
+  pathState.neeCacheCellOffset = uint16_t((firstBounceNeeData.x & ~kFirstBounceNeeCacheMisBit) >> 16);
+  pathState.firstBounceUsesNeeCache = (firstBounceNeeData.x & kFirstBounceNeeCacheMisBit) != 0;
   pathState.coneSpreadAngle = calculateSpreadAngleFromSolidAnglePdf(pathState.coneSpreadAngle, firstSampledSolidAnglePdf);
   if (cb.enableRaytracedRenderTarget) {
     pathState.specularOnlyCameraPath = geometryFlags.firstSampledLobeIsSpecular || firstSampledLobeIsOpacityTransmission;
@@ -106,72 +109,59 @@ void integrateIndirectPath(
 
   pathState.continuePath &= any(pathState.throughput > 0.0f);
 
-  if (pathState.continuePath)
-  {
-    if (NEE_CACHE_ENABLE && cb.neeCacheArgs.enable)
-    {
-      RAB_RandomSamplerState rtxdiRNG = RAB_InitRandomSampler(pathState.pixelCoordinate, cb.frameIdx, pathState.bounceIteration);
-      uint jitter = sampleUniformIntRng(rtxdiRNG);
-      MinimalSurfaceInteraction gbuffer = minimalSurfaceInteractionReadFromGBuffer(compactedCoordinate, indirectPathTextures.PrimaryWorldPositionWorldTriangleNormal);
-      if(gbuffer.isValid)
-      {
-        pathState.neeCacheCellOffset = NEECache.pointToOffset(rayOrigin, gbuffer.geometryNormal, jitter);
-      }
-    }
-
 #ifdef OPAQUE_MATERIAL_USE_POM
-    // Set initial POM material and texcoords from textures.
-    if (pathState.continuePath && cb.pomEnableIndirectLighting && geometryFlags.pomOpaqueSurfaceEncountered)
+  // Read the selected receiver's material and texture coordinates.
+  if (pathState.continuePath && cb.pomEnableIndirectLighting && geometryFlags.pomOpaqueSurfaceEncountered)
+  {
+    uint selectedSurfaceIndex = uint(SharedSurfaceIndex[compactedCoordinate]);
+
+    if (cb.debugView == DEBUG_VIEW_HEIGHT_MAP && TRUE_OR_CHECK_WHEN_NRC_ENABLED(pathState.isNrcQuery))
     {
-      uint primarySurfaceIndex = uint(SharedSurfaceIndex[compactedCoordinate]);
-
-      if (cb.debugView == DEBUG_VIEW_HEIGHT_MAP && TRUE_OR_CHECK_WHEN_NRC_ENABLED(pathState.isNrcQuery))
+      if (selectedSurfaceIndex != SURFACE_INDEX_INVALID)
       {
-        if (primarySurfaceIndex != SURFACE_INDEX_INVALID)
+        const MemoryPolymorphicSurfaceMaterial memoryPolymorphicSurfaceMaterial = surfaceMaterials[surfaces[selectedSurfaceIndex].surfaceMaterialIndex];
+        if (memoryPolymorphicSurfaceMaterial.isOpaque())
         {
-          const MemoryPolymorphicSurfaceMaterial memoryPolymorphicSurfaceMaterial = surfaceMaterials[surfaces[primarySurfaceIndex].surfaceMaterialIndex];
-          if (memoryPolymorphicSurfaceMaterial.isOpaque())
-          {
-            OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial);
+          OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial);
 
-            if (opaqueSurfaceMaterial.heightTextureIndex == BINDING_INDEX_INVALID)
-            {
-              storeInDebugView(gbufferPixelCoordinate, float3(1.f, 1.f, 0.f));
-            }
-          }
-          else
+          if (opaqueSurfaceMaterial.heightTextureIndex == BINDING_INDEX_INVALID)
           {
-            storeInDebugView(gbufferPixelCoordinate, float3(1.f, 0.5f, 0.f));
+            storeInDebugView(gbufferPixelCoordinate, float3(1.f, 1.f, 0.f));
           }
         }
         else
         {
-          storeInDebugView(gbufferPixelCoordinate, float3(1.f, 0.f, 0.f));
+          storeInDebugView(gbufferPixelCoordinate, float3(1.f, 0.5f, 0.f));
         }
       }
-
-      if (primarySurfaceIndex != SURFACE_INDEX_INVALID)
+      else
       {
-        const MemoryPolymorphicSurfaceMaterial memoryPolymorphicSurfaceMaterial = surfaceMaterials[surfaces[primarySurfaceIndex].surfaceMaterialIndex];
-        if (memoryPolymorphicSurfaceMaterial.hasValidDisplacement())
-        {
-          OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial);
-
-          MinimalSurfaceInteraction minimalSurfaceInteraction = minimalSurfaceInteractionReadFromGBuffer(
-            compactedCoordinate, indirectPathTextures.PrimaryWorldPositionWorldTriangleNormal);
-
-          const float pomThroughput = opaqueSurfaceMaterialInteractionCalcHeightThroughput(
-            minimalSurfaceInteraction, pathState.direction, opaqueSurfaceMaterial, asfloat(SharedTextureCoord[compactedCoordinate])
-          );
-
-          accumulateThroughput(pathState, pomThroughput);
-          pathState.continuePath = any(pathState.throughput > 0.001h);
-          pathState.continueResolving = pathState.continuePath;
-        }
+        storeInDebugView(gbufferPixelCoordinate, float3(1.f, 0.f, 0.f));
       }
     }
-#endif
+
+    if (selectedSurfaceIndex != SURFACE_INDEX_INVALID)
+    {
+      const MemoryPolymorphicSurfaceMaterial memoryPolymorphicSurfaceMaterial = surfaceMaterials[surfaces[selectedSurfaceIndex].surfaceMaterialIndex];
+      if (memoryPolymorphicSurfaceMaterial.hasValidDisplacement())
+      {
+        OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial);
+
+        GBufferMemoryMinimalSurfaceInteraction packedSurface = {};
+        packedSurface.encodedWorldPositionWorldTriangleTBN = vec4(rayOrigin, asfloat(firstBounceNeeData.y));
+        const MinimalSurfaceInteraction minimalSurfaceInteraction = minimalSurfaceInteractionCreate(packedSurface);
+
+        const float pomThroughput = opaqueSurfaceMaterialInteractionCalcHeightThroughput(
+          minimalSurfaceInteraction, pathState.direction, opaqueSurfaceMaterial, asfloat(SharedTextureCoord[compactedCoordinate])
+        );
+
+        accumulateThroughput(pathState, pomThroughput);
+        pathState.continuePath = any(pathState.throughput > 0.001h);
+        pathState.continueResolving = pathState.continuePath;
+      }
+    }
   }
+#endif
   // Integrate Secondary Vertices
 
   if (cb.enableSecondaryBounces)
