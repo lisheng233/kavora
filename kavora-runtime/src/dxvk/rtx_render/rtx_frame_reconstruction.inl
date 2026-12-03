@@ -38,6 +38,7 @@
 #include "rtx_scene_manager.h"
 #include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
 #include "rtx/pass/raytrace_args.h"
+#include "rtx/pass/volumetrics/air_shadow.h"
 #include "rtx/utility/debug_view_indices.h"
 #include "../util/util_global_time.h"
 
@@ -62,6 +63,9 @@ namespace dxvk {
            << ",\"attenuationEncoding\":\"" << (args.enableRaytracedRenderTarget ? "RGB9E5" : "R11G11B10_UNORM") << '"'
            << ",\"enableSeparatedDenoisers\":" << args.enableSeparatedDenoisers
            << ",\"enableRtxdi\":" << args.enableRtxdi << ",\"enableReSTIRGI\":" << args.enableReSTIRGI
+           << ",\"sunLayer\":0,\"worldToKilometers\":" << args.volumeArgs.air.worldToKilometers
+           << ",\"projectionScale\":" << (args.volumeArgs.air.worldToKilometers > 0 ? AIR_SHADOW_PROJECTION_SCALE_KM / args.volumeArgs.air.worldToKilometers : 0.0f)
+           << ",\"directionToLight\":[" << args.volumeArgs.air.lights[0].directionToLight.x << ',' << args.volumeArgs.air.lights[0].directionToLight.y << ',' << args.volumeArgs.air.lights[0].directionToLight.z << ']'
            << ",\"screenSpacePixelSpreadHalfAngle\":" << args.screenSpacePixelSpreadHalfAngle
            << ",\"resolution\":[" << camera.resolution.x << ',' << camera.resolution.y << ']'
            << ",\"eye\":[" << camera.viewToWorld.m[3].x << ',' << camera.viewToWorld.m[3].y << ',' << camera.viewToWorld.m[3].z << ']'
@@ -143,6 +147,7 @@ namespace dxvk {
       ctx.m_common->metaPathtracerGbuffer().logPsrDispatchWidths(&ctx, rtOutput.m_compositeOutputExtent, rtOutput.m_raytraceArgs);
     }
     if (capture.capturesDebugImages()) {
+      captureOpticalCamera(ctx.m_device->getCurrentFrameId(), rtOutput.m_raytraceArgs);
       ctx.takeScreenshot("rtxImagePostUpscaling", rtOutput.m_finalOutput.resource(Resources::AccessType::Read).image);
       if (ctx.m_currentUpscaler == RtxContext::InternalUpscaler::DLSS_RR) {
         const bool compacted = rtOutput.m_raytraceArgs.sparseRenderingArgs.mode != SparseRenderingMode::Off;
@@ -162,7 +167,6 @@ namespace dxvk {
               ctx.takeScreenshot("waterEndpointPrevious", water->previous.endpoints.image);
               ctx.takeScreenshot("waterSurfaceId", water->surfaceId.image);
             }
-            captureOpticalCamera(frame, rtOutput.m_raytraceArgs);
           }
         }
         const auto& motion = optical ? rtOutput.m_rayReconstructionPrimaryMotion : rtOutput.m_primaryScreenSpaceMotionVector;

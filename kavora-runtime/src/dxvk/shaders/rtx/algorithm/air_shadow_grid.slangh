@@ -15,7 +15,7 @@ struct AirShadowGrid
   {
     light = args.lights[index].directionToLight;
     orthonormalBasis(light, u, v);
-    scale = 0.064f / args.worldToKilometers;
+    scale = AIR_SHADOW_PROJECTION_SCALE_KM / args.worldToKilometers;
   }
 
   float2 pixel(float3 offset)

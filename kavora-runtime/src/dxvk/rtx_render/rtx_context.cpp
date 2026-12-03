@@ -112,7 +112,7 @@ namespace dxvk {
   bool g_allowSrgbConversionForOutput = true;
   bool g_forceKeepObjectPickingImage = false;
 
-  void RtxContext::takeScreenshot(std::string imageName, Rc<DxvkImage> image) {
+  void RtxContext::takeScreenshot(std::string imageName, Rc<DxvkImage> image, uint32_t layer) {
     // Debug captures enumerate optional AOVs too; disabled features own no image.
     if (image == nullptr) {
       return;
@@ -129,7 +129,7 @@ namespace dxvk {
     }
 
     auto& exporter = getCommonObjects()->metaExporter();
-    exporter.dumpImageToFile(this, path, str::format(imageName, "_frame", m_device->getCurrentFrameId(), "_", tm.tm_mday, tm.tm_mon, tm.tm_year, "-", tm.tm_hour, tm.tm_min, tm.tm_sec, ".dds"), image);
+    exporter.dumpImageToFile(this, path, str::format(imageName, "_frame", m_device->getCurrentFrameId(), "_", tm.tm_mday, tm.tm_mon, tm.tm_year, "-", tm.tm_hour, tm.tm_min, tm.tm_sec, ".dds"), image, layer);
   }
 
   void RtxContext::blitImageHelper(Rc<DxvkContext> ctx, const Rc<DxvkImage>& srcImage, const Rc<DxvkImage>& dstImage, VkFilter filter) {

@@ -98,7 +98,7 @@ namespace dxvk {
     return m_exporterThread;
   }
 
-  void AssetExporter::exportImage(Rc<DxvkContext> ctx, const std::string& filename, Rc<DxvkImage> image, bool thumbnail/* = false*/) {
+  void AssetExporter::exportImage(Rc<DxvkContext> ctx, const std::string& filename, Rc<DxvkImage> image, bool thumbnail, uint32_t layer) {
     ScopedCpuProfileZone();
     // NOTE: Should use a mutex here...
     {
@@ -148,8 +148,8 @@ namespace dxvk {
       assert(!gli::is_compressed(outFormat));
     }
 
-    // NOTE: Only supporting non-array Textures for now.
-    assert(dstDesc.numLayers == 1);
+    assert(layer < srcDesc.numLayers);
+    dstDesc.numLayers = 1;
 
     const uint32_t numMipLevels = dstDesc.mipLevels;
 
@@ -158,7 +158,7 @@ namespace dxvk {
 
     // Push a copy operation to the GPU; get that GPU data in CPU addressable space
     for (uint32_t level = 0; level < numMipLevels; ++level) {
-      const VkImageSubresourceLayers srcSubresourceLayers = { imageFormatInfo(srcDesc.format)->aspectMask, level, 0, 1 };
+      const VkImageSubresourceLayers srcSubresourceLayers = { imageFormatInfo(srcDesc.format)->aspectMask, level, layer, 1 };
       const VkImageSubresourceLayers dstSubresourceLayers = { imageFormatInfo(dstDesc.format)->aspectMask, 0,     0, 1 };
 
       const VkExtent3D srcExtent = srcDesc.extent;

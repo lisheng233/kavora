@@ -192,7 +192,7 @@ namespace dxvk {
 
     void reportCpuSimdSupport();
 
-    void takeScreenshot(std::string imageName, Rc<DxvkImage> image);
+    void takeScreenshot(std::string imageName, Rc<DxvkImage> image, uint32_t layer = 0);
 
     void checkOpacityMicromapSupport();
     void checkShaderExecutionReorderingSupport();

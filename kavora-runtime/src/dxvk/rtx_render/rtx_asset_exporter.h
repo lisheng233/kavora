@@ -46,9 +46,9 @@ namespace dxvk {
 
     void waitForAllExportsToComplete(const float numSecsToWait = 10);
 
-    void dumpImageToFile(Rc<DxvkContext> ctx, const std::string& dir, const std::string& filename, Rc<DxvkImage> image) {
+    void dumpImageToFile(Rc<DxvkContext> ctx, const std::string& dir, const std::string& filename, Rc<DxvkImage> image, uint32_t layer = 0) {
       env::createDirectory(dir);
-      exportImage(ctx, str::format(dir, filename), image);
+      exportImage(ctx, str::format(dir, filename), image, false, layer);
     }
 
     void copyBufferFromGPU(Rc<DxvkContext> ctx, const DxvkBufferSlice& buffer, BufferCallback bufferCallback) {
@@ -73,7 +73,7 @@ namespace dxvk {
     using ThreadPool = WorkerThreadPool<kMaxConcurrentExports, false, false, false>;
     std::unique_ptr<ThreadPool> m_exporterThread;
 
-    void exportImage(Rc<DxvkContext> ctx, const std::string& filename, Rc<DxvkImage> image, bool thumbnail = false);
+    void exportImage(Rc<DxvkContext> ctx, const std::string& filename, Rc<DxvkImage> image, bool thumbnail = false, uint32_t layer = 0);
 
     void exportBuffer(Rc<DxvkContext> ctx, const DxvkBufferSlice& buffer, BufferCallback bufferCallback);
 
