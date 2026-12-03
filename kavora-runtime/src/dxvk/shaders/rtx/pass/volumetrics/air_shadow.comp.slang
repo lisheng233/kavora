@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "rtx/pass/common_bindings.slangh"
 #include "rtx/concept/ray/ray.slangh"
-#include "rtx/algorithm/ordered_intersection.slangh"
+#include "rtx/algorithm/visibility.slangh"
 #include "rtx/algorithm/air_shadow_grid.slangh"
 import "rtx/algorithm/air_medium.slang";
 
@@ -27,7 +27,10 @@ float2 directionalShadowDepths(Ray ray, float lightEnd)
     {
       materialDepth = max(materialDepth, lightEnd - hit.hitDistance);
     }
-    else if (!isOrderedCandidateClipped(ray, hit, shouldTestAlphaCoverage()))
+    // Terrain cutouts use the material alpha test without the primary-ray
+    // alpha-coverage flag. The map and the fog connection need the same holes.
+    else if ((surface.isFullyOpaque && !surface.isClipPlaneEnabled && surface.voxelCoverageLevel == 0) ||
+      all(handleVisibilityVertex<visibilityModeDisableCulling | visibilityModeLeanOpaqueHits>(ray, hit, false) == 0.0f))
     {
       query.CommitNonOpaqueTriangleHit();
     }
