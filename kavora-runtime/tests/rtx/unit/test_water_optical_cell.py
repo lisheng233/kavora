@@ -73,6 +73,15 @@ def check_planes(device, shader):
 def check(device):
     shader = device.load_module(str(HERE / "water_optical_cell.comp.slang"))
     check_planes(device, shader)
+    # A visible leaf can cover just one tap. Background taps must not vote on
+    # its optical owner. Empty coverage, a zero-weight tap or a tie cannot win.
+    coverage = [
+        ([.8, .6, 1, 1], True), ([.8, .6, 1, 14], False),
+        ([.5, .5, 15, 3], False), ([.5, .5, 15, 7], True),
+        ([0, 0, 8, 8], False), ([.2, .4, 0, 15], False),
+    ]
+    observed = dispatch_raw(device, shader, "coverage", [row for row, _ in coverage])[:, 0, 0]
+    np.testing.assert_array_equal(observed, [expected for _, expected in coverage])
     grid = [(0, 0), (1, 0), (0, 1), (1, 1)]
     # The two folded solutions intersect the same target with different screen histories.
     mappings = [

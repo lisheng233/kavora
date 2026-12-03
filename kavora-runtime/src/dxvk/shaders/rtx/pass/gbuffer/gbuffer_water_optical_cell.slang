@@ -13,6 +13,21 @@ public struct WaterNormalPatch
   }
 };
 
+[ForceInline]
+public float4 waterCellWeights(float2 f)
+{
+  return float4((1.0f - f.x) * (1.0f - f.y), f.x * (1.0f - f.y), (1.0f - f.x) * f.y, f.x * f.y);
+}
+
+// The same visible receiver may occupy only a fraction of the reconstruction filter
+// at a foliage edge. Compare optical ownership on that receiver's covered portion.
+[ForceInline]
+public bool waterReceiverOwnsFootprint(float2 f, bool4 visible, bool4 dominant)
+{
+  const float4 covered = waterCellWeights(f) * float4(visible);
+  return dot(covered, float4(dominant)) > 0.5f * dot(covered, float4(1.0f));
+}
+
 public struct WaterCellRoots
 {
   public float2 first, second;

@@ -14,13 +14,28 @@ enum class WaterOpticalHistory : uint
   NotTraced = 0, Accepted = 1, PreviousLobeMismatch = 2, MaterialChanged = 3,
   MultipleBounces = 4, CurrentInterface = 5, NoPreviousFrame = 6, OutgoingDirection = 7,
   PreviousProjection = 8, PreviousInterface = 9, PreviousDirection = 10, NoConvergence = 11,
-  SingularJacobian = 12, EndpointCoverage = 13, EndpointDepth = 14, InvalidMotion = 15
+  SingularJacobian = 12, EndpointCoverage = 13, EndpointDepth = 14, InvalidMotion = 15,
+  VisibleReceiverFootprint = 16
 };
 
+bool waterOpticalHistoryVisible(WaterOpticalHistory history)
+{
+  return history == WaterOpticalHistory::Accepted || history == WaterOpticalHistory::VisibleReceiverFootprint;
+}
+
 // A positive weight represents a surface and a negative weight represents the sky.
-// The low two bits of x and the unused top two bits of hardware depth y carry the winner's history code.
-static const uint kOpticalWeightMagnitudeMask = 0x7ffffffcu;
+// Three low weight bits and the unused two high bits of hardware depth carry the history.
+static const uint kOpticalWeightMagnitudeMask = 0x7ffffff8u;
 static const uint kOpticalDepthMask = 0x3fffffffu;
+uint2 packOpticalGuideHistory(WaterOpticalHistory value)
+{
+  const uint history = uint(value);
+  return uint2((history & 3u) | ((history & 16u) >> 2), ((history >> 2) & 3u) << 30);
+}
+WaterOpticalHistory unpackOpticalGuideHistory(uint2 guide)
+{
+  return WaterOpticalHistory((guide.x & 3u) | ((guide.x & 4u) << 2) | ((guide.y >> 30) << 2));
+}
 static const uint kOpticalSkyTransmission = 1u;
 // A finite transmission uses the primary GBuffer. Its capture has x = 0, the history code
 // tagged in y, and the competing reflection and transmission weights in zw.

@@ -32,11 +32,12 @@ struct WaterOpticalEndpoint
   float3 currentTarget;
   float3 previousTarget;
   uint key;
+  float3 receiverNormal;
 };
 
 bool waterOpticalEndpointMatched(WaterOpticalHistory history)
 {
-  return history == WaterOpticalHistory::Accepted || history == WaterOpticalHistory::PreviousLobeMismatch;
+  return waterOpticalHistoryVisible(history) || history == WaterOpticalHistory::PreviousLobeMismatch;
 }
 
 struct WaterOpticalMotion
@@ -64,9 +65,8 @@ uint waterSurfaceEndpointKey(Surface surface)
 bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, float weight, float depth,
   WaterOpticalMotion optical, float3 normal, float roughness, float3 albedo, bool sky)
 {
-  // Use the same precision for both lobes. Two discarded mantissa bits bound
-  // a tie to four adjacent binary32 weights.
-  const uint weightRank = (asuint(weight) + 2u) & kOpticalWeightMagnitudeMask;
+  // Compare both lobes at the precision retained in the winner record.
+  const uint weightRank = (asuint(weight) + 4u) & kOpticalWeightMagnitudeMask;
   if (transmission)
   {
     const uint2 endpoints = WaterEndpointCurrent[pixel];
@@ -89,9 +89,9 @@ bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, float weight, f
     WaterEndpointCurrent[pixel] = uint2(optical.endpoint | kWaterGuideDominantBit, 0u);
   }
 
-  const uint history = uint(optical.history);
-  const uint weightWord = weightRank | (sky ? 0x80000000u : 0u) | (history & 3u);
-  const uint depthWord = asuint(depth) | ((history >> 2) << 30);
+  const uint2 history = packOpticalGuideHistory(optical.history);
+  const uint weightWord = weightRank | (sky ? 0x80000000u : 0u) | history.x;
+  const uint depthWord = asuint(depth) | history.y;
   const uint normalWord = sky ? (transmission ? kOpticalSkyTransmission : 0u) : sphereDirectionToSnorm2x16(normal);
   RrReflectionGuide[pixel] = uint4(weightWord, depthWord, normalWord, float4x32ToUnorm4x8(float4(albedo, roughness)));
   return true;
@@ -201,7 +201,7 @@ struct WaterPreviousPath
 
   WaterOpticalHistory validate(uint4 records, float2 f, float targetDistance)
   {
-    const float4 weights = float4((1.0f - f.x) * (1.0f - f.y), f.x * (1.0f - f.y), (1.0f - f.x) * f.y, f.x * f.y);
+    const float4 weights = waterCellWeights(f);
     const float4 matched = weights * float4(((records & kWaterEndpointBit) != 0) & ((records >> kWaterEndpointDepthBits) == key));
     const float coverage = dot(matched, float4(1));
     if (coverage <= 0.5f)
@@ -216,6 +216,76 @@ struct WaterPreviousPath
     }
     return dot(matched, float4((records & kWaterGuideDominantBit) != 0)) > 0.5f
       ? WaterOpticalHistory::Accepted : WaterOpticalHistory::PreviousLobeMismatch;
+  }
+
+  // Project the four *previous* reflected rays onto the receiver's geometric plane.
+  // Their intersections define the optical image of this pixel cell. Visibility is
+  // tested on each recorded ray at its own plane distance, including across silhouettes.
+  bool receiverFootprint(uint4 records, WaterNormalPatch patch, float2 f, float3 viewRay,
+    float3 rayDx, float3 rayDy, float3 receiverNormal, out float2 uv, out bool previousReceiverVisible)
+  {
+    uv = 0;
+    previousReceiverVisible = false;
+    const bool4 same = ((records >> kWaterEndpointDepthBits) == key) & ((records & kWaterEndpointBit) != 0);
+    if (!any(same))
+      return false;
+
+    const float3 first = viewRay - rayDx * f.x - rayDy * f.y;
+    const float3 axis = abs(receiverNormal);
+    const float4 depths = asfloat((records & (kWaterEndpointDepthMask & ~kWaterEndpointFlags)) << (31 - kWaterEndpointDepthBits));
+    const float4 upper = asfloat(((records & (kWaterEndpointDepthMask & ~kWaterEndpointFlags)) + 4u) << (31 - kWaterEndpointDepthBits));
+    float2 residual[4];
+    bool4 visible, nearer, farther;
+    [unroll]
+    for (uint i = 0; i < 4; ++i)
+    {
+      const float3 v = first + float(i & 1u) * rayDx + float(i >> 1u) * rayDy;
+      const float up = waterOpticalElevation(v);
+      const float3 n = i < 2u ? (i == 0u ? patch.n00 : patch.n10) : (i == 2u ? patch.n01 : patch.n11);
+      if (up * planeDelta <= 0.0f || dot(v, n) >= 0.0f)
+        return false;
+      const float3 origin = v * (planeDelta / up);
+      const float3 direction = reflect(normalize(v), n);
+      const float3 toReceiver = targetFromEye - origin;
+      const float cosine = dot(receiverNormal, direction);
+      if (abs(cosine) < kRayDifferentialMinCosine)
+        return false;
+      const float distance = dot(receiverNormal, toReceiver) / cosine;
+      if (!(distance > 0.0f))
+        return false;
+      const float3 offset = direction * distance - toReceiver;
+      residual[i] = axis.x > max(axis.y, axis.z) ? offset.yz : (axis.y > axis.z ? offset.xz : offset.xy);
+      // The endpoint stores a truncated float. Test its depth interval against the
+      // plane with the angular error of the packed ray and the secondary origin.
+      const float error = 0.0003f * distance + 4.76837158e-7f * (length(origin) + distance);
+      const bool finiteHit = (records[i] >> kWaterEndpointDepthBits) > kWaterCloudEndpoint;
+      nearer[i] = finiteHit && (distance - upper[i]) * abs(cosine) > error;
+      farther[i] = !finiteHit || (depths[i] - distance) * abs(cosine) > error;
+      visible[i] = same[i] && !nearer[i] && !farther[i];
+    }
+    const bool4 dominant = (records & kWaterGuideDominantBit) != 0u;
+    previousReceiverVisible = waterReceiverOwnsFootprint(f, visible, dominant);
+    // Around cutout foliage the prior point samples can straddle the receiver
+    // without landing on this face. An unresolved silhouette is not evidence
+    // of disocclusion when the depth interval spans the target and the same
+    // reflected instance still owns part of the previous filter.
+    if (any(nearer & dominant) && any(farther & dominant) && waterReceiverOwnsFootprint(f, same, dominant))
+      previousReceiverVisible = true;
+    if (!any(visible))
+      return false;
+    WaterCellRoots roots = inverseWaterBilinear(residual[0], residual[1], residual[2], residual[3]);
+    roots.orderFrom(f);
+    [loop]
+    for (uint i = 0; i < roots.count; ++i)
+    {
+      const float2 p = i == 0 ? roots.first : roots.second;
+      if (waterReceiverOwnsFootprint(p, visible, dominant))
+      {
+        uv = p;
+        return true;
+      }
+    }
+    return false;
   }
 };
 
@@ -257,13 +327,19 @@ WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing,
     return WaterOpticalHistory::NoPreviousFrame;
   }
   const float tolerance = max(0.5f * view.spreadAngle, 0.0002f);
-  const float3 predicted = waterOpticalRay(view.direction, snorm2x16ToSphereDirection(water.x), transmission, eta);
+  const float3 interfaceNormal = snorm2x16ToSphereDirection(water.x);
+  const float3 predicted = waterOpticalRay(view.direction, interfaceNormal, transmission, eta);
   if (!waterOpticalDirectionMatches(predicted, currentOutgoing))
   {
     return WaterOpticalHistory::OutgoingDirection;
   }
   const float3 eye = cameraGetPreviousWorldPosition(cb.camera);
-  const float4 clip = mul(cb.camera.prevWorldToProjectionJittered, float4(current - eye, 0.0f));
+  const bool finiteReflection = !transmission && endpoint.key > kWaterCloudEndpoint;
+  const bool hasReceiverPlane = finiteReflection && any(endpoint.receiverNormal != 0.0f);
+  // Unfold the receiver through the current tangent plane. For a planar mirror
+  // this projects its exact virtual position even under camera translation.
+  const float3 virtualOffset = hasReceiverPlane ? reflect(endpoint.previousTarget - current, interfaceNormal) : float3(0);
+  const float4 clip = mul(cb.camera.prevWorldToProjectionJittered, float4((current - eye) + virtualOffset, 0.0f));
   if (clip.w <= 0.0f)
   {
     return WaterOpticalHistory::PreviousProjection;
@@ -274,11 +350,12 @@ WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing,
   const float3 rayDx = previousWaterViewRay(float4(ndcPerPixel.x, 0, 0, 0));
   const float3 rayDy = previousWaterViewRay(float4(0, ndcPerPixel.y, 0, 0));
   float3 viewRay = previousWaterViewRay(float4(clip.xy / clip.w, 1, 1));
+  const float3 projectedRay = viewRay;
   const WaterPreviousPath path = { distant ? endpoint.previousTarget : endpoint.previousTarget - eye,
     height - waterOpticalElevation(eye), eta, view.spreadAngle, length(current - eye), endpoint.key, transmission };
   WaterPreviousRay previous;
   WaterOpticalHistory history;
-  const bool finiteReflection = !transmission && endpoint.key > kWaterCloudEndpoint;
+  bool previousReceiverVisible = false;
   float2 fallbackCenter = float2(-1.0f, 0.0f);
   [loop]
   for (uint i = 0; ; ++i)
@@ -290,6 +367,20 @@ WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing,
     {
       history = WaterOpticalHistory::PreviousInterface;
       break;
+    }
+    // Use the finite receiver footprint at the reprojected interface first. It
+    // describes the previous visible area even when subpixel jitter samples a
+    // different depth or the point-sampled normal inverse has several distant roots.
+    if (i == 0 && hasReceiverPlane)
+    {
+      float2 receiverUV;
+      if (path.receiverFootprint(path.endpoints(corner), patch, f, viewRay, rayDx, rayDy, endpoint.receiverNormal,
+          receiverUV, previousReceiverVisible))
+      {
+        previous.incident = viewRay + rayDx * (receiverUV.x - f.x) + rayDy * (receiverUV.y - f.y);
+        history = WaterOpticalHistory::Accepted;
+        break;
+      }
     }
     const float3 n = patch.sample(f);
     const float inverseNormalLength = rsqrt(dot(n, n));
@@ -378,7 +469,15 @@ WaterOpticalHistory solveWaterOpticalMotion(uint2 pixel, float3 currentOutgoing,
     center -= step;
     viewRay -= rayDx * step.x + rayDy * step.y;
   }
-  if (!waterOpticalEndpointMatched(history))
+  // A subpixel silhouette or a folded normal map need not have a unique
+  // point inverse. If the previous filter still saw the same receiver plane
+  // through reflection, its tangent-plane reprojection remains a valid guide.
+  if (!waterOpticalHistoryVisible(history) && previousReceiverVisible)
+  {
+    previous.incident = projectedRay;
+    history = WaterOpticalHistory::VisibleReceiverFootprint;
+  }
+  else if (!waterOpticalEndpointMatched(history))
   {
     if (fallbackCenter.x < 0.0f)
       return history;

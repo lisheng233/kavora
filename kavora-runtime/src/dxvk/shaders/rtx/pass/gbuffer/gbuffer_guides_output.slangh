@@ -68,17 +68,32 @@ vec3 guideAdjustBaseReflectivity(vec3 baseReflectivity, float opacity)
 
 // Derives specular albedo the way demodulate does and scales it as prepare_ray_reconstruction does.
 vec3 guideSpecularAlbedo(
-  uvec2 pixelCoordinate, vec3 baseReflectivity, float perceptualRoughness, vec3 worldShadingNormal,
-  vec4 accumulatedRotation, bool directionAltered)
+  uvec2 pixelCoordinate, vec3 baseReflectivity, float perceptualRoughness, vec3 virtualShadingNormal)
 {
-  const vec3 virtualShadingNormal = rrVirtualNormal(worldShadingNormal, accumulatedRotation,
-    directionAltered && cb.enableCalculateVirtualShadingNormals);
   const vec3 cameraDirection = cameraPixelCoordinateToDirection(cb.camera, ivec2(pixelCoordinate)).worldDirection;
   const vec3 specularAlbedo = evalSpecularAlbedoGGXSchlick(
     baseReflectivity, calcRoughness(perceptualRoughness), dot(virtualShadingNormal, -cameraDirection));
   return guideMathScaleSpecularAlbedo(specularAlbedo, perceptualRoughness,
     cb.sparseRenderingArgs.guideRoughnessDemodulationMultiplier,
     cb.sparseRenderingArgs.guideRoughnessDemodulationOffset);
+}
+
+vec3 guideSpecularAlbedo(
+  uvec2 pixelCoordinate, vec3 baseReflectivity, float perceptualRoughness, vec3 worldShadingNormal,
+  vec4 accumulatedRotation, bool directionAltered)
+{
+  const vec3 virtualShadingNormal = rrVirtualNormal(worldShadingNormal, accumulatedRotation,
+    directionAltered && cb.enableCalculateVirtualShadingNormals);
+  return guideSpecularAlbedo(pixelCoordinate, baseReflectivity, perceptualRoughness, virtualShadingNormal);
+}
+
+void guidesWriteOpticalAlbedo(uvec2 pixelCoordinate, GBufferMemoryPolymorphicSurfaceMaterialInteraction materialMemory,
+  vec3 virtualNormal, vec3 tint)
+{
+  const vec3 baseReflectivity = guideAdjustBaseReflectivity(vec3(materialMemory.baseReflectivity), guideOpacity(materialMemory));
+  const vec3 specularAlbedo = guideSpecularAlbedo(pixelCoordinate, baseReflectivity, materialMemory.perceptualRoughness, virtualNormal);
+  PrimaryAlbedoDLSSRR[pixelCoordinate] = vec4(vec3(materialMemory.albedo) * tint, 1.0f);
+  PrimarySpecularAlbedoDLSSRR[pixelCoordinate] = vec4(specularAlbedo * tint, 0.0f);
 }
 
 // Adds a surface that a PSR pass resolved into the albedo guides.

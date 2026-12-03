@@ -300,7 +300,7 @@ void geometryPSRResolverVertex(
     if (waterPath)
     {
       WaterOpticalMotion optical;
-      WaterOpticalEndpoint endpoint = { ray.direction, ray.direction, kWaterSkyEndpoint };
+      WaterOpticalEndpoint endpoint = { ray.direction, ray.direction, kWaterSkyEndpoint, float3(0) };
       float depth = cb.clearColorDepth;
       if (segment.cloudMoments.y >= 0.5f)
       {
@@ -309,7 +309,7 @@ void geometryPSRResolverVertex(
         const float distance = moments.x / moments.y * cloudMaxViewDistance(clouds);
         const float3 wind = lerp(clouds.previousWindDelta, clouds.previousHighWindDelta, saturate(moments.z / moments.y));
         const float3 position = ray.origin + ray.direction * distance;
-        endpoint = { position, position + wind, kWaterCloudEndpoint };
+        endpoint = { position, position + wind, kWaterCloudEndpoint, float3(0) };
         depth = projectVirtualHit(cb.camera, false, pixel,
           geometryPSRResolverState.apparentHitDistance + distance * geometryPSRResolverState.refractionScale, wind).hardwareDepth();
       }
@@ -322,17 +322,17 @@ void geometryPSRResolverVertex(
         const float2 uv = cloudSkyUv(clouds, ray.direction);
         sky = rrStableSkyAlbedo(CloudSkySampler.SampleLevel(float3(uv, kCloudSkyIrradianceLayer), 0).rgb);
       }
-      const float guideThroughput = calcBt709Luminance(lerp(float3(geometryPSRResolverState.attenuation),
-        incomingThroughput, saturate(segment.cloudMoments.y)));
+      const float3 guideThroughput = lerp(float3(geometryPSRResolverState.attenuation),
+        incomingThroughput, saturate(segment.cloudMoments.y));
       const bool dominant = resolveWaterReflectionGuide(pixel, geometryPSRResolverState.isTransmissionPSR,
-        guideThroughput, depth, optical, float3(0), 0.0f, sky, true);
+        calcBt709Luminance(guideThroughput), depth, optical, float3(0), 0.0f, sky * rrPathTint(guideThroughput), true);
       if (geometryPSRResolverState.primarySurface)
       {
         if (optical.matched())
         {
           PrimaryScreenSpaceMotionVector[pixel] = optical.motion;
         }
-        if (dominant && optical.history != WaterOpticalHistory::Accepted)
+        if (dominant && !waterOpticalHistoryVisible(optical.history))
         {
           PrimaryDisocclusionThresholdMix[pixel] = cb.setLogValueForDisocclusionMaskForDLSSRR ? 9.21034037f : 10000.0f;
         }
@@ -477,7 +477,7 @@ void geometryPSRResolverVertex(
     {
       optical.history = solveWaterOpticalMotion(geometryPSRResolverState.pixelCoordinate, ray.direction,
         WaterOpticalEndpoint(surfaceInteraction.position, surfaceInteraction.position + surfaceInteraction.motion,
-          waterSurfaceEndpointKey(surface)), geometryPSRResolverState.isTransmissionPSR,
+          waterSurfaceEndpointKey(surface), surface.isStatic ? surfaceInteraction.triangleNormal : float3(0)), geometryPSRResolverState.isTransmissionPSR,
         geometryPSRResolverState.refractionScale, geometryPSRResolverState.isFirstBounce(), surface.hasMaterialChanged,
         optical.motion, optical.endpoint);
     }

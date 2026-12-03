@@ -246,16 +246,33 @@ void writeDebugViewOutputs(uint2 pixelCoordinate)
   }
 }
 
-void preprocessInputsForRR(uint2 pixelCoordinate)
+void preprocessInputsForRR(uint2 pixelCoordinate, uint4 opticalGuide)
 {
   const GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(pixelCoordinate, SharedFlags);
+  const bool hasSecondary = geometryFlags.hasSecondarySurface();
+  const bool finiteReflection = (opticalGuide.x & kOpticalWeightMagnitudeMask) != 0;
+  const bool finiteTransmission = (opticalGuide.y & kOpticalFiniteTransmission) == kOpticalFiniteTransmission;
+
+  if (finiteReflection && hasSecondary)
+  {
+    const vec3 attenuation = unpackSceneAttenuation(SecondaryAttenuation[pixelCoordinate], cb.enableRaytracedRenderTarget);
+    const float roughness = SecondaryVirtualWorldNormalPerceptualRoughness[pixelCoordinate].w;
+    PrimarySpecularAlbedo[pixelCoordinate] = vec4(
+      SecondarySpecularAlbedo[pixelCoordinate].rgb * getRoughnessFactor(roughness) * rrPathTint(attenuation), 0.0f);
+    return;
+  }
 
   const vec3 primaryAttenuation = unpackSceneAttenuation(PrimaryAttenuation[pixelCoordinate], cb.enableRaytracedRenderTarget);
   const float primaryRoughness = PrimaryVirtualWorldNormalPerceptualRoughness[pixelCoordinate].w;
-  vec3 specularGuide = PrimarySpecularAlbedo[pixelCoordinate].rgb *
-    getRoughnessFactor(primaryRoughness) * rrPathTint(primaryAttenuation);
+  const vec3 primaryTint = rrPathTint(primaryAttenuation);
+  vec3 specularGuide = PrimarySpecularAlbedo[pixelCoordinate].rgb * getRoughnessFactor(primaryRoughness) * primaryTint;
 
-  if (geometryFlags.hasSecondarySurface())
+  if (finiteTransmission)
+  {
+    const vec4 diffuseGuide = PrimaryAlbedo[pixelCoordinate];
+    PrimaryAlbedo[pixelCoordinate] = vec4(diffuseGuide.rgb * primaryTint, diffuseGuide.a);
+  }
+  else if (!finiteReflection && hasSecondary)
   {
     const float secondaryRoughness = SecondaryVirtualWorldNormalPerceptualRoughness[pixelCoordinate].w;
     specularGuide += rrReflectedAlbedo(SecondaryAlbedo[pixelCoordinate].rgb,
@@ -266,21 +283,20 @@ void preprocessInputsForRR(uint2 pixelCoordinate)
   PrimarySpecularAlbedo[pixelCoordinate] = vec4(specularGuide, 0.0f);
 }
 
-bool resolveOpticalGuide(uint2 pixel)
+bool resolveOpticalGuide(uint2 pixel, uint4 guide)
 {
   if (!cb.enableOpticalGuide)
   {
     return false;
   }
 
-  const uint4 guide = ReflectionGuide[pixel];
-  if ((guide.x & kOpticalWeightMagnitudeMask) == 0)
+  const bool sky = asint(guide.x) < 0;
+  if (!sky && (guide.x & kOpticalWeightMagnitudeMask) == 0)
   {
     // Ordinary primary hits and finite transmitted winners already own the primary guides.
     ResolvedMotion[pixel] = InMotionVector[pixel];
     return false;
   }
-  const bool sky = asint(guide.x) < 0;
   const float4 material = unorm4x8ToFloat4x32(guide.w);
   const float2 motion = sky && guide.z == kOpticalSkyTransmission ? InMotionVector[pixel] : ReflectionMotion[pixel];
   const bool rejected = motion.x < -float(cb.camera.resolution.x);
@@ -288,8 +304,7 @@ bool resolveOpticalGuide(uint2 pixel)
   InNormalsDLSSRR[pixel] = float4(sky ? float3(0.0f) : snorm2x16ToSphereDirection(guide.z), material.w);
   PrimaryAlbedo[pixel] = float4(material.xyz, sky ? 0.0f : 1.0f);
   ResolvedMotion[pixel] = motion;
-  const uint history = ((guide.y >> 30) << 2) | (guide.x & 3u);
-  DisocclusionMaskOutput[pixel] = rejected || history != uint(WaterOpticalHistory::Accepted) ? 10000.0f : 0.0f;
+  DisocclusionMaskOutput[pixel] = rejected || !waterOpticalHistoryVisible(unpackOpticalGuideHistory(guide.xy)) ? 10000.0f : 0.0f;
   return true;
 }
 
@@ -307,13 +322,22 @@ void main(uint2 threadId : SV_DispatchThreadID)
   // Read before the optical winner replaces this pixel with its motion vector.
   const float2 foreground = cb.useCameraFogGuide ? ResolvedMotion[pixelCoordinate] : float2(0);
 
-  // With sparse rendering on, the GBuffer writes the same path-classified guides directly.
-  if (cb.sparseRenderingArgs.mode == SparseRenderingMode::Off)
+  uint4 opticalGuide = 0;
+  if (cb.enableOpticalGuide)
   {
-    preprocessInputsForRR(pixelCoordinate);
+    opticalGuide = ReflectionGuide[pixelCoordinate];
+  }
+  if (asint(opticalGuide.x) < 0)
+  {
+    PrimarySpecularAlbedo[pixelCoordinate] = vec4(0.0f);
+  }
+  else if (cb.sparseRenderingArgs.mode == SparseRenderingMode::Off)
+  {
+    // The compacted GBuffer already wrote the winning endpoint's specular guide.
+    preprocessInputsForRR(pixelCoordinate, opticalGuide);
   }
 
-  if (!resolveOpticalGuide(pixelCoordinate))
+  if (!resolveOpticalGuide(pixelCoordinate, opticalGuide))
   {
     if (cb.enableDisocclusionMaskBlur)
     {

@@ -342,7 +342,7 @@ void geometryResolverOutputSurface<
   }
 
   // Under the compacted GBuffer the albedo guides are built here for every pixel, rather than by prepare RR.
-  if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
+  if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off && !waterOpticalPath)
   {
 #ifdef GBUFFER_PSR
     guidesAccumulateAlbedo<PRIMARY_SURFACE>(
@@ -540,15 +540,20 @@ void geometryResolverOutputSurfaceDynamic(
       gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
     const float3 normal = rrVirtualNormal(float3(rrMaterial.worldShadingNormal), accumulatedRotation,
       directionAltered && cb.enableCalculateVirtualShadingNormals);
+    const vec3 tint = rrPathTint(attenuation);
     const bool dominant = resolveWaterReflectionGuide(pixelCoordinate, waterTransmission,
       calcBt709Luminance(attenuation), projection.hardwareDepth(), optical,
-      normal, rrMaterial.perceptualRoughness, rrMaterial.albedo, false);
+      normal, rrMaterial.perceptualRoughness, vec3(rrMaterial.albedo) * tint, false);
+    if (dominant && cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
+    {
+      guidesWriteOpticalAlbedo(pixelCoordinate, rrMaterial, normal, tint);
+    }
 
     if (optical.matched())
     {
       projection.screenSpaceMotion = optical.motion;
     }
-    if (dominant && optical.history != WaterOpticalHistory::Accepted)
+    if (dominant && !waterOpticalHistoryVisible(optical.history))
     {
       useAlternateDisocclusionThreshold = true;
     }
@@ -586,7 +591,7 @@ void geometryResolverOutputSurfaceDynamic(
         polymorphicSurfaceMaterialInteraction, radiance, attenuation, accumulatedRotation,
         mediumState, virtualHitDistance, directionAltered,
         virtualMotion, projection,
-        useAlternateDisocclusionThreshold, isViewModel);
+        useAlternateDisocclusionThreshold, isViewModel, waterOpticalPath);
     }
     else
     {
@@ -595,7 +600,7 @@ void geometryResolverOutputSurfaceDynamic(
         polymorphicSurfaceMaterialInteraction, radiance, attenuation, accumulatedRotation,
         mediumState, virtualHitDistance, directionAltered,
         virtualMotion, projection,
-        useAlternateDisocclusionThreshold, isViewModel);
+        useAlternateDisocclusionThreshold, isViewModel, waterOpticalPath);
     }
   }
 }

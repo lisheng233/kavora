@@ -23,6 +23,17 @@ void bilinear(uint i : SV_DispatchThreadID)
 
 [shader("compute")]
 [numthreads(1,1,1)]
+void coverage(uint i : SV_DispatchThreadID)
+{
+  const float4 sample = inputs[i];
+  const uint4 bits = uint4(1, 2, 4, 8);
+  const bool4 visible = (uint(sample.z) & bits) != 0;
+  const bool4 dominant = (uint(sample.w) & bits) != 0;
+  output[2*i] = float4(waterReceiverOwnsFootprint(sample.xy, visible, dominant) ? 1.0f : 0.0f, 0, 0, 0);
+}
+
+[shader("compute")]
+[numthreads(1,1,1)]
 void optical(uint i : SV_DispatchThreadID)
 {
   const uint p = i * 8;
