@@ -71,7 +71,6 @@ namespace dxvk {
       &RaytracingFrame::m_sharedMaterialData1,
       &RaytracingFrame::m_opticalDirectMaterial,
       &RaytracingFrame::m_opticalDirectCoordinates,
-      &RaytracingFrame::m_opticalIndirectSeed,
       &RaytracingFrame::m_sharedMediumState,
       &RaytracingFrame::m_sharedBiasCurrentColorMask,
       &RaytracingFrame::m_sharedTextureCoord,

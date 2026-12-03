@@ -139,7 +139,6 @@ void integrate_direct_pass(uvec2 threadIndex)
   viewRay.spreadAngle = float(float16_t(cb.screenSpacePixelSpreadHalfAngle));
 
   // Shade the companion first. The selected indirect path reuses its GBuffer storage for the ray seed.
-  const bool pairedIndirect = pair.complete() && cb.enableOpticalIndirect;
   const uint surfaceCount = pair.complete() ? 2u : 1u;
   [loop]
   for (uint index = 0; index < surfaceCount; ++index)
@@ -147,16 +146,14 @@ void integrate_direct_pass(uvec2 threadIndex)
     const bool companion = index + 1u < surfaceCount;
     GeometryFlags endpoint = geometryFlags;
     OpticalDirectCoordinates companionCoordinates = {};
-    uint slotIndex = 0;
     if (companion)
     {
       endpoint.primarySelectedIntegrationSurface = !geometryFlags.primarySelectedIntegrationSurface;
       endpoint.objectMask = pair.otherObjectMask();
-      endpoint.pomOpaqueSurfaceEncountered = pair.otherUsesPom() &&
-        (cb.pomEnableDirectLighting || (pairedIndirect && cb.pomEnableIndirectLighting));
-      slotIndex = linearStorageIndex(compactedCoordinate, cb.camera.resolution.x, cb.sparseRenderingArgs);
+      endpoint.pomOpaqueSurfaceEncountered = cb.pomEnableDirectLighting && pair.otherUsesPom();
       if (endpoint.pomOpaqueSurfaceEncountered)
       {
+        const uint slotIndex = linearStorageIndex(compactedCoordinate, cb.camera.resolution.x, cb.sparseRenderingArgs);
         companionCoordinates = OpticalDirectCoordinatesData[slotIndex];
       }
     }
@@ -182,10 +179,10 @@ void integrate_direct_pass(uvec2 threadIndex)
       }
     }
 
-    if (!companion || pairedIndirect)
+    if (!companion)
     {
-      sampleAndStoreIndirectRayPathSample(pixelCoordinate, compactedCoordinate, viewRay, pairedIndirect ? 1.0f : selectionPdf,
-        rayHit, surface, packedTbn, material, endpoint, companion, slotIndex, companionCoordinates);
+      sampleAndStoreIndirectRayPathSample(pixelCoordinate, compactedCoordinate, viewRay, selectionPdf,
+        rayHit, surface, packedTbn, material, endpoint);
     }
 #ifdef SHADOW_TERMINATOR_FIX_ALLOWED
     if (cb.shadowTerminatorArgs.enableOffset)

@@ -25,7 +25,7 @@ license agreement from NVIDIA CORPORATION is strictly prohibited.
 // Set to 8K as a decent upper ray tracing resolution cap that should never be hit in practical scenarios
 #define NRC_MAX_RAYTRACING_RESOLUTION_X 7680
 #define NRC_MAX_RAYTRACING_RESOLUTION_Y 4320
-#define NRC_MAX_SAMPLES_PER_PIXEL 2
+#define NRC_MAX_SAMPLES_PER_PIXEL 1
 
 // Calculated using formula in NrcPathState's preamble
 #define NRC_NUM_PATH_STATE_QUERY_BUFFER_INDEX_VALUES \
@@ -33,7 +33,7 @@ license agreement from NVIDIA CORPORATION is strictly prohibited.
   NRC_MAX_RAYTRACING_RESOLUTION_X * NRC_MAX_RAYTRACING_RESOLUTION_Y
 
 // Reserve the upper payload bits for path flags and the all-ones index for paths without a query.
-#define NRC_MAX_REQUIRED_BITS_IN_PATH_STATE_QUERY_BUFFER_INDEX 27
+#define NRC_MAX_REQUIRED_BITS_IN_PATH_STATE_QUERY_BUFFER_INDEX 26
 #define NRC_QUERY_BUFFER_INDEX_MASK ((1u << NRC_MAX_REQUIRED_BITS_IN_PATH_STATE_QUERY_BUFFER_INDEX) - 1u)
 
 #if NRC_NUM_PATH_STATE_QUERY_BUFFER_INDEX_VALUES > NRC_QUERY_BUFFER_INDEX_MASK

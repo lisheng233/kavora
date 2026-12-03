@@ -44,25 +44,6 @@
 #include <rtx_shaders/nrc_resolve.h>
 
 namespace dxvk {
-  namespace {
-    bool opticalQueryBuffersFit(const DxvkDevice& device, const nrc::ContextSettings& settings) {
-      nrc::BuffersAllocationInfo allocations;
-      if (nrc::vulkan::Context::GetBuffersAllocationInfo(settings, allocations) != nrc::Status::OK) {
-        return false;
-      }
-
-      const VkDeviceSize maxRange = device.properties().core.properties.limits.maxStorageBufferRange;
-      for (const nrc::BufferIdx index : { nrc::BufferIdx::QueryPathInfo, nrc::BufferIdx::QueryRadianceParams, nrc::BufferIdx::QueryRadiance }) {
-        const auto& allocation = allocations[index];
-        if (VkDeviceSize(allocation.elementSize) * allocation.elementCount > maxRange) {
-          return false;
-        }
-      }
-
-      return true;
-    }
-  }
-
   RemixGui::ComboWithKey<NrcResolveMode> nrcDebugResolveModeCombo {
   "NRC Debug Visualization Mode",
   RemixGui::ComboWithKey<NrcResolveMode>::ComboEntries { {
@@ -148,7 +129,6 @@ namespace dxvk {
         RW_TEXTURE2D(NRC_RESOLVE_BINDING_PRIMARY_DIFFUSE_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
         RW_TEXTURE2D(NRC_RESOLVE_BINDING_PRIMARY_SPECULAR_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
         RW_TEXTURE2D(NRC_RESOLVE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
-        RW_TEXTURE2D(NRC_RESOLVE_BINDING_OPTICAL_INDIRECT_RADIANCE_INPUT_OUTPUT)
 
         RW_TEXTURE2D(NRC_RESOLVE_BINDING_DEBUG_VIEW_TEXTURE_OUTPUT)
         RW_STRUCTURED_BUFFER(NRC_RESOLVE_BINDING_GPU_PRINT_BUFFER_OUTPUT)
@@ -608,16 +588,6 @@ namespace dxvk {
     return !hasFailed() && (!RtxOptions::useDenoiserReferenceMode() || checkIsSupported(m_device));
   }
 
-  bool NeuralRadianceCache::isOpticalIndirectReady() const {
-    if (!isFrameReady() || m_nrcCtxSettings->samplesPerPixel < NRC_MAX_SAMPLES_PER_PIXEL) {
-      return false;
-    }
-
-    NrcConstants constants = {};
-    m_nrcCtx->populateShaderConstants(constants);
-    return constants.enableTerminationHeuristic;
-  }
-
   void NeuralRadianceCache::onFrameBegin(
     Rc<DxvkContext>& ctx,
     const FrameBeginContext& frameBeginCtx) {
@@ -637,10 +607,6 @@ namespace dxvk {
     const bool queryPathsAreCompacted =
       ctx->getCommonObjects()->metaSparseRendering().isActive() && resources.getCompactedStorageCapacity() != 0;
     const nrc_uint2 queryDimensions = calculateQueryDimensions(resources, renderDimensions, queryPathsAreCompacted);
-    const bool directCacheView = NrcOptions::enableDebugResolveMode() && NrcOptions::debugResolveMode() == NrcResolveMode::DirectCacheView;
-    const uint32_t samplesPerPixel = !directCacheView && resources.canUseOpticalIndirect(ctx->getCommonObjects()->getSceneManager())
-      ? NRC_MAX_SAMPLES_PER_PIXEL
-      : 1;
 
     const bool reinitializeNrcContext =
       m_nrcCtx->isDebugBufferRequired() != NrcOptions::s_nrcDebugBufferIsRequired
@@ -727,7 +693,8 @@ namespace dxvk {
       }
 
       m_nrcCtxSettings->maxPathVertices = NrcOptions::trainingMaxPathBounces();
-      m_nrcCtxSettings->samplesPerPixel = samplesPerPixel;
+      m_nrcCtxSettings->samplesPerPixel = 1;
+      assert(m_nrcCtxSettings->samplesPerPixel <= NRC_MAX_SAMPLES_PER_PIXEL);
       m_nrcCtxSettings->smallestResolvableFeatureSize = NrcOptions::smallestResolvableFeatureSizeMeters() *  RtxOptions::getMeterToWorldUnitScale();
 
       // Set scene bounds
@@ -762,10 +729,6 @@ namespace dxvk {
         m_nrcCtxSettings->sceneBoundsMax = nrc_float3{ sceneAabb.maxPos.x, sceneAabb.maxPos.y, sceneAabb.maxPos.z };
 
         m_initSceneBounds = false;
-      }
-
-      if (samplesPerPixel > 1 && !opticalQueryBuffersFit(*m_device, *m_nrcCtxSettings)) {
-        m_nrcCtxSettings->samplesPerPixel = 1;
       }
     }
 
@@ -1161,17 +1124,16 @@ namespace dxvk {
 
     DebugView& debugView = ctx.getCommonObjects()->metaDebugView();
 
-    // The SDK resolver addresses dense pixels and blends all sample slots. Remix resolves compacted
-    // coordinates and routes the two optical estimates to separate surface signals.
+    // Under sparse rendering the SDK resolves query paths at their compacted slots, which scrambles the screen-space
+    // debug view. Remix's resolve below covers every mode per pixel then, so the debug view only gets cleared here.
     const bool queryPathsAreCompacted = frame.get<&RaytracingFrame::m_raytraceArgs>().sparseRenderingArgs.mode != SparseRenderingMode::Off;
-    const bool useRemixResolve = queryPathsAreCompacted || m_nrcCtxSettings->samplesPerPixel > 1;
 
     // Run a debug resolve mode when enabled
     if (NrcOptions::enableDebugResolveMode()) {
 
       // Run NRC's resolve
       if (debugView.getDebugOutput() != nullptr) {
-        if (useRemixResolve) {
+        if (queryPathsAreCompacted) {
           VkImageSubresourceRange subRange = {};
           subRange.layerCount = 1;
           subRange.levelCount = 1;
@@ -1222,7 +1184,6 @@ namespace dxvk {
       ctx.bindResourceView(NRC_RESOLVE_BINDING_PRIMARY_DIFFUSE_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT, frame.get<&RaytracingFrame::m_primaryIndirectDiffuseRadiance>().view(Resources::AccessType::ReadWrite), nullptr);
       ctx.bindResourceView(NRC_RESOLVE_BINDING_PRIMARY_SPECULAR_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT, frame.get<&RaytracingFrame::m_primaryIndirectSpecularRadiance>().view(Resources::AccessType::ReadWrite), nullptr);
       ctx.bindResourceView(NRC_RESOLVE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT, frame.get<&RaytracingFrame::m_indirectRadianceHitDistance>().view(Resources::AccessType::ReadWrite), nullptr);
-      ctx.bindResourceView(NRC_RESOLVE_BINDING_OPTICAL_INDIRECT_RADIANCE_INPUT_OUTPUT, frame.get<&RaytracingFrame::m_opticalIndirectRadiance>().view, nullptr);
 
       ctx.bindResourceView(NRC_RESOLVE_BINDING_DEBUG_VIEW_TEXTURE_OUTPUT, debugView.getDebugOutput(), nullptr);
       const auto& gpuPrintBuffer = frame.get<&RaytracingFrame::m_gpuPrintBuffer>();
@@ -1237,8 +1198,9 @@ namespace dxvk {
     pushArgs.addNrcRadiance = NrcOptions::resolveAddNrcQueriedRadiance();
     pushArgs.resolveMode = NrcOptions::enableDebugResolveMode() ? NrcOptions::debugResolveMode() : NrcResolveMode::AddQueryResultToOutput;
 
-    // The SDK normally draws the debug view in add mode. Show the resolved query contribution when Remix owns the view.
-    if (useRemixResolve && NrcOptions::enableDebugResolveMode() &&
+    // Remix's resolve leaves the debug view alone in the add mode, which the SDK draws without sparse rendering.
+    // The replace mode shows the same query result.
+    if (queryPathsAreCompacted && NrcOptions::enableDebugResolveMode() &&
         pushArgs.resolveMode == NrcResolveMode::AddQueryResultToOutput) {
       pushArgs.resolveMode = NrcResolveMode::ReplaceOutputWithQueryResult;
     }
@@ -1268,7 +1230,7 @@ namespace dxvk {
       m_numFramesAccumulatedForResolveMode = 0;
     }
 
-    pushArgs.useNrcResolvedRadianceResult = NrcOptions::enableNrcResolver() && m_nrcCtxSettings->samplesPerPixel == 1;
+    pushArgs.useNrcResolvedRadianceResult = NrcOptions::enableNrcResolver();
 
     if (pushArgs.useNrcResolvedRadianceResult) {
       m_nrcCtx->resolve(ctx, frame.get<&RaytracingFrame::m_indirectRadianceHitDistance>().view(Resources::AccessType::ReadWrite));

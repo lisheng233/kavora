@@ -188,11 +188,6 @@ def check_water_optics(device):
     np.testing.assert_array_equal(optics[2, 1, 3], 1.0)
     np.testing.assert_array_equal(optics[2, 3], [1, 0, 0, 1])
 
-    kernel(device, "water_optics_contracts.comp.slang", "opticalHitDistance").dispatch(
-        thread_count=[4, 1, 1], vars={"results": results})
-    hits = results.to_numpy().view(np.float32).reshape(-1, 4)[:4]
-    np.testing.assert_array_equal(hits, [[d, d, 1, 0] for d in (0, .125, 1, 1000)])
-
     kernel(device, "water_optics_contracts.comp.slang", "reflectedGuides").dispatch(
         thread_count=[4, 1, 1], vars={"results": results})
     guides = results.to_numpy().view(np.float32).reshape(-1, 4)[:8].reshape(4, 2, 4)

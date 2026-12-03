@@ -297,8 +297,6 @@ namespace dxvk
       Resource m_sharedMaterialData1;
       Resource m_opticalDirectMaterial;
       Rc<DxvkBuffer> m_opticalDirectCoordinates;
-      Rc<DxvkBuffer> m_opticalIndirectSeed;
-      Resource m_opticalIndirectRadiance;
       Resource m_sharedMediumState;
       AliasedResource m_sharedBiasCurrentColorMask;
       AliasedResource m_sharedSurfaceIndex;
@@ -563,7 +561,6 @@ namespace dxvk
     uint32_t getCompactedStorageCapacity() const { return m_compactedStorageCapacity; }
     uint32_t getCompactedStorageSquaresPerRow() const { return m_compactedStorageSquaresPerRow; }
     const VkExtent3D& getCompactedStorageExtent() const { return m_compactedStorageExtent; }
-    bool canUseOpticalIndirect(const SceneManager& sceneManager) const;
 
     bool areRtxdiGradientResourcesAllocated() const { return m_rtxdiGradientResourcesAllocated; }
     bool needsRtxdiGradientResources() const;

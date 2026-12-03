@@ -192,7 +192,6 @@ enum RNGStream
   CloudScattering = 3,
   VolumetricLighting = 4,
   OpticalSurface = 5,
-  OpticalIndirectLighting = 6,
 };
 
 // Lighting is conditional on the geometry resolver's stochastic surface selection.

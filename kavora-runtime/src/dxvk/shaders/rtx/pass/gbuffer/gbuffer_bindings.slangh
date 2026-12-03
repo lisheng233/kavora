@@ -26,7 +26,6 @@
 
 #include "rtx/utility/shader_types.slangh"
 import "rtx/concept/surface_material/optical_direct_material.slang";
-import "rtx/pass/integrate/optical_indirect_seed.slang";
 
 #include "rtxdi/RtxdiParameters.h"
 
@@ -109,9 +108,6 @@ RWTexture2D<uint4> OpticalDirectMaterialData;
 
 layout(binding = GBUFFER_BINDING_OPTICAL_DIRECT_COORDINATES_OUTPUT)
 RWStructuredBuffer<OpticalDirectCoordinates> OpticalDirectCoordinatesData;
-
-layout(binding = GBUFFER_BINDING_OPTICAL_INDIRECT_SEED_OUTPUT)
-RWStructuredBuffer<OpticalIndirectSeed> OpticalIndirectSeedData;
 
 layout(r32ui, binding = GBUFFER_BINDING_SHARED_MEDIUM_STATE_OUTPUT)
 RWTexture2D<uint> SharedMediumState;

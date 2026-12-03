@@ -57,8 +57,6 @@ namespace dxvk {
     &RaytracingFrame::m_neeCacheThreadTask,
     &RaytracingFrame::m_indirectThroughputConeRadius,
     &RaytracingFrame::m_indirectRadianceHitDistance,
-    &RaytracingFrame::m_opticalIndirectSeed,
-    &RaytracingFrame::m_opticalIndirectRadiance,
     &RaytracingFrame::m_compositeOutputExtent>;
 
   using NeeIntegrationResources = FrameResourceView<

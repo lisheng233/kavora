@@ -61,25 +61,6 @@ vec3 approximateDiffuseLayerRadiance(SurfaceInteraction surfaceInteraction,
   return diffuseLayerWeight * accumulatedOutgoingRadiance / 4;
 }
 
-#if ENABLE_NRC && defined(GBUFFER_PSR)
-// Seed the SDK's footprint at the second optical receiver. With the termination
-// heuristic active the first hit records a spread and cannot terminate a query.
-void storeOpticalIndirectReceiver(uint2 pixel, uint2 slot, uint address, uint mediumState,
-  float segmentLength, float3 position, float3 viewDirection, PolymorphicSurfaceMaterialInteraction material)
-{
-  Nrc::setNrcMode(false);
-  NrcPathState state = NrcCreatePathState(cb.nrcArgs.nrcConstants, 0.0f);
-  f16vec3 throughput = f16vec3(1);
-  float3 radiance = 0;
-  Nrc::updateNrcOnHit(pixel, slot, false, position, material, viewDirection, 0u, segmentLength,
-    true, cb.nrcArgs, throughput, radiance, state, 1u);
-  g_nrcMode = NrcMode::Disabled;
-  OpticalIndirectSeedData[address].mediumState = mediumState;
-  OpticalIndirectSeedData[address].packedPdfNrcSpread = uint(float16BitsToUint16(state.primarySpreadRadius)) << 16;
-  OpticalIndirectSeedData[address].packedCellNrcFlags = uint(state.packedData);
-}
-#endif
-
 // Performs NRC related updates after a GBuffer miss
 // Query buffers are indexed by `compactedCoordinate`, and training paths are indexed by their training-space coordinate.
 void updateNrcOnGBufferMiss(

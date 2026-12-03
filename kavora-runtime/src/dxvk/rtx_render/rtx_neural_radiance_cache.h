@@ -42,7 +42,6 @@ namespace dxvk {
     &RaytracingFrame::m_primaryIndirectDiffuseRadiance,
     &RaytracingFrame::m_primaryIndirectSpecularRadiance,
     &RaytracingFrame::m_indirectRadianceHitDistance,
-    &RaytracingFrame::m_opticalIndirectRadiance,
     &RaytracingFrame::m_gpuPrintBuffer>;
 
   class RtxContext;
@@ -234,8 +233,6 @@ namespace dxvk {
     bool isFrameReady() const {
       return m_frameReady.load(std::memory_order_relaxed);
     }
-
-    bool isOpticalIndirectReady() const;
 
     bool hasFailed() const {
       return m_failed.load(std::memory_order_relaxed);

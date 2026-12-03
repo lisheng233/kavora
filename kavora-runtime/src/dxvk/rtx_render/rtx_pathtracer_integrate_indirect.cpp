@@ -94,7 +94,6 @@ namespace dxvk {
         TEXTURE2D(INTEGRATE_INDIRECT_BINDING_TILE_ACTIVE_COUNTS_INPUT)
         TEXTURE2D(INTEGRATE_INDIRECT_BINDING_FIRST_HIT_PERCEPTUAL_ROUGHNESS_INPUT)
         TEXTURE2D(INTEGRATE_INDIRECT_BINDING_FIRST_SAMPLED_LOBE_DATA_INPUT)
-        STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_OPTICAL_INDIRECT_SEED_INPUT)
         SAMPLER3D(INTEGRATE_INDIRECT_BINDING_VOLUME_FILTERED_RADIANCE_INPUT)
         TEXTURE2D(VOLUME_FOG_SKY_MOMENTS_BINDING)
         TEXTURE2D(INTEGRATE_INDIRECT_BINDING_PRIMARY_HIT_DISTANCE_INPUT)
@@ -121,7 +120,6 @@ namespace dxvk {
         RW_STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_NRC_COUNTERS_INPUT_OUTPUT)
 
         RW_TEXTURE2D(INTEGRATE_INDIRECT_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_OUTPUT)
-        RW_TEXTURE2D(INTEGRATE_INDIRECT_BINDING_OPTICAL_INDIRECT_RADIANCE_OUTPUT)
 
         STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_NEE_CACHE)
         STRUCTURED_BUFFER(INTEGRATE_INDIRECT_BINDING_NEE_CACHE_SAMPLE)
@@ -328,7 +326,6 @@ namespace dxvk {
     ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_SECONDARY_HIT_DISTANCE_INPUT, resources.get<&RaytracingFrame::m_secondaryHitDistance>().view, nullptr);
 
     ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_FIRST_SAMPLED_LOBE_DATA_INPUT, resources.get<&RaytracingFrame::m_indirectFirstSampledLobeData>().view(Resources::AccessType::Read), nullptr);
-    ctx->bindResourceBuffer(INTEGRATE_INDIRECT_BINDING_OPTICAL_INDIRECT_SEED_INPUT, optionalBufferSlice(resources.get<&RaytracingFrame::m_opticalIndirectSeed>()));
 
     // Input / Output resources
 
@@ -354,7 +351,6 @@ namespace dxvk {
     nrc.bindIntegrateIndirectPathTracingResources(*ctx);
 
     ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_OUTPUT, resources.get<&RaytracingFrame::m_indirectRadianceHitDistance>().view(Resources::AccessType::Write), nullptr);
-    ctx->bindResourceView(INTEGRATE_INDIRECT_BINDING_OPTICAL_INDIRECT_RADIANCE_OUTPUT, resources.get<&RaytracingFrame::m_opticalIndirectRadiance>().view, nullptr);
 
     const auto& args = resources.get<&RaytracingFrame::m_raytraceArgs>();
     const bool nrcEnabled = nrc.isFrameReady();

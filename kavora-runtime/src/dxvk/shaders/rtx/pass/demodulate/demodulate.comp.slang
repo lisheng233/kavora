@@ -31,7 +31,6 @@
 #include "rtx/utility/demodulate_helpers.slangh"
 #include "rtx/utility/debug_view_helpers.slangh"
 import "rtx/concept/camera/camera.slang";
-import "rtx/pass/integrate/optical_indirect_seed.slang";
 #include "rtx/utility/geometry_flags.slangh"
 #include "rtx/concept/ray/ray_helper.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
@@ -236,14 +235,6 @@ SecondaryDemodulationSignals makeEmptySecondaryDemodulationSignals()
   return secondarySignals;
 }
 
-// A missed continuation can still carry sky radiance. Its signed zero preserves the BSDF lobe.
-vec4 unpackOpticalIndirect(uint2 slot, out bool diffuse)
-{
-  const vec4 sample = OpticalIndirectRadiance[slot];
-  diffuse = opticalHitIsDiffuse(sample.w);
-  return vec4(sample.rgb, abs(sample.w));
-}
-
 void outputToDebugViewAtTheEnd(
   uint2 pixelCoordinate,
   uint2 compactedCoordinate,
@@ -252,9 +243,8 @@ void outputToDebugViewAtTheEnd(
   SecondaryDemodulationSignals secondarySignals)
 {
   const bool performedAnyPSR = geometryFlags.performedAnyPSR();
-  const bool tracedPair = cb.enableOpticalIndirect && geometryFlags.pairedOpticalDirect;
   const bool secondaryIndirectValid = performedAnyPSR && geometryFlags.secondarySurfaceMask &&
-    (!geometryFlags.primarySelectedIntegrationSurface || tracedPair);
+    !geometryFlags.primarySelectedIntegrationSurface;
   const bool secondaryRadianceValid = secondaryIndirectValid || (performedAnyPSR &&
     geometryFlags.secondarySurfaceMask && geometryFlags.pairedOpticalDirect);
 
@@ -308,7 +298,7 @@ void outputToDebugViewAtTheEnd(
           secondaryCombinedSpecularConsistencyCheckFailure |= any(secondaryCombinedSpecularOutput != vec4(0.0f, 0.0f, 0.0f, kEmptyPixelHitDistance));
         }
       }
-      else if (!tracedPair)
+      else // Secondary Only
       {
         // Note: Secondary signals are combined so there is no way to check for which one the indirect
         // integrated lobe was factored into.
@@ -609,28 +599,18 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
   primaryDemodulationData.perceptualRoughness = primaryPerceptualRoughness;
   primaryDemodulationData.linearViewZ = primaryLinearViewZ;
 
-  const bool primaryIndirectValid = geometryFlags.primarySelectedIntegrationSurface ||
-    (cb.enableOpticalIndirect && geometryFlags.pairedOpticalDirect);
-  const bool primaryDirectValid = geometryFlags.primarySelectedIntegrationSurface || geometryFlags.pairedOpticalDirect;
+  const bool primaryIndirectValid = geometryFlags.primarySelectedIntegrationSurface;
+  const bool primaryDirectValid = primaryIndirectValid || geometryFlags.pairedOpticalDirect;
 
   if (primaryDirectValid)
   {
     primarySignals.directDiffuseInput = PrimaryDirectDiffuseRadiance[compactedCoordinate];
     primarySignals.directSpecularInput = PrimaryDirectSpecularRadiance[compactedCoordinate];
   }
-  if (geometryFlags.primarySelectedIntegrationSurface)
+  if (primaryIndirectValid)
   {
     primarySignals.indirectDiffuseInput = PrimaryIndirectDiffuseRadiance[compactedCoordinate];
     primarySignals.indirectSpecularInput = PrimaryIndirectSpecularRadiance[compactedCoordinate];
-  }
-  else if (primaryIndirectValid)
-  {
-    bool diffuse;
-    const vec4 indirect = unpackOpticalIndirect(compactedCoordinate, diffuse);
-    if (diffuse)
-      primarySignals.indirectDiffuseInput = indirect;
-    else
-      primarySignals.indirectSpecularInput = vec4(min(indirect.xyz, cb.primaryIndirectSpecularFireflyFilteringThreshold), indirect.w);
   }
 
   // Pre-scale per-lobe radiance by the inverse of the sparse-rendering sampling rate so
@@ -741,8 +721,7 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
   // Note: Overwrites the base reflectivity in this buffer; composite remodulates with this value.
   aliasedData1.SecondarySpecularAlbedo[compactedCoordinate].xyz = secondarySpecularAlbedo;
 
-  const bool secondaryIndirectValid = !geometryFlags.primarySelectedIntegrationSurface ||
-    (cb.enableOpticalIndirect && geometryFlags.pairedOpticalDirect);
+  const bool secondaryIndirectValid = !geometryFlags.primarySelectedIntegrationSurface;
   if (geometryFlags.secondarySurfaceMask && (secondaryIndirectValid || geometryFlags.pairedOpticalDirect))
   {
     secondarySignals.combinedDiffuseInput = SecondaryCombinedDiffuseRadiance[compactedCoordinate];
@@ -757,15 +736,10 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
 
     if (secondaryIndirectValid)
     {
-      bool diffuse = geometryFlags.firstSampledLobeUsesDiffuseSignal;
-      vec4 indirect;
-      if (geometryFlags.primarySelectedIntegrationSurface)
-        indirect = unpackOpticalIndirect(compactedCoordinate, diffuse);
-      else
-        indirect = IndirectRadianceHitDistance[compactedCoordinate];
-      secondarySignals.indirectRadianceHitDistanceInput = indirect;
+      secondarySignals.indirectRadianceHitDistanceInput = IndirectRadianceHitDistance[compactedCoordinate];
+      const vec4 indirect = secondarySignals.indirectRadianceHitDistanceInput;
       const bool useIndirectHitDistance = !geometryFlags.pairedOpticalDirect || indirect.w != kEmptyPixelHitDistance;
-      if (!diffuse)
+      if (!geometryFlags.firstSampledLobeUsesDiffuseSignal)
       {
         const vec4 direct = secondarySignals.combinedSpecularInput;
         const vec3 indirectSpecular = geometryFlags.pairedOpticalDirect

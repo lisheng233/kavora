@@ -25,7 +25,6 @@
 
 #include "rtx/algorithm/rtxdi/rtxdi.slangh"
 #include "rtx/utility/shader_types.slangh"
-import "rtx/pass/integrate/optical_indirect_seed.slang";
 
 // Shared Inputs
 
@@ -104,9 +103,6 @@ Texture2D<float> SecondaryHitDistance;
 layout(r32ui, binding = INTEGRATE_INDIRECT_BINDING_FIRST_SAMPLED_LOBE_DATA_INPUT)
 Texture2D<uint> FirstSampledLobeData;
 
-layout(binding = INTEGRATE_INDIRECT_BINDING_OPTICAL_INDIRECT_SEED_INPUT)
-StructuredBuffer<OpticalIndirectSeed> OpticalIndirectSeedData;
-
 layout(rg32ui, binding = INTEGRATE_INDIRECT_BINDING_NRC_PATH_DATA0_INPUT)
 Texture2D<uvec2> NrcPathData0;
 
@@ -162,9 +158,6 @@ REORDER_COHERENT RWStructuredBuffer<uint> CountersData;
 
 layout(rgba16f, binding = INTEGRATE_INDIRECT_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_OUTPUT)
 RWTexture2D<float4> IndirectRadianceHitDistance;        
-
-layout(rgba16f, binding = INTEGRATE_INDIRECT_BINDING_OPTICAL_INDIRECT_RADIANCE_OUTPUT)
-RWTexture2D<float4> OpticalIndirectRadianceHitDistance;
 
 layout(binding = INTEGRATE_INDIRECT_BINDING_NEE_CACHE)
 ByteAddressBuffer NeeCache;

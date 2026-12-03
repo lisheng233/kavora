@@ -345,7 +345,8 @@ struct RaytraceArgs {
   float rtxdiDisocclusionFrames;
 
   uint enableDemodulateRoughness;
-  uint enableOpticalIndirect;
+  // Explicit padding keeps the scalar shader layout aligned at WaterSurfaceArgs.
+  uint waterAlignmentPadding;
   uint enableReplaceDirectSpecularHitTWithIndirectSpecularHitT;
   uint enableSeparatedDenoisers;
 

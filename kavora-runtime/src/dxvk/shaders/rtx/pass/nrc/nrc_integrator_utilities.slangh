@@ -126,11 +126,9 @@ NrcBuffers initializeNrcBuffers()
   return buffers;
 }
 
-NrcContext createNrcContext(uvec2 nrcPixelIndex, uint sampleIndex = 0)
+NrcContext createNrcContext(uvec2 nrcPixelIndex)
 {
-  NrcContext context = NrcCreateContext(cb.nrcArgs.nrcConstants, initializeNrcBuffers(), nrcPixelIndex);
-  NrcSetSampleIndex(context, sampleIndex);
-  return context;
+  return NrcCreateContext(cb.nrcArgs.nrcConstants, initializeNrcBuffers(), nrcPixelIndex);
 }
 
 NrcSurfaceAttributes createNrcSurfaceAttributes(
@@ -192,15 +190,14 @@ NrcProgressState updateNrcOnHit(
   NrcArgs nrcArgs,
   inout f16vec3 throughput, 
   inout vec3 radiance,
-  inout NrcPathState nrcPathState,
-  uint sampleIndex = 0)
+  inout NrcPathState nrcPathState)
 {
   setNrcMode(isNrcUpdate);
 
   NrcSurfaceAttributes surfaceAttributes = createNrcSurfaceAttributes(
     surfacePosition, polymorphicSurfaceMaterialInteraction, viewVector);
 
-  const NrcContext nrcContext = createNrcContext(nrcPixelIndex, sampleIndex);
+  const NrcContext nrcContext = createNrcContext(nrcPixelIndex);
 
   // Sanitize the inputs since they occasionally have NaNs
   sanitizeNrcInputs(isNrcUpdate, nrcArgs, throughput, radiance);
