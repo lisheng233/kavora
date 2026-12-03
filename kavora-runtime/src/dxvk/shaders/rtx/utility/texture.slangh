@@ -23,6 +23,15 @@
 
 #include "rtx/concept/surface/surface.slangh"
 #include "rtx/utility/atlas_mip_bounds.h"
+import "rtx/utility/atlas_coordinates.slang";
+
+// Index each descriptor where it is sampled so the nonuniform decorations
+// survive in SPIR-V even when different lanes choose different materials.
+[ForceInline]
+vec4 sampleMaterialTextureGrad(uint16_t textureIndex, uint16_t samplerIndex, vec2 uv, vec2 dx, vec2 dy)
+{
+  return textures[nonuniformEXT(uint(textureIndex))].SampleGrad(samplers[nonuniformEXT(uint(samplerIndex))], uv, dx, dy);
+}
 
 vec4 textureReadWithMipBias(uint16_t textureIndex, uint16_t samplerIndex, SurfaceInteraction surfaceInteraction,
   float lodBias, float samplerMipBias)
@@ -41,29 +50,41 @@ vec4 textureReadWithMipBias(uint16_t textureIndex, uint16_t samplerIndex, Surfac
     const float maximumMip = AtlasSampling::maximumMip(bounds.x, bounds.y, bounds.z, bounds.w, width, height);
     const vec2 dx = gradientX * size;
     const vec2 dy = gradientY * size;
+    const uint index = uint(samplerIndex);
+    const uint filter = index < kBindlessSamplerLimit
+      ? (cb.atlasSamplerFilters.words[index / 64][index / 16 % 4] >> (2u * (index % 16))) & 3u
+      : kAtlasLinear;
+    const bool nearest = filter == kAtlasNearest;
+    if (surfaceInteraction.hasProjectedTextureFootprint && filter != kAtlasHardwareAnisotropic)
+    {
+      const AtlasOpticalFilter footprint = createAtlasOpticalFilter(dx, dy, exp2(-samplerMipBias));
+      if (footprint.count > 1u)
+      {
+        const float lod = min(log2(footprint.width) + samplerMipBias, maximumMip);
+        const AtlasSampleRegion tile = atlasSampleRegionCreate(bounds, size, ceil(max(lod, 0.0f)), nearest);
+        const float2 tapWidth = exp2(lod - samplerMipBias) / size;
+        const float2 texelToUV = rcp(size * gradBias);
+        vec4 sum = 0.0f;
+        // UV wrapping belongs to each sample. The elongated footprint may
+        // cross either edge of a repeating tile within the packed atlas.
+        [loop]
+        for (uint tap = 0; tap < footprint.count; ++tap)
+        {
+          const float2 uv = tile.wrap(coordinates + footprint.offset(tap) * texelToUV);
+          sum += sampleMaterialTextureGrad(textureIndex, samplerIndex, uv,
+            float2(tapWidth.x, 0.0f), float2(0.0f, tapWidth.y));
+        }
+        return sum / float(footprint.count);
+      }
+    }
     const float lod = 0.5f * log2(max(max(dot(dx, dx), dot(dy, dy)), 1.e-20f)) + samplerMipBias;
     const float gradientScale = exp2(min(0.f, maximumMip - lod));
     gradientX *= gradientScale;
     gradientY *= gradientScale;
-    const uint index = uint(samplerIndex);
-    bool nearest = false;
-    if (index < kBindlessSamplerLimit) {
-      const uint4 filters = cb.atlasSamplerFilters.nearest[index / 128];
-      nearest = ((filters[index / 32 % 4] >> (index % 32)) & 1u) != 0;
-    }
     coordinates = wrapAtlasCoordinates(coordinates, bounds, size, ceil(clamp(lod, 0.f, maximumMip)), nearest);
   }
 
-  // Note: The nonuniform decoration on the texture index here and returned Sampler2D does not propagate through function calls due to a rather
-  // annoying exception in the specification (See: https://github.com/KhronosGroup/GLSL/blob/master/extensions/ext/GL_EXT_nonuniform_qualifier.txt).
-  // As such, no functions are used here and SampleGrad is called directly on the retrieved Sampler2D rather than using the GLSL-style textureGrad
-  // helper we had before. This ensures the nonuniform decoration will propagate correctly as otherwise all threads in a warp may potentially sample
-  // from the same texture and cause blocky artifacts on some hardware.
-  return textures[nonuniformEXT(uint(textureIndex))].SampleGrad(samplers[nonuniformEXT(uint(samplerIndex))],
-    coordinates,
-    gradientX,
-    gradientY
-  );
+  return sampleMaterialTextureGrad(textureIndex, samplerIndex, coordinates, gradientX, gradientY);
 }
 
 vec4 textureRead(uint16_t textureIndex, uint16_t samplerIndex, SurfaceInteraction surfaceInteraction, float lodBias = 0.0)

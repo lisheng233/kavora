@@ -1166,10 +1166,10 @@ namespace dxvk {
     for (uint32_t index = 0; index < samplerCount; ++index) {
       if (samplers[index] == nullptr) continue;
       const auto& info = samplers[index]->info();
-      if (info.minFilter == VK_FILTER_NEAREST && info.magFilter == VK_FILTER_NEAREST &&
-          !(supportsAnisotropy && info.useAnisotropy)) {
-        constants.atlasSamplerFilters.setNearest(index);
-      }
+      if (supportsAnisotropy && info.useAnisotropy)
+        constants.atlasSamplerFilters.set(index, kAtlasHardwareAnisotropic);
+      else if (info.minFilter == VK_FILTER_NEAREST && info.magFilter == VK_FILTER_NEAREST)
+        constants.atlasSamplerFilters.set(index, kAtlasNearest);
     }
     constants.hairCardMipBias = RtxOptions::hairCardMipBias();
     constants.hairCardRoughnessScale = RtxOptions::hairCardRoughnessScale();

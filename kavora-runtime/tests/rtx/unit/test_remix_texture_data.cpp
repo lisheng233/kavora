@@ -111,13 +111,15 @@ int main() {
   }
   {
     AtlasSamplerFilters filters {};
-    for (uint32_t slot : { 0u, 31u, 32u, 127u, 128u, kBindlessSamplerLimit - 1 }) {
-      filters.setNearest(slot);
+    for (uint32_t slot : { 0u, 15u, 16u, 63u, 64u, kBindlessSamplerLimit - 1 }) {
+      filters.set(slot, kAtlasNearest);
     }
-    require(filters.nearest[0][0] == 0x80000001u && filters.nearest[0][1] == 1u &&
-      filters.nearest[0][2] == 0u && filters.nearest[0][3] == 0x80000000u && filters.nearest[1][0] == 1u &&
-      filters.nearest[kBindlessSamplerLimit / 128 - 1][3] == 0x80000000u,
-      "point filter classifications preserve bindless indices across word and vector boundaries");
+    filters.set(15, kAtlasHardwareAnisotropic);
+    filters.set(64, kAtlasLinear);
+    require(filters.words[0][0] == 0x80000001u && filters.words[0][1] == 1u &&
+      filters.words[0][2] == 0u && filters.words[0][3] == 0x40000000u && filters.words[1][0] == 0u &&
+      filters.words[kBindlessSamplerLimit / 64 - 1][3] == 0x40000000u,
+      "atlas filter classifications preserve bindless indices across word and vector boundaries");
 
     require(AtlasSampling::displacementScale(0.f, 0.f, 0.f, 0.f) == 1.f,
       "standalone texture displacement preserves its full UV scale");

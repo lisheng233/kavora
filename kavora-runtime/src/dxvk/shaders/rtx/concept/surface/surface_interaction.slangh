@@ -828,6 +828,7 @@ SurfaceInteraction surfaceInteractionCreateImpl<let GenerateTangents : bool, let
         const float2 uv02 = texcoords[2] - texcoords[0];
         surfaceInteraction.textureGradientX = triangleTextureGradient(offsetX, normalOverArea, ab, ac, uv01, uv02);
         surfaceInteraction.textureGradientY = triangleTextureGradient(offsetY, normalOverArea, ab, ac, uv01, uv02);
+        surfaceInteraction.hasProjectedTextureFootprint = true;
       }
       else
       {

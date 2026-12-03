@@ -8,19 +8,22 @@
 
 // The descriptor count and the shader's sampler classifications share one limit.
 static const uint32_t kBindlessSamplerLimit = 2048;
+static const uint32_t kAtlasLinear = 0, kAtlasNearest = 1, kAtlasHardwareAnisotropic = 2;
 
 struct AtlasSamplerFilters {
 #ifdef __cplusplus
-  uint32_t nearest[kBindlessSamplerLimit / 128][4];
+  uint32_t words[kBindlessSamplerLimit / 64][4];
 
-  void setNearest(uint32_t index) {
-    nearest[index / 128][index / 32 % 4] |= 1u << (index % 32);
+  void set(uint32_t index, uint32_t kind) {
+    auto& word = words[index / 64][index / 16 % 4];
+    const uint32_t shift = 2 * (index % 16);
+    word = (word & ~(3u << shift)) | (kind << shift);
   }
 #else
-  uint4 nearest[kBindlessSamplerLimit / 128];
+  uint4 words[kBindlessSamplerLimit / 64];
 #endif
 };
 
 #ifdef __cplusplus
-static_assert(sizeof(AtlasSamplerFilters) * 8 == kBindlessSamplerLimit);
+static_assert(sizeof(AtlasSamplerFilters) * 4 == kBindlessSamplerLimit);
 #endif

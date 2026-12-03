@@ -616,6 +616,7 @@ struct SurfaceInteraction : MinimalSurfaceInteraction
   vec4 textureCoordinateBounds = 0..xxxx;
   vec2 textureGradientX = 0..xx;
   vec2 textureGradientY = 0..xx;
+  bool hasProjectedTextureFootprint = false;
   vec3 rawTangent = 0.f;
   vec3 rawBitangent = 0.f;
 #ifdef RESOLVE_POM_TRANSMISSION_SILHOUETTES
