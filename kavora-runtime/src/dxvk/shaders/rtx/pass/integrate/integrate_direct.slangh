@@ -105,7 +105,7 @@ void integrate_direct_pass(uvec2 threadIndex)
   OpticalDirectMaterial pair = {};
   if (cb.enableDLSSRR && !cb.offlineReferenceAccumulation && cb.enableDirectLighting &&
       geometryFlags.hasSecondarySurface() && !primaryGBufferMiss && !secondaryGBufferMiss &&
-      (!cb.enableNrc || cb.nrcArgs.nrcConstants.enableTerminationHeuristic))
+      (!cb.enableNrc || !cb.nrcArgs.nrcConstants.radianceCacheDirect || cb.nrcArgs.nrcConstants.enableTerminationHeuristic))
   {
     pair.words = OpticalDirectMaterialData[compactedCoordinate];
   }
@@ -145,9 +145,17 @@ void integrate_direct_pass(uvec2 threadIndex)
   {
     const bool companion = index + 1u < surfaceCount;
     GeometryFlags endpoint = geometryFlags;
+    OpticalDirectCoordinates companionCoordinates = {};
     if (companion)
     {
       endpoint.primarySelectedIntegrationSurface = !geometryFlags.primarySelectedIntegrationSurface;
+      endpoint.objectMask = pair.otherObjectMask();
+      endpoint.pomOpaqueSurfaceEncountered = cb.pomEnableDirectLighting && pair.otherUsesPom();
+      if (endpoint.pomOpaqueSurfaceEncountered)
+      {
+        const uint slotIndex = linearStorageIndex(compactedCoordinate, cb.camera.resolution.x, cb.sparseRenderingArgs);
+        companionCoordinates = OpticalDirectCoordinatesData[slotIndex];
+      }
     }
 
     MinimalRayInteraction rayHit;
@@ -186,6 +194,6 @@ void integrate_direct_pass(uvec2 threadIndex)
     RNG rng = createRNGStream(pixelCoordinate, cb.frameIdx, RNGStream::DirectLighting, uint(companion));
     integrateDirectPath(rng, pixelCoordinate, compactedCoordinate, endpoint,
       pair.complete() ? 1.0f : selectionPdf, !companion && endpoint.primarySelectedIntegrationSurface,
-      viewRay, rayHit, surface, packedTbn, material);
+      viewRay, rayHit, surface, packedTbn, material, companion, companionCoordinates);
   }
 }

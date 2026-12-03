@@ -120,6 +120,14 @@ uvec2 storageCoordinateFromGlobalIndex(uint globalIndex, SparseRenderingArgs arg
   return storageCoordinateFromGlobalIndex(globalIndex, args.compactedStorageSquaresPerRow);
 }
 
+// Addresses a linear buffer with one element per lighting storage texel.
+uint linearStorageIndex(uvec2 coordinate, uint denseWidth, SparseRenderingArgs args)
+{
+  const uint width = args.mode == SparseRenderingMode::Off
+    ? denseWidth : args.compactedStorageSquaresPerRow * COMPACT_ACTIVE_PIXELS_STORAGE_SQUARE_SIZE;
+  return coordinate.y * width + coordinate.x;
+}
+
 // A reserved square past the capacity absorbs stores from threads with no slot. Nothing ever reads it.
 uvec2 scratchStorageCoordinate(uint squaresPerRow, uint capacity)
 {

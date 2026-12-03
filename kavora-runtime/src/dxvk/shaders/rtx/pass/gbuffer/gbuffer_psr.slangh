@@ -476,19 +476,28 @@ void geometryPSRResolverVertex(
     WaterOpticalMotion optical = {};
     if (waterOpticalPath)
     {
-      // Both endpoints must expose a local BSDF. POM and diffusion profiles need the selected surface's auxiliary data.
+      // Diffusion profiles require auxiliary data that is only available for the selected receiver.
       if (GBUFFER_FEATURE_DLSSRR && cb.enableDLSSRR && !cb.offlineReferenceAccumulation && cb.enableDirectLighting &&
           hasGBufferSlot(geometryPSRResolverState.compactedCoordinate) && material.type == surfaceMaterialTypeOpaque &&
           geometryPSRResolverState.portalSpace == PORTAL_SPACE_NONE && !interaction.isViewModel &&
           !geometryPSRResolverState.isViewModelSurface &&
-          !(cb.pomEnableDirectLighting && (geometryPSRResolverState.pomOpaqueSurfaceEncountered || polymorphicSurfaceMaterialInteractionHasHeightTexture(material))) &&
           !(cb.sssArgs.enableDiffusionProfile && material.bdata2 != 0))
       {
         const uint2 slot = geometryPSRResolverState.compactedCoordinate;
         OpticalDirectMaterial direct = { OpticalDirectMaterialData[slot] };
         if (!geometryPSRResolverState.selectedIntegrationSurface)
         {
-          direct.setOther(gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(material).data0, material);
+          const bool usesPom = cb.pomEnableDirectLighting && geometryPSRResolverState.pomOpaqueSurfaceEncountered;
+          const uint8_t objectMask = primaryRayMaskToObjectMask(geometryPSRResolverState.rayMask, false);
+          direct.setOther(gBufferMemoryPolymorphicSurfaceMaterialInteractionCreate(material).data0, material, objectMask, usesPom);
+          if (usesPom)
+          {
+            static_assert(sizeof(OpticalDirectCoordinates) == GBUFFER_OPTICAL_DIRECT_COORDINATE_WORDS * sizeof(uint),
+              "Optical direct coordinates must match the host allocation stride");
+            const uint slotIndex = linearStorageIndex(slot, cb.camera.resolution.x, cb.sparseRenderingArgs);
+            OpticalDirectCoordinatesData[slotIndex] = OpticalDirectCoordinates.create(interaction.surfaceIndex,
+              surfaceInteraction.textureCoordinates, surfaceInteraction.textureCoordinateBounds);
+          }
         }
         direct.setReceiver(geometryPSRResolverState.isTransmissionPSR, surfaceInteraction.shadowTerminatorOffset);
         OpticalDirectMaterialData[slot] = direct.words;

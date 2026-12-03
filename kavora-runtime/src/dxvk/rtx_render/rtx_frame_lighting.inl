@@ -97,6 +97,9 @@ namespace dxvk {
         ctx.takeScreenshot("sharedSubsurfaceDiffusionProfileData", rtOutput.m_sharedSubsurfaceDiffusionProfileData.image);
       }
       ctx.takeScreenshot("sharedMaterialData1", rtOutput.m_sharedMaterialData1.image);
+      if (rtOutput.m_opticalDirectMaterial.isValid()) {
+        ctx.takeScreenshot("opticalDirectMaterial", rtOutput.m_opticalDirectMaterial.image);
+      }
       ctx.takeScreenshot("sharedFlags", rtOutput.m_sharedFlags.image);
       if (!rtOutput.m_sharedFlagsDense.empty()) {
         ctx.takeScreenshot("sharedFlagsDense", rtOutput.m_sharedFlagsDense.image(Resources::AccessType::Read));

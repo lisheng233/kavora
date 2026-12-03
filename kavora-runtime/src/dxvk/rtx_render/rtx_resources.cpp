@@ -672,6 +672,25 @@ namespace dxvk {
       opticalDirectMaterial = createImageResource(ctx, "optical direct material", compactedExtent, VK_FORMAT_R32G32B32A32_UINT);
     }
 
+    auto& opticalCoordinates = m_raytracingOutput.m_opticalDirectCoordinates;
+    const bool traceDisplacementShadows = opticalDirectMaterial.isValid() && sceneManager.getActivePOMCount() > 0 &&
+      RtxOptions::Displacement::mode() != DisplacementMode::Off && RtxOptions::Displacement::enableDirectLighting();
+    if (traceDisplacementShadows) {
+      const VkDeviceSize bytes = VkDeviceSize(compactedExtent.width) * compactedExtent.height *
+        GBUFFER_OPTICAL_DIRECT_COORDINATE_WORDS * sizeof(uint32_t);
+      if (opticalCoordinates == nullptr || opticalCoordinates->info().size != bytes) {
+        DxvkBufferCreateInfo info = {};
+        info.size = bytes;
+        info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
+        info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        opticalCoordinates = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+          DxvkMemoryStats::Category::RTXBuffer, "optical direct displacement coordinates");
+      }
+    } else {
+      opticalCoordinates = nullptr;
+    }
+
     // A resource with no alias host is kept across frames; constructing it allocates and clears a new image.
     auto keepOrCreate = [&](AliasedResource& resource, const VkExtent3D& extent, const VkFormat format, const char* name) {
       if (resource.empty() || resource.imageInfo().extent != extent || resource.imageInfo().format != format) {

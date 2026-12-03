@@ -63,6 +63,10 @@ namespace dxvk {
            << ",\"attenuationEncoding\":\"" << (args.enableRaytracedRenderTarget ? "RGB9E5" : "R11G11B10_UNORM") << '"'
            << ",\"enableSeparatedDenoisers\":" << args.enableSeparatedDenoisers
            << ",\"enableRtxdi\":" << args.enableRtxdi << ",\"enableNrc\":" << args.enableNrc
+           << ",\"nrcTerminationHeuristic\":" << args.nrcArgs.nrcConstants.enableTerminationHeuristic
+           << ",\"nrcIncludesDirect\":" << args.nrcArgs.nrcConstants.radianceCacheDirect
+           << ",\"enableDirectLighting\":" << args.enableDirectLighting << ",\"pomDirect\":" << args.pomEnableDirectLighting
+           << ",\"offlineReferenceAccumulation\":" << args.offlineReferenceAccumulation
            << ",\"sunLayer\":0,\"worldToKilometers\":" << args.volumeArgs.air.worldToKilometers
            << ",\"projectionScale\":" << (args.volumeArgs.air.worldToKilometers > 0 ? AIR_SHADOW_PROJECTION_SCALE_KM / args.volumeArgs.air.worldToKilometers : 0.0f)
            << ",\"directionToLight\":[" << args.volumeArgs.air.lights[0].directionToLight.x << ',' << args.volumeArgs.air.lights[0].directionToLight.y << ',' << args.volumeArgs.air.lights[0].directionToLight.z << ']'

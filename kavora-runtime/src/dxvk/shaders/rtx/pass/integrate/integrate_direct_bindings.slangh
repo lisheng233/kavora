@@ -24,6 +24,7 @@
 #include "rtx/pass/integrate/integrate_direct_binding_indices.h"
 
 #include "rtx/algorithm/rtxdi/rtxdi.slangh"
+import "rtx/concept/surface_material/optical_direct_material.slang";
 
 // Shared Inputs
 [[vk::binding(INTEGRATE_DIRECT_BINDING_SKYPROBE)]]
@@ -52,6 +53,9 @@ Texture2D<uint> SharedMaterialData1;
 
 [[vk::binding(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_MATERIAL_INPUT)]]
 Texture2D<uint4> OpticalDirectMaterialData;
+
+[[vk::binding(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_COORDINATES_INPUT)]]
+StructuredBuffer<OpticalDirectCoordinates> OpticalDirectCoordinatesData;
 
 [[vk::binding(INTEGRATE_DIRECT_BINDING_SHARED_TEXTURE_COORD_INPUT)]]
 Texture2D<uint4> SharedTextureCoord;

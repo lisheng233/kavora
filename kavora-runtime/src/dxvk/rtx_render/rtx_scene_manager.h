@@ -221,7 +221,7 @@ public:
   uint32_t getStartInMediumMaterialIndex() { return m_startInMediumMaterialIndex; }
   uint32_t getWaterMediumMaterialIndex() const { return m_waterMediumMaterialIndex; }
   
-  uint32_t getActivePOMCount() {return m_activePOMCount;}
+  uint32_t getActivePOMCount() const { return m_activePOMCount; }
   bool hasSimulatedWater() const { return m_simulatedWaterCount != 0; }
   bool hasTranslucentSurfaces() const { return m_translucentSurfaceCount != 0; }
   uint32_t getSludgeWaterMaterialIndex() const { return m_sludgeWaterMaterialIndex; }

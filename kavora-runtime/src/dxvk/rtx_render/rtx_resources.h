@@ -296,6 +296,7 @@ namespace dxvk
       Resource m_sharedMaterialData0;
       Resource m_sharedMaterialData1;
       Resource m_opticalDirectMaterial;
+      Rc<DxvkBuffer> m_opticalDirectCoordinates;
       Resource m_sharedMediumState;
       AliasedResource m_sharedBiasCurrentColorMask;
       AliasedResource m_sharedSurfaceIndex;

@@ -31,6 +31,7 @@ namespace dxvk {
     &RaytracingFrame::m_sharedMaterialData0,
     &RaytracingFrame::m_sharedMaterialData1,
     &RaytracingFrame::m_opticalDirectMaterial,
+    &RaytracingFrame::m_opticalDirectCoordinates,
     &RaytracingFrame::m_sharedTextureCoord,
     &RaytracingFrame::m_sharedSurfaceIndex,
     &RaytracingFrame::m_sharedSubsurfaceData,
