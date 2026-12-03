@@ -230,6 +230,13 @@ public interface IAirLightVisibility
 {
   static float projectedVisibility(AirArgs args, uint light, float3 position);
   static FogShadowFootprint fogShadow(AirArgs args, uint light, float3 origin, float3 direction, float length, float center);
+  // Refine a previously unresolved interval up to the next projection boundary.
+  static float fogShadowCell(AirArgs args, uint light, float3 origin, float3 direction,
+    float begin, float end, float center, out FogShadowFootprint shadow)
+  {
+    shadow = FogShadowFootprint.unresolved(end - begin);
+    return end;
+  }
   static float cloudTransmission(uint light, float3 position, float3 direction);
   static float cloudBeam(uint light, float3 position, float3 span);
   static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end);

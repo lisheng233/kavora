@@ -2,7 +2,7 @@
 #pragma once
 
 import "rtx/pass/air_parameters.slang";
-#include "rtx/utility/math.slangh"
+import "rtx/utility/orthonormal_basis.slang";
 #include "rtx/pass/volumetrics/air_shadow.h"
 
 // Parallel light rays share a column. Concentrate its transverse resolution around the observer.
@@ -14,7 +14,7 @@ struct AirShadowGrid
   __init(AirArgs args, uint index)
   {
     light = args.lights[index].directionToLight;
-    calcOrthonormalBasis(light, u, v);
+    orthonormalBasis(light, u, v);
     scale = 0.064f / args.worldToKilometers;
   }
 
@@ -28,10 +28,35 @@ struct AirShadowGrid
     return (0.5f + 0.5f * plane / (scale + abs(plane))) * AIR_SHADOW_RESOLUTION - 0.5f;
   }
 
+  float2 unproject(float2 pixel)
+  {
+    const float2 q = ((pixel + 0.5f) / AIR_SHADOW_RESOLUTION) * 2.0f - 1.0f;
+    return scale * q / (1.0f - abs(q));
+  }
+
   float3 offset(uint2 pixel)
   {
-    const float2 q = ((float2(pixel) + 0.5f) / AIR_SHADOW_RESOLUTION) * 2.0f - 1.0f;
-    const float2 plane = scale * q / (1.0f - abs(q));
+    const float2 plane = unproject(float2(pixel));
     return u * plane.x + v * plane.y;
+  }
+
+  // The projection is nonlinear but its integer grid lines have planar preimages.
+  // Solve crossings in world units against the original ray, including reverse travel.
+  float cellExit(float2 plane, float2 slope, float begin, float end)
+  {
+    const float2 pixel = project(plane + slope * begin);
+    float2 edge = select(slope < 0, ceil(pixel) - 1.0f, floor(pixel) + 1.0f);
+    const float2 divisor = select(slope != 0, slope, 1.0f);
+    float2 crossing = (unproject(clamp(edge, 0, AIR_SHADOW_RESOLUTION - 1)) - plane) / divisor;
+    // Rounding at a boundary can leave a ray in the cell it just exited.
+    const bool2 passed = crossing <= begin;
+    if (any(passed))
+    {
+      edge += select(passed, sign(slope), 0.0f);
+      crossing = (unproject(clamp(edge, 0, AIR_SHADOW_RESOLUTION - 1)) - plane) / divisor;
+    }
+    crossing = select((slope != 0) && (edge >= 0) && (edge < AIR_SHADOW_RESOLUTION) && (crossing > begin),
+      crossing, end);
+    return min(end, min(crossing.x, crossing.y));
   }
 };

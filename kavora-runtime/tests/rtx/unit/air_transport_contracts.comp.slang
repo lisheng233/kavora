@@ -14,6 +14,9 @@ import "rtx/pass/air_parameters.slang";
 import "rtx/pass/volume_parameters.slang";
 #include "rtx/utility/volume_integral.h"
 #include "rtx/utility/height_fog.h"
+#ifndef FOG_CONTROL_CONTRACT
+#include "rtx/algorithm/air_shadow_grid.slangh"
+#endif
 
 StructuredBuffer<float4> Origins;
 RWStructuredBuffer<float4> Results;
@@ -198,15 +201,30 @@ struct ColumnFog : IAtmosphereFog
   }
   static float3 transmittance(VolumeArgs args, float3 origin, float3 direction, float distance)
   { return volumeTransmittance(args.attenuationCoefficient, distance); }
+  static override float3 directionalTransmission(VolumeArgs args, float3 origin, float3 direction) { return 1; }
 };
 
 // The projected footprint is fully covered. A narrow opening can only
 // contribute through the scene query; the independent SH source is unchanged.
-struct CoveredColumn : IAirLightVisibility
+struct CoveredColumn<let ProjectOpening : bool> : IAirLightVisibility
 {
   static float projectedVisibility(AirArgs args, uint light, float3 position) { return 0; }
   static FogShadowFootprint fogShadow(AirArgs args, uint light, float3 origin, float3 direction, float length, float center)
   { return FogShadowFootprint.fromDepths(1e20f, -1e20f, float4(1, 0, 0, 0), 0, 0, length); }
+  static override float fogShadowCell(AirArgs args, uint light, float3 origin, float3 direction,
+    float begin, float end, float center, out FogShadowFootprint shadow)
+  {
+    if (ProjectOpening)
+    {
+      const float x = origin.x + begin;
+      const float next = x < 1.5f ? min(end, 1.5f - origin.x) :
+        x < 3.5f ? min(end, 3.5f - origin.x) : end;
+      shadow = x >= 1.5f && x < 3.5f ? FogShadowFootprint.clear() : FogShadowFootprint.unresolved(next - begin);
+      return next;
+    }
+    shadow = FogShadowFootprint.unresolved(end - begin);
+    return end;
+  }
   static float2 cloudShadowRange(float3 origin, float3 direction, float3 toLight, float end) { return 0; }
   static float cloudTransmission(uint light, float3 position, float3 direction) { return 1; }
   static float cloudBeam(uint light, float3 position, float3 span) { return 1; }
@@ -215,9 +233,7 @@ struct CoveredColumn : IAirLightVisibility
   static float3 diffuseIncident(float3 exterior, float3 position) { return exterior; }
 };
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void cameraFogColumn(uint index : SV_DispatchThreadID)
+void probeFogColumn<let ProjectOpening : bool>(uint index)
 {
   if (index >= Count) return;
   const float4 depths = Origins[index];
@@ -237,7 +253,7 @@ void cameraFogColumn(uint index : SV_DispatchThreadID)
   }
   const AirTables tables = { Texture2D<float4>(Transmission), Texture2D<float4>(Scattering), SamplerState(TableSampler), 0 };
   const AtmosphereRay ray = createAtmosphereRay<ColumnFog>(volume, float3(0), float3(1, 0, 0), depths.z);
-  var haze = IntegratedAtmosphereHaze<ColumnFog, NeuralFogRadiance, CoveredColumn, true, true>(
+  var haze = IntegratedAtmosphereHaze<ColumnFog, NeuralFogRadiance, CoveredColumn<ProjectOpening>, true, true>(
     NeuralFogRadiance(Sampler3D<float4>(Volume)), volume, ray, depths.z, tables);
   FogScatterEstimate estimate = FogScatterEstimate(proposal.w);
   AtmosphereSegment prefix = emptyAtmosphereSegment();
@@ -257,6 +273,24 @@ void cameraFogColumn(uint index : SV_DispatchThreadID)
   }
   const FogScatterSample sample = estimate.sample();
   Results[3 * index + 2] = float4(sample.weight, sample.distance);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void cameraFogColumn(uint index : SV_DispatchThreadID) { probeFogColumn<false>(index); }
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void crossedFogColumn(uint index : SV_DispatchThreadID) { probeFogColumn<true>(index); }
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void shadowGridExit(uint index : SV_DispatchThreadID)
+{
+  if (index >= Count) return;
+  const float4 path = Origins[index], bounds = Directions[index];
+  const AirShadowGrid grid = AirShadowGrid(Air, 0);
+  Results[index] = grid.cellExit(path.xy, path.zw, bounds.x, bounds.y);
 }
 
 [shader("compute")]

@@ -77,6 +77,13 @@ public struct FogShadowFootprint
     result.weights.x = 1;
     return result;
   }
+
+  public static FogShadowFootprint unresolved(float length)
+  {
+    FogShadowFootprint result = {};
+    result.queryRange = float2(0, length);
+    return result;
+  }
 };
 
 public struct ProjectedFogBeam : IBeamKernel

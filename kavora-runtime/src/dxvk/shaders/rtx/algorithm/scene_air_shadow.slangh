@@ -47,6 +47,30 @@ struct SceneAirVisibility : IAirLightVisibility
       dot(direction, grid.light) * length, length);
   }
 
+  static override float fogShadowCell(AirArgs args, uint light, float3 origin, float3 direction,
+    float begin, float end, float center, out FogShadowFootprint shadow)
+  {
+    const AirShadowGrid grid = AirShadowGrid(args, light);
+    const float3 offset = origin - cameraGetWorldPosition(cb.camera);
+    const float2 plane = float2(dot(offset, grid.u), dot(offset, grid.v));
+    const float2 slope = float2(dot(direction, grid.u), dot(direction, grid.v));
+    const float next = grid.cellExit(plane, slope, begin, end);
+    const float2 pixel = grid.project(plane + slope * (0.5f * (begin + next)));
+    if (all(floor(pixel) == floor(grid.project(plane + slope * center))))
+    {
+      shadow = FogShadowFootprint.unresolved(next - begin);
+    }
+    else
+    {
+      float4 opaque, material, weights;
+      shadowTaps(light, pixel, opaque, material, weights);
+      const float dz = dot(direction, grid.light);
+      shadow = FogShadowFootprint.fromDepths(opaque, material, weights, dot(offset, grid.light) + dz * begin,
+        dz * (next - begin), next - begin);
+    }
+    return next;
+  }
+
   static float3 directFogTransmission(AirArgs args, uint light, float3 position, float3 fogTransmission, bool water)
   {
 #ifdef AIR_SHADOW_HAS_GEOMETRY

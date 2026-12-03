@@ -336,6 +336,7 @@ public struct FogScatterEstimate
   float3 extinction;
   float3 normalizedScattering;
   public uint lightIndex;
+  uint2 refinedShadowCells;
   // Integrals of visible scattering and distance times visible scattering in the cache slab.
   public float3 localMass;
   float3 localFirstMoment;
@@ -348,6 +349,7 @@ public struct FogScatterEstimate
     extinction = 0;
     normalizedScattering = 0;
     lightIndex = 0;
+    refinedShadowCells = 0;
     localMass = 0;
     localFirstMoment = 0;
   }
@@ -468,6 +470,56 @@ struct AirCloudShadowQuadrature
     return max(illuminated, 0.0f);
   }
 };
+
+float3 integrateCameraFogBeam<Visibility : IAirLightVisibility>(AirArgs air, uint light, uint airCell,
+  AtmosphereRay ray, float start, float center, BeerBeam beer, float2 cloudSpan, float airEnd, bool crossesCloud,
+  float3 visibleScattering, float importance, inout FogScatterEstimate estimate, inout AirCloudShadowQuadrature cloud)
+{
+  const float3 origin = ray.origin + ray.direction * start;
+  const FogShadowFootprint shadow = Visibility.fogShadow(air, light, origin, ray.direction, beer.length, center);
+  const ProjectedFogBeam beam = { beer, shadow };
+  float3 lit = beam.prefix(beer.length);
+  if (crossesCloud && any(lit > 0))
+    lit = cloud.integrate<Visibility, ProjectedFogBeam>(airCell, light, cloudSpan, ray, airEnd,
+      start, start + beer.length, beam, lit);
+
+  // A dark stencil at the optical centroid can straddle several sunlit gaps
+  // along the view ray. Integrate those gaps at their actual light-space cells.
+  // All unvisited, covered and material intervals still share one scene query.
+  const float end = shadow.queryRange.y;
+  float pending = shadow.queryRange.x;
+  float cursor = pending;
+  static const uint maxCellsPerLightRay = 8;
+  [loop]
+  while (cursor < end && estimate.refinedShadowCells[light] < maxCellsPerLightRay)
+  {
+    FogShadowFootprint local;
+    const float next = Visibility.fogShadowCell(air, light, origin, ray.direction, cursor, end, center, local);
+    const float length = next - cursor;
+    if (length <= 0.0f) break;
+    // An unchanged stencil containing the original node needs no refinement.
+    if (cursor <= center && center <= next && next == end && local.queryRange.y - local.queryRange.x == length) break;
+    estimate.refinedShadowCells[light]++;
+    if (local.queryRange.y - local.queryRange.x < length)
+    {
+      const float resolvedBegin = cursor + (local.rising ? local.queryRange.y : 0.0f);
+      const float resolvedEnd = local.rising ? next : cursor + local.queryRange.x;
+      estimate.addLight(light, start, float2(pending, resolvedBegin), beer, visibleScattering, importance);
+      pending = resolvedEnd;
+      const BeerBeam subBeer = { length, beer.extinction,
+        volumeSourceIntegral(beer.extinction, length, exp(-beer.extinction * length)) };
+      const ProjectedFogBeam subBeam = { subBeer, local };
+      float3 subLit = subBeam.prefix(length);
+      if (crossesCloud && any(subLit > 0))
+        subLit = cloud.integrate<Visibility, ProjectedFogBeam>(airCell, light, cloudSpan, ray, airEnd,
+          start + cursor, start + next, subBeam, subLit);
+      lit += exp(-beer.extinction * cursor) * subLit;
+    }
+    cursor = next;
+  }
+  estimate.addLight(light, start, float2(pending, end), beer, visibleScattering, importance);
+  return lit;
+}
 
 // Air and fog share the view transmittance. Cloud shadow queries are anchored
 // to air cells; scene depth visibility is evaluated within the visible range.
@@ -659,21 +711,14 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
           if (cameraDirect && deterministicFog)
           {
             const float3 position = from + direction * center;
-            const FogShadowFootprint shadow = Visibility.fogShadow(args.air, light, from, direction, length, center);
             const float phase = fogPhase(args.volumetricFogAnisotropy, ray.airPhase.cosine[light]);
-            // The deferred part has disjoint support from projected sunlight.
-            // Source selection uses extraterrestrial irradiance so atmospheric
-            // attenuation at this quadrature node cannot exclude a lit path.
-            fogEstimate.addLight(light, previous, shadow.queryRange, beer,
-              prefixTransmission * result.transmittance * fogMedium.scattering,
-              proposalScale * phase * max(celestial.irradiance.x, max(celestial.irradiance.y, celestial.irradiance.z)));
-            const ProjectedFogBeam beam = { beer, shadow };
-            float3 lit = beam.prefix(length);
+            const float importance = proposalScale * phase *
+              max(celestial.irradiance.x, max(celestial.irradiance.y, celestial.irradiance.z));
+            const float3 lit = integrateCameraFogBeam<Visibility>(args.air, light, airCell, ray, previous, center, beer,
+              span, grid.airEnd, crossesCloudShadow, prefixTransmission * result.transmittance * fogMedium.scattering,
+              importance, fogEstimate, cloudShadow);
             if (any(lit > 0.0f))
             {
-              if (crossesCloudShadow)
-                lit = cloudShadow.integrate<Visibility, ProjectedFogBeam>(airCell, light, span, ray,
-                  grid.airEnd, previous, next, beam, lit);
               const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, position);
               if (any(irradiance > 0.0f))
                 incoming += fogMedium.scattering * lit * irradiance * phase *

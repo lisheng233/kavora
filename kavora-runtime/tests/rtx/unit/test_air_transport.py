@@ -134,7 +134,8 @@ class Probe:
             program = self.device.load_program("air_transport_contracts.comp.slang", [entry])
             self.kernels[entry] = self.device.create_compute_kernel(program)
         transport = entry in ("integrate", "underRoof", "crossedShadow")
-        stride = 5 if transport else 3 if entry == "cameraFogColumn" else 1
+        camera_column = entry in ("cameraFogColumn", "crossedFogColumn")
+        stride = 5 if transport else 3 if camera_column else 1
         output = self.device.create_buffer(element_count=len(origins) * stride, struct_size=16,
                                           usage=spy.BufferUsage.unordered_access)
         bindings = {"Air": args, "Origins": self.device.create_buffer(data=origins, usage=spy.BufferUsage.shader_resource),
@@ -146,7 +147,7 @@ class Probe:
             bindings["DiffuseBoundary"] = list(diffuse_boundary)
         elif entry == "fogSky":
             bindings["Volume"] = self.bindings["Volume"]
-        elif entry == "cameraFogColumn":
+        elif camera_column:
             bindings.update({key: self.bindings[key] for key in ("Volume", "Transmission", "Scattering", "TableSampler")})
         self.kernels[entry].dispatch(thread_count=[len(origins), 1, 1], vars=bindings)
         return output.to_numpy().view(np.float32).reshape(len(origins), stride, 4)
@@ -310,6 +311,7 @@ def check_camera_fog_column(probe):
         full = probe.run("cameraFogColumn", args, [[front, window, far, 0]] * count, queries)
         thin = probe.run("cameraFogColumn", args, [[front, window, far, 1]] * count, queries)
         baseline = probe.run("cameraFogColumn", args, [[front, window, far, 0]] * count, uniform)
+        crossed = probe.run("crossedFogColumn", args, [[front, window, far, 0]] * count, uniform)
     finally:
         probe.bindings["Volume"] = default_volume
 
@@ -317,6 +319,13 @@ def check_camera_fog_column(probe):
         return -np.expm1(-extinction * depth) / extinction
 
     front_mass = scatter * integral(front)
+    phase = .75 / (4 * np.pi * 1.25**1.5)
+    projected = scatter * (integral(front) - integral(1.5)) * phase
+    np.testing.assert_allclose(crossed[0, 0, :3] - baseline[0, 0, :3], projected, atol=3e-7)
+    sample = crossed[:, 2]
+    assert not np.any((sample[:, 3] > 1.5) & (sample[:, 3] < 3.5))
+    mass = scatter * (integral(far) - integral(3.5) + integral(1.5))
+    np.testing.assert_allclose(sample[:, :3].mean(axis=0), mass, atol=.0002)
     np.testing.assert_allclose(full[:, :2], np.broadcast_to(
         [[*(front_mass * incident), luma @ (fog * integral(front))],
          [*np.exp(-extinction * front), luma @ front_mass]], full[:, :2].shape), atol=3e-7, rtol=3e-6)
@@ -345,6 +354,26 @@ def check_camera_fog_column(probe):
     assert np.all((sample[:, 3] > front) & (sample[:, 3] <= window))
     np.testing.assert_allclose(sample[:, :3].mean(axis=0, dtype=np.float64), window_mass, atol=5e-7, rtol=0)
     print("PASS finite camera fog M/W and SH; compensated three-span proposals and a depth-clipped thin lit slab")
+
+
+def check_shadow_grid(probe):
+    args = parameters()
+    # Solve against all light-space grid planes in double precision, independent of the DDA.
+    q = 2 * (np.arange(256) + .5) / 256 - 1
+    planes = (.064 / args["worldToKilometers"]) * q / (1 - np.abs(q))
+    paths, intervals, expected = [], [], []
+    for origin in ((0, 0), (35, -47), (-30000, 70)):
+        for slope in ((0, 1), (-1, 0), (.5, -.75), (0, 0)):
+            for begin in (0, 2.67, 15.12):
+                end = begin + 400
+                crossings = [(planes - a) / b for a, b in zip(origin, slope) if b]
+                forward = [t for axis in crossings for t in axis if begin < t < end]
+                paths.append([*origin, *slope])
+                intervals.append([begin, end, 0, 0])
+                expected.append(min([end, *forward]))
+    actual = probe.run("shadowGridExit", args, paths, intervals)[:, 0, 0]
+    np.testing.assert_allclose(actual, expected, atol=.00008)
+    print("PASS light-space cell exits for forward, reverse, diagonal, stationary and border rays")
 
 
 def check_optical_path_reservoir(probe):
@@ -475,6 +504,7 @@ def main():
             np.testing.assert_allclose(measured, expected, atol=3e-4)
     print("PASS sampled RGB water transport at four foreground/background endpoints")
     check_camera_fog_column(probe)
+    check_shadow_grid(probe)
     check_optical_path_reservoir(probe)
     origins = [[2000, 64, -3000, end] for end in (16, 1e8, 1e8, 1e8)]
     origins.append([2000, 5000, -3000, 1e8])
