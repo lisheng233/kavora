@@ -98,7 +98,7 @@ namespace dxvk {
       }
       ctx.takeScreenshot("sharedMaterialData1", rtOutput.m_sharedMaterialData1.image);
       if (rtOutput.m_opticalDirectMaterial.isValid()) {
-        ctx.takeScreenshot("opticalReceiverIndirect", rtOutput.m_opticalDirectMaterial.image);
+        ctx.takeScreenshot("opticalDirectMaterial", rtOutput.m_opticalDirectMaterial.image);
       }
       ctx.takeScreenshot("sharedFlags", rtOutput.m_sharedFlags.image);
       if (!rtOutput.m_sharedFlagsDense.empty()) {

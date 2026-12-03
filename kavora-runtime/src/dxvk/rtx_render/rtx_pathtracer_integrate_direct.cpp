@@ -54,7 +54,7 @@ namespace dxvk {
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SHARED_INTEGRATION_SURFACE_PDF_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SHARED_MATERIAL_DATA0_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SHARED_MATERIAL_DATA1_INPUT)
-        RW_TEXTURE2D(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_MATERIAL_INPUT_OUTPUT)
+        TEXTURE2D(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_MATERIAL_INPUT)
         STRUCTURED_BUFFER(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_COORDINATES_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SHARED_TEXTURE_COORD_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SHARED_SURFACE_INDEX_INPUT)
@@ -152,7 +152,7 @@ namespace dxvk {
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SHARED_SHADOW_TERMINATOR_FIX_INPUT, resources.get<&RaytracingFrame::getCurrentSharedTerminatorFix>().view, nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SHARED_MATERIAL_DATA0_INPUT, resources.get<&RaytracingFrame::m_sharedMaterialData0>().view, nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SHARED_MATERIAL_DATA1_INPUT, resources.get<&RaytracingFrame::m_sharedMaterialData1>().view, nullptr);
-    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_MATERIAL_INPUT_OUTPUT, resources.get<&RaytracingFrame::m_opticalDirectMaterial>().view, nullptr);
+    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_MATERIAL_INPUT, resources.get<&RaytracingFrame::m_opticalDirectMaterial>().view, nullptr);
     ctx->bindResourceBuffer(INTEGRATE_DIRECT_BINDING_OPTICAL_DIRECT_COORDINATES_INPUT, optionalBufferSlice(resources.get<&RaytracingFrame::m_opticalDirectCoordinates>()));
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SHARED_TEXTURE_COORD_INPUT, resources.get<&RaytracingFrame::m_sharedTextureCoord>().view, nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SHARED_SURFACE_INDEX_INPUT, resources.get<&RaytracingFrame::m_sharedSurfaceIndex>().view(Resources::AccessType::Read), nullptr);

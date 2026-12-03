@@ -171,17 +171,9 @@ namespace dxvk {
         TEXTURE2D(INTEGRATE_NEE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT)
         STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_PRIMITIVE_ID_PREFIX_SUM_INPUT)
         TEXTURE2D(INTEGRATE_NEE_BINDING_NRC_TRAINING_QUERY_RESERVOIR_INPUT)
-        TEXTURE2D(INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_NORMAL_INPUT)
-        TEXTURE2D(INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_VIEW_INPUT)
-        TEXTURE2D(INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_ALBEDO_INPUT)
-        TEXTURE2D(INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_CONE_INPUT)
-        STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_OPTICAL_NRC_RADIANCE_INPUT)
 
         RW_TEXTURE2D(INTEGRATE_NEE_BINDING_PRIMARY_BASE_REFLECTIVITY_INPUT_OUTPUT)
         RW_STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_NRC_TRAINING_PATH_VERTICES_INPUT_OUTPUT)
-        RW_TEXTURE2D(INTEGRATE_NEE_BINDING_OPTICAL_RECEIVER_INPUT_OUTPUT)
-        RW_STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_OPTICAL_NRC_PARAMS_INPUT_OUTPUT)
-        RW_STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_OPTICAL_NRC_COUNTERS_INPUT_OUTPUT)
 
         RW_TEXTURE2D(INTEGRATE_NEE_BINDING_PRIMARY_INDIRECT_DIFFUSE_RADIANCE_HIT_DISTANCE_OUTPUT)
         RW_TEXTURE2D(INTEGRATE_NEE_BINDING_PRIMARY_INDIRECT_SPECULAR_RADIANCE_HIT_DISTANCE_OUTPUT)
@@ -392,8 +384,6 @@ namespace dxvk {
     VkExtent3D workgroups = util::computeBlockCount(rayDims, VkExtent3D { INTEGRATE_NEE_THREADS_DISPATCH_WIDTH, INTEGRATE_NEE_THREADS_DISPATCH_HEIGHT, 1 });
     Rc<DxvkBuffer> primitiveIDPrefixSumBuffer = ctx->getSceneManager().getCurrentFramePrimitiveIDPrefixSumBuffer();
     NeuralRadianceCache& nrc = ctx->getCommonObjects()->metaNeuralRadianceCache();
-    const auto& opticalReceiver = resources.get<&RaytracingFrame::m_opticalDirectMaterial>();
-    const bool useOpticalNrc = opticalReceiver.isValid() && nrc.isFrameReady();
 
     ScopedGpuProfileZone(ctx, "Integrate NEE");
     ctx->setFramePassStage(RtxFramePassStage::NEE_Integration);
@@ -423,19 +413,11 @@ namespace dxvk {
     ctx->bindResourceView(INTEGRATE_NEE_BINDING_PRIMARY_POSITION_ERROR_INPUT, resources.get<&RaytracingFrame::m_primaryPositionError>().view, nullptr);
     ctx->bindResourceView(INTEGRATE_NEE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT, resources.get<&RaytracingFrame::m_indirectRadianceHitDistance>().view(Resources::AccessType::Read), nullptr);
     ctx->bindResourceBuffer(INTEGRATE_NEE_BINDING_PRIMITIVE_ID_PREFIX_SUM_INPUT, DxvkBufferSlice(primitiveIDPrefixSumBuffer, 0, primitiveIDPrefixSumBuffer->info().size));
-    ctx->bindResourceView(INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_NORMAL_INPUT, useOpticalNrc ? resources.get<&RaytracingFrame::m_secondaryWorldShadingNormal>().view : nullptr, nullptr);
-    ctx->bindResourceView(INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_VIEW_INPUT, useOpticalNrc ? resources.get<&RaytracingFrame::m_secondaryViewDirection>().view(Resources::AccessType::Read) : nullptr, nullptr);
-    ctx->bindResourceView(INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_ALBEDO_INPUT, useOpticalNrc ? resources.get<&RaytracingFrame::m_secondaryAlbedo>().view : nullptr, nullptr);
-    ctx->bindResourceView(INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_CONE_INPUT, useOpticalNrc ? resources.get<&RaytracingFrame::m_secondaryConeRadius>().view(Resources::AccessType::Read) : nullptr, nullptr);
-    ctx->bindResourceBuffer(INTEGRATE_NEE_BINDING_OPTICAL_NRC_RADIANCE_INPUT, useOpticalNrc ? nrc.getBufferSlice(*ctx, NeuralRadianceCache::ResourceType::QueryRadiance) : DxvkBufferSlice());
 
     // Inputs / Outputs
 
     ctx->bindResourceView(INTEGRATE_NEE_BINDING_PRIMARY_BASE_REFLECTIVITY_INPUT_OUTPUT, resources.get<&RaytracingFrame::m_primaryBaseReflectivity>().view(Resources::AccessType::ReadWrite), nullptr);
     ctx->bindResourceBuffer(INTEGRATE_NEE_BINDING_NRC_TRAINING_PATH_VERTICES_INPUT_OUTPUT, nrc.getBufferSlice(*ctx, NeuralRadianceCache::ResourceType::TrainingPathVertices));
-    ctx->bindResourceView(INTEGRATE_NEE_BINDING_OPTICAL_RECEIVER_INPUT_OUTPUT, useOpticalNrc ? opticalReceiver.view : nullptr, nullptr);
-    ctx->bindResourceBuffer(INTEGRATE_NEE_BINDING_OPTICAL_NRC_PARAMS_INPUT_OUTPUT, useOpticalNrc ? nrc.getBufferSlice(*ctx, NeuralRadianceCache::ResourceType::QueryRadianceParams) : DxvkBufferSlice());
-    ctx->bindResourceBuffer(INTEGRATE_NEE_BINDING_OPTICAL_NRC_COUNTERS_INPUT_OUTPUT, useOpticalNrc ? nrc.getBufferSlice(*ctx, NeuralRadianceCache::ResourceType::Counters) : DxvkBufferSlice());
 
     // Outputs
 

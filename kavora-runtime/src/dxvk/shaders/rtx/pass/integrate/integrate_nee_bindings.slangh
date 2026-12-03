@@ -92,21 +92,6 @@ StructuredBuffer<uint> PrimitiveIDPrefixSum;
 layout(binding = INTEGRATE_NEE_BINDING_NRC_TRAINING_QUERY_RESERVOIR_INPUT)
 Texture2D<uint> NrcTrainingQueryReservoir;
 
-layout(r32ui, binding = INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_NORMAL_INPUT)
-Texture2D<uint> OpticalSecondaryNormal;
-
-layout(rg16_snorm, binding = INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_VIEW_INPUT)
-Texture2D<float2> OpticalSecondaryView;
-
-layout(rgb10_a2, binding = INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_ALBEDO_INPUT)
-Texture2D<float4> OpticalSecondaryAlbedo;
-
-layout(r16f, binding = INTEGRATE_NEE_BINDING_OPTICAL_SECONDARY_CONE_INPUT)
-Texture2D<float> OpticalSecondaryCone;
-
-layout(binding = INTEGRATE_NEE_BINDING_OPTICAL_NRC_RADIANCE_INPUT)
-StructuredBuffer<float3> OpticalNrcRadiance;
-
 // Primary Inputs/Outputs
 
 layout(rgb10_a2, binding = INTEGRATE_NEE_BINDING_PRIMARY_BASE_REFLECTIVITY_INPUT_OUTPUT)
@@ -117,14 +102,6 @@ RWTexture2D<float4> PrimaryBaseReflectivity;
 layout(binding = INTEGRATE_NEE_BINDING_NRC_TRAINING_PATH_VERTICES_INPUT_OUTPUT)
 NRC_RW_STRUCTURED_BUFFER(NrcPackedPathVertex) TrainingPathVertices;
 
-layout(rgba32ui, binding = INTEGRATE_NEE_BINDING_OPTICAL_RECEIVER_INPUT_OUTPUT)
-RWTexture2D<uint4> OpticalReceiverData;
-
-layout(binding = INTEGRATE_NEE_BINDING_OPTICAL_NRC_PARAMS_INPUT_OUTPUT)
-RWStructuredBuffer<NrcRadianceParams> OpticalNrcParams;
-
-layout(binding = INTEGRATE_NEE_BINDING_OPTICAL_NRC_COUNTERS_INPUT_OUTPUT)
-RWStructuredBuffer<uint> OpticalNrcCounters;
 
 // Outputs
 

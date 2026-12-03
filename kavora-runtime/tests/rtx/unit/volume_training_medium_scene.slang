@@ -235,7 +235,7 @@ RAB_RandomSamplerState RAB_InitRandomSampler(uint2 index, uint frame, uint pass)
 float RAB_GetNextRandom(inout RAB_RandomSamplerState random) { return float(random.index++ & 7u) / 8; }
 static const uint SkySamples = 0, NrcSurfaceParams = 0, NrcSurfaceCounters = 0, NrcSurfaceRadiance = 0;
 static const uint VolumeWeights = 0, VolumeEncoding = 0;
-struct SurfaceNrcQueryQueue { uint params, counters, radiance; };
+struct VolumeNrcSurfaceCache { uint params, counters, radiance; };
 VolumeRadiance volumeNrcRootTarget(float3 position, uint sky, float prior, inout RAB_RandomSamplerState random,
   out uint medium, out float skyTransmission)
 {
@@ -246,7 +246,7 @@ VolumeRadiance volumeNrcRootTarget(float3 position, uint sky, float prior, inout
   radiance.moments[0] = float4(position, prior);
   return radiance;
 }
-VolumeNrcContinuationTarget volumeNrcTraceContinuation(float3 position, uint medium, uint sky, SurfaceNrcQueryQueue surface,
+VolumeNrcContinuationTarget volumeNrcTraceContinuation(float3 position, uint medium, uint sky, VolumeNrcSurfaceCache surface,
   uint weights, uint encoding, bool allowBootstrap, inout RAB_RandomSamplerState random)
 {
   VolumeNrcContinuationTarget target = {};

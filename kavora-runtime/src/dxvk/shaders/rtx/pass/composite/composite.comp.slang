@@ -21,7 +21,6 @@
 */
 import "rtx/utility/cloud_density.slang";
 import "rtx/pass/cloud_parameters.slang";
-import "rtx/concept/surface_material/optical_direct_material.slang";
 import "rtx/algorithm/air_medium.slang";
 import "rtx/algorithm/cloud_sky.slang";
 #include "rtx/pass/composite/composite_bindings.slangh"
@@ -533,22 +532,6 @@ vec4 compositeResult(
     perceptualRoughness, primaryMiss,
     sharedRadiance,
     remodulatedTotalPrimaryRadiance, remodulatedTotalSecondaryRadiance);
-
-  if (cb.enableOpticalNrc && geometryFlags.pairedOpticalDirect)
-  {
-    const uint4 receiver = OpticalReceiverData[compactedCoordinate];
-    if (OpticalIndirectReceiver.hasRadiance(receiver))
-    {
-      // The SDK returned full outgoing RGB. Apply only the camera path to that
-      // terminal and the same active-pixel compensation as the traced radiance.
-      const float rate = cb.sparseRenderingArgs.mode == SparseRenderingMode::Off ? 1.0f : cb.sparseRenderingArgs.pixelSamplingRate;
-      const vec3 radiance = asfloat(receiver.xyz) / rate;
-      if (geometryFlags.primarySelectedIntegrationSurface)
-        remodulatedTotalSecondaryRadiance += radiance * secondaryAttenuation;
-      else
-        remodulatedTotalPrimaryRadiance += radiance * primaryAttenuation;
-    }
-  }
 
   // Keep the weighted contributions inspectable before fog, denoising and tonemapping.
   switch (cb.debugViewIdx)

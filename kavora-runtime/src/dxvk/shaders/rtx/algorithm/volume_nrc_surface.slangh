@@ -4,14 +4,13 @@
 #include "nrc/Include/NrcHelpers.hlsli"
 #include "rtx/pass/nrc/nrc_utilities.slangh"
 
-// Additional surface queries are appended after the integrator has published the SDK's paths.
-struct SurfaceNrcQueryQueue
+struct VolumeNrcSurfaceCache
 {
   RWStructuredBuffer<NrcRadianceParams> parameters;
   RWStructuredBuffer<uint> counters;
   StructuredBuffer<float3> outputRadiance;
 
-  uint append(NrcRadianceParams value, uint reserved = 0)
+  uint append(NrcRadianceParams value)
   {
     uint inputCapacity;
     uint inputStride;
@@ -19,8 +18,7 @@ struct SurfaceNrcQueryQueue
     uint outputCapacity;
     uint outputStride;
     outputRadiance.GetDimensions(outputCapacity, outputStride);
-    const uint available = min(inputCapacity, outputCapacity);
-    const uint capacity = available - min(available, reserved);
+    const uint capacity = min(inputCapacity, outputCapacity);
     const uint lane = WavePrefixCountBits(true);
     const uint requested = WaveActiveCountBits(true);
     uint base = 0;
@@ -55,8 +53,7 @@ struct SurfaceNrcQueryQueue
   }
 };
 
-NrcRadianceParams surfaceNrcParameters(float3 position, float perceptualRoughness, float3 normal,
-  float3 view, float3 albedo, float3 specular)
+NrcRadianceParams volumeNrcSurfaceParameters(float3 position, OpaqueSurfaceMaterialInteraction material, float3 view)
 {
   if (cb.nrcArgs.wrapPositionsToSceneBounds)
   {
@@ -65,10 +62,10 @@ NrcRadianceParams surfaceNrcParameters(float3 position, float perceptualRoughnes
   }
   NrcRadianceParams result;
   result.encodedPosition = NrcEncodePosition(position, cb.nrcArgs.nrcConstants);
-  result.roughness = perceptualRoughness;
-  result.normal = NrcSafeCartesianToSphericalUnorm(normal);
+  result.roughness = roughnessToPerceptualRoughness(material.isotropicRoughness);
+  result.normal = NrcSafeCartesianToSphericalUnorm(material.shadingNormal);
   result.viewDirection = NrcSafeCartesianToSphericalUnorm(view);
-  result.albedo = albedo;
-  result.specular = specular;
+  result.albedo = material.albedo;
+  result.specular = material.baseReflectivity;
   return result;
 }

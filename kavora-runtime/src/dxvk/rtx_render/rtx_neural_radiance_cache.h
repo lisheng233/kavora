@@ -42,7 +42,6 @@ namespace dxvk {
     &RaytracingFrame::m_primaryIndirectDiffuseRadiance,
     &RaytracingFrame::m_primaryIndirectSpecularRadiance,
     &RaytracingFrame::m_indirectRadianceHitDistance,
-    &RaytracingFrame::m_opticalDirectMaterial,
     &RaytracingFrame::m_gpuPrintBuffer>;
 
   class RtxContext;
@@ -181,7 +180,6 @@ namespace dxvk {
       TrainingPathVertices,
       QueryRadianceParams,
       Counters,
-      QueryRadiance,
 
       Count
     };

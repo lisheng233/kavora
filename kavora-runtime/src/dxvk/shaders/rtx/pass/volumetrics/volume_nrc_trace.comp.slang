@@ -26,7 +26,7 @@ void main(uint index : SV_DispatchThreadID)
   if (!Roots[index].active) return;
   const VolumeNrcRootState root = Roots[index].path;
   RAB_RandomSamplerState random = { root.randomSeed, root.randomIndex };
-  const SurfaceNrcQueryQueue surfaceCache = { NrcSurfaceParams, NrcSurfaceCounters, NrcSurfaceRadiance };
+  const VolumeNrcSurfaceCache surfaceCache = { NrcSurfaceParams, NrcSurfaceCounters, NrcSurfaceRadiance };
   const VolumeNrcContinuationTarget target = volumeNrcTraceContinuation(Roots[index].position, root.medium, SkySamples,
     surfaceCache, VolumeWeights, VolumeEncoding, root.allowBootstrap, random);
 

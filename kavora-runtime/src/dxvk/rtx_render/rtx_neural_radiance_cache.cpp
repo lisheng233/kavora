@@ -129,7 +129,6 @@ namespace dxvk {
         RW_TEXTURE2D(NRC_RESOLVE_BINDING_PRIMARY_DIFFUSE_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
         RW_TEXTURE2D(NRC_RESOLVE_BINDING_PRIMARY_SPECULAR_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
         RW_TEXTURE2D(NRC_RESOLVE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT)
-        RW_TEXTURE2D(NRC_RESOLVE_BINDING_OPTICAL_RECEIVER_INPUT_OUTPUT)
 
         RW_TEXTURE2D(NRC_RESOLVE_BINDING_DEBUG_VIEW_TEXTURE_OUTPUT)
         RW_STRUCTURED_BUFFER(NRC_RESOLVE_BINDING_GPU_PRINT_BUFFER_OUTPUT)
@@ -545,8 +544,6 @@ namespace dxvk {
       return m_nrcCtx->getBufferSlice(ctx, nrc::BufferIdx::QueryRadianceParams);
     case ResourceType::Counters:
       return m_nrcCtx->getBufferSlice(ctx, nrc::BufferIdx::Counter);
-    case ResourceType::QueryRadiance:
-      return m_nrcCtx->getBufferSlice(ctx, nrc::BufferIdx::QueryRadiance);
     default:
       assert(!"Invalid argument");
       return DxvkBufferSlice();
@@ -1187,7 +1184,6 @@ namespace dxvk {
       ctx.bindResourceView(NRC_RESOLVE_BINDING_PRIMARY_DIFFUSE_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT, frame.get<&RaytracingFrame::m_primaryIndirectDiffuseRadiance>().view(Resources::AccessType::ReadWrite), nullptr);
       ctx.bindResourceView(NRC_RESOLVE_BINDING_PRIMARY_SPECULAR_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT, frame.get<&RaytracingFrame::m_primaryIndirectSpecularRadiance>().view(Resources::AccessType::ReadWrite), nullptr);
       ctx.bindResourceView(NRC_RESOLVE_BINDING_INDIRECT_RADIANCE_HIT_DISTANCE_INPUT_OUTPUT, frame.get<&RaytracingFrame::m_indirectRadianceHitDistance>().view(Resources::AccessType::ReadWrite), nullptr);
-      ctx.bindResourceView(NRC_RESOLVE_BINDING_OPTICAL_RECEIVER_INPUT_OUTPUT, frame.get<&RaytracingFrame::m_opticalDirectMaterial>().view, nullptr);
 
       ctx.bindResourceView(NRC_RESOLVE_BINDING_DEBUG_VIEW_TEXTURE_OUTPUT, debugView.getDebugOutput(), nullptr);
       const auto& gpuPrintBuffer = frame.get<&RaytracingFrame::m_gpuPrintBuffer>();

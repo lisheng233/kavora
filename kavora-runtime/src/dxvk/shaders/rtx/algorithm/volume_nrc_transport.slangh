@@ -7,7 +7,7 @@
 #include "rtx/algorithm/rtxdi/rtxdi.slangh"
 #include "rtx/concept/surface_material/surface_material.slangh"
 #include "rtx/pass/volumetrics/volume_sky_sampling.h"
-#include "rtx/pass/nrc/nrc_surface_queries.slangh"
+#include "rtx/algorithm/volume_nrc_surface.slangh"
 #include "rtx/algorithm/volume_nrc_inference.slangh"
 #include "rtx/pass/volumetrics/volume_nrc_observation.slangh"
 import "rtx/algorithm/air_medium.slang";
@@ -250,8 +250,7 @@ VolumeNrcVertex volumeNrcContinuation(float3 position, uint originMedium, inout 
       opaqueSurfaceMaterialCreate(material), surface, si, interaction);
     vertex.normal = si.geometryNormal;
     vertex.position = rayOffsetSurfaceOriginHelper(si, false);
-    vertex.surface = surfaceNrcParameters(si.position, roughnessToPerceptualRoughness(diffuse.isotropicRoughness),
-      diffuse.shadingNormal, -direction, diffuse.albedo, diffuse.baseReflectivity);
+    vertex.surface = volumeNrcSurfaceParameters(si.position, diffuse, -direction);
     vertex.surfaceWeight = (inverseChoice / pdf).xxx;
     if (cb.nrcArgs.nrcConstants.learnIrradiance)
     {
@@ -326,7 +325,7 @@ struct VolumeNrcContinuationTarget
 };
 
 VolumeNrcContinuationTarget volumeNrcTraceContinuation(float3 position, uint medium, Texture2D<float4> skySamples,
-  SurfaceNrcQueryQueue surfaceCache, ByteAddressBuffer weights, Sampler3D<float2> encoding, bool allowBootstrap,
+  VolumeNrcSurfaceCache surfaceCache, ByteAddressBuffer weights, Sampler3D<float2> encoding, bool allowBootstrap,
   inout RAB_RandomSamplerState random)
 {
   VolumeNrcContinuationTarget target = {};
