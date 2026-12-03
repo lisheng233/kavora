@@ -50,6 +50,18 @@ struct SceneAirVisibility : IAirLightVisibility
     return max(max(highest.x, highest.y), max(highest.z, highest.w));
   }
 
+  static float spanMaximum(uint light, float2 p0, float2 p1, bool singleCell)
+  {
+    if (singleCell) return footprintMaximum(light, p0);
+    int2 first, last;
+    if (!AirShadowGrid.tileRectangle(p0, p1, first, last)) return floatMax;
+    float highest = tileMaximum(light, first);
+    if (last.x != first.x) highest = max(highest, tileMaximum(light, int2(last.x, first.y)));
+    if (last.y != first.y) highest = max(highest, tileMaximum(light, int2(first.x, last.y)));
+    if (all(last != first)) highest = max(highest, tileMaximum(light, last));
+    return highest;
+  }
+
   static float fogShadowSpan(AirArgs args, uint light, float3 origin, float3 direction,
     float begin, float end, inout uint refinements, out float2 queryRange)
   {
@@ -63,27 +75,22 @@ struct SceneAirVisibility : IAirLightVisibility
     const float z = dot(offset, grid.light);
     const float zBegin = z + dz * begin;
     const float zEnd = z + dz * end;
-    if (all(floor(p0) == floor(p1)))
-    {
-      queryRange = fogShadowQueryRange(footprintMaximum(light, p0), zBegin, zEnd, begin, end);
-      return end;
-    }
+    const bool singleCell = all(floor(p0) == floor(p1));
+    const float highest = spanMaximum(light, p0, p1, singleCell);
+    queryRange = fogShadowQueryRange(highest, zBegin, zEnd, begin, end);
+    if (singleCell || queryRange.x == queryRange.y || refinements >= kFogShadowRefinements) return end;
 
-    int2 first, last;
-    queryRange = float2(begin, end);
-    if (AirShadowGrid.tileRectangle(p0, p1, first, last))
-    {
-      float highest = tileMaximum(light, first);
-      if (last.x != first.x) highest = max(highest, tileMaximum(light, int2(last.x, first.y)));
-      if (last.y != first.y) highest = max(highest, tileMaximum(light, int2(first.x, last.y)));
-      if (all(last != first)) highest = max(highest, tileMaximum(light, last));
-      queryRange = fogShadowQueryRange(highest, zBegin, zEnd, begin, end);
-    }
-    if (queryRange.x == queryRange.y || refinements >= kFogShadowRefinements) return end;
-
-    // Never apply the four depths of this cell beyond its next lateral edge.
-    // Further covered or unvisited cells remain eligible for the ray's scene query.
+    // Spend a refinement on a whole clear prefix when the distant end alone
+    // made the bound inconclusive. Otherwise advance to the next actual cell.
     refinements++;
+    const float middle = begin + 0.5f * (end - begin);
+    const float2 pm = grid.project(plane + slope * middle);
+    const bool singlePrefixCell = all(floor(p0) == floor(pm));
+    if (middle > begin && spanMaximum(light, p0, pm, singlePrefixCell) <= min(zBegin, z + dz * middle))
+    {
+      queryRange = float2(begin, begin);
+      return middle;
+    }
     const float next = grid.cellExit(plane, slope, begin, end);
     const float2 pixel = grid.project(plane + slope * (0.5f * (begin + next)));
     queryRange = fogShadowQueryRange(footprintMaximum(light, pixel), zBegin, z + dz * next, begin, next);

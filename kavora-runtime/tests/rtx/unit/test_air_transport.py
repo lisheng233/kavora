@@ -403,6 +403,7 @@ def check_shadow_grid(probe):
                     -np.finfo(np.float32).max, np.float32)
     depth[0, 100, 121, 0] = 1.
     depth[0, 110, 121, 1] = 1.
+    depth[0, 136, 129, 0] = 1.
     base = depth[:, :resolution].reshape(2, tiles, tile_size, tiles, tile_size, 2)
     maxima = base.max(axis=(2, 4, 5)).reshape(2, -1, resolution)
     depth[:, resolution:] = maxima[..., None]
@@ -414,12 +415,16 @@ def check_shadow_grid(probe):
         texture.copy_from_numpy(depth[layer], layer=layer)
     paths = [[120.25, 130.25, row, 0] for row in (100.25, 110.25, 120.25)]
     paths.append([120.25, 130.25, 100.25, 8])
+    paths.append([120.25, 130.25, 136.25, 0])
     actual = probe.run("sceneFogShadowSpan", args, paths, np.zeros_like(paths), shadow_depth=texture)[:, 0]
     np.testing.assert_allclose(actual[:, 3], 1, rtol=0, atol=1e-7)
     np.testing.assert_array_equal(actual[:2, 0], 0)
     assert np.all((actual[:2, 1] > 0) & (actual[:2, 1] <= actual[:2, 2]))
     np.testing.assert_array_equal(actual[2, :3], [0, 0, 1])
     np.testing.assert_array_equal(actual[3, :3], [0, 1, 1])
+    # Only the distant tile contains a blocker. The first half is certified
+    # in one refinement even though it crosses several native cells.
+    np.testing.assert_allclose(actual[4, :3], [0, 0, .5], rtol=0, atol=1e-7)
     print("PASS production fog spans retain off-center opaque and glass taps despite clear center visibility")
 
 
