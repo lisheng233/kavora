@@ -193,6 +193,8 @@ inline uint gbufferPsrCommandCount(uint maxBounces) {
 #endif
 
 #define GBUFFER_SBT_OFFSET_STANDARD 0
+#define GBUFFER_CALLABLE_ATMOSPHERE 0
+#define GBUFFER_CALLABLE_OPTICAL_CUTOUT 1
 
 struct GbufferPushConstants
 {

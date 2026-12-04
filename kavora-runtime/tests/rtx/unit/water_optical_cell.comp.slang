@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import "rtx/pass/gbuffer/gbuffer_water_optical_cell.slang";
+import "rtx/pass/gbuffer/gbuffer_cutout_coverage_domain.slang";
 import "rtx/concept/ray/ray_differentials.slang";
 
 StructuredBuffer<float4> inputs;
@@ -30,6 +31,24 @@ void coverage(uint i : SV_DispatchThreadID)
   const bool4 visible = (uint(sample.z) & bits) != 0;
   const bool4 dominant = (uint(sample.w) & bits) != 0;
   output[2*i] = float4(waterReceiverOwnsFootprint(sample.xy, visible, dominant) ? 1.0f : 0.0f, 0, 0, 0);
+}
+
+[shader("compute")]
+[numthreads(1,1,1)]
+void cutoutDomain(uint i : SV_DispatchThreadID)
+{
+  const uint p = i * 15;
+  const float4x4 projection = float4x4(inputs[p], inputs[p+1], inputs[p+2], inputs[p+3]);
+  const float4x4 jittered = float4x4(inputs[p+4], inputs[p+5], inputs[p+6], inputs[p+7]);
+  const float4x4 inverseJittered = float4x4(inputs[p+8], inputs[p+9], inputs[p+10], inputs[p+11]);
+  const float4 settings = inputs[p+12];
+  const float4 hitAndDx = inputs[p+13];
+  const float2 dy = inputs[p+14].xy;
+  float2 jitter;
+  const bool valid = opticalCutoutRayJitter(projection, jittered, inverseJittered, uint2(settings.xy), jitter);
+  const float2 center = opticalCutoutPixelCenter(hitAndDx.xy, hitAndDx.zw, dy, jitter);
+  output[2*i] = float4(jitter, float(valid), 0);
+  output[2*i+1] = float4(center, opticalCutoutTapOffset(uint(settings.z), jitter));
 }
 
 [shader("compute")]

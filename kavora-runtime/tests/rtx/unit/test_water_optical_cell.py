@@ -70,9 +70,88 @@ def check_planes(device, shader):
     assert np.count_nonzero(result[:len(grid), 1] != key(level)) > 0
 
 
+def check_cutout_domain(device, shader):
+    projection = np.array([[.73, 0, .27, 0], [0, 1.28, -.13, 0],
+                           [0, 0, 1.00005, -.05], [0, 0, 1, 0]])
+    width, height = 1600, 900
+    resolution = np.array([width, height])
+    pixel_to_ndc = np.array([2 / width, -2 / height])
+    center = np.array([.2, -.3])
+    dx, dy = np.array([[.83, .31], [.52, 1.17]])
+
+    def cases(camera, phases, taps, size=resolution):
+        count = len(phases)
+        data = np.zeros((count, 15, 4), dtype=np.float32)
+        data[:, :4] = camera
+        jittered = np.broadcast_to(camera, (count, 4, 4)).copy()
+        # These are ray offsets. The camera moves projected geometry the other way.
+        jittered[:, :2] -= (phases * pixel_to_ndc)[:, :, None] * camera[3]
+        data[:, 4:8] = jittered
+        data[:, 8:12] = np.linalg.inv(jittered)
+        data[:, 12, :2] = size
+        data[:, 12, 2] = taps
+        data[:, 13, :2] = center + phases[:, :1] * dx + phases[:, 1:] * dy
+        data[:, 13, 2:] = dx
+        data[:, 14, :2] = dy
+        return data
+
+    phases = np.array([[0., 0.], [.249, -.385], [-.493, .472]])
+    reverse_z = projection.copy()
+    reverse_z[2] = projection[3] - projection[2]
+    right_handed = projection * np.array([1, 1, -1, 1])
+    for camera in (projection, reverse_z, right_handed):
+        rows = cases(camera, phases, [0, 3, 5])
+        result = dispatch_raw(device, shader, "cutoutDomain", rows)
+        np.testing.assert_array_equal(result[:, 0, 2], 1.0)
+        np.testing.assert_array_equal(result[0, 0, :2], 0.0)
+        np.testing.assert_array_equal(result[0, 1, 2:], [1 / 16, 5 / 16])
+        np.testing.assert_allclose(result[:, 0, :2], phases, atol=4e-5, rtol=0)
+        np.testing.assert_allclose(result[:, 1, :2], np.tile(center, (len(phases), 1)), atol=5e-5, rtol=0)
+        # Verify the recovered offset also applies to an off-center camera ray.
+        sample_ndc = np.array([-.42, .34, .5, 1.])
+        clip = (rows[:, 8:12] @ sample_ndc) @ camera.T
+        offset = (clip[:, :2] / clip[:, 3:] - sample_ndc[:2]) / pixel_to_ndc
+        np.testing.assert_allclose(result[:, 0, :2], offset, atol=6e-5, rtol=0)
+
+    invalid = np.concatenate([cases(projection, np.array([[.52, 0.]]), [0]),
+                              cases(projection, phases[:1], [0], size=[0, height]),
+                              cases(projection, phases[:1], [0])])
+    invalid[-1, 8:12] = 0
+    result = dispatch_raw(device, shader, "cutoutDomain", invalid)
+    np.testing.assert_array_equal(result[:, 0, 2], 0.0)
+
+    # Averaging independent phases covers one square even for sheared texture coordinates.
+    grid = (np.arange(64) + .5) / 64 - .5
+    phase_grid = np.stack(np.meshgrid(grid, grid), axis=-1).reshape(-1, 2)
+
+    def radical_inverse(index, base):
+        result, place = 0., 1.
+        while index:
+            place /= base
+            index, digit = divmod(index, base)
+            result += digit * place
+        return result
+
+    # Runtime's default 64 phases, expressed as ray offsets.
+    halton = .5 - np.array([[radical_inverse(i, 2), radical_inverse(i, 3)] for i in range(1, 65)])
+    for phases, tolerance in ((phase_grid, .009), (halton, .015)):
+        taps = np.tile(np.arange(8), len(phases))
+        result = dispatch_raw(device, shader, "cutoutDomain",
+                              cases(projection, np.repeat(phases, 8, axis=0), taps))
+        offsets = result[:, 1, 2:]
+        assert ((offsets >= -.5) & (offsets <= .5)).all()
+        np.testing.assert_allclose(result[:, 1, :2], np.tile(center, (len(taps), 1)), atol=5e-5, rtol=0)
+        uv = result[:, 1, :2] + offsets[:, :1] * dx + offsets[:, 1:] * dy
+        for plane, edge, expected in (([1., 0.], .35, .15), ([0., 1.], .35, .15), ([1., 1.], .4, .18)):
+            uv_normal = np.linalg.solve(np.stack([dx, dy]), plane)
+            fraction = np.mean((uv - center) @ uv_normal > edge)
+            assert abs(fraction - expected) < tolerance, (plane, fraction)
+
+
 def check(device):
     shader = device.load_module(str(HERE / "water_optical_cell.comp.slang"))
     check_planes(device, shader)
+    check_cutout_domain(device, shader)
     # A visible leaf can cover just one tap. Background taps must not vote on
     # its optical owner. Empty coverage, a zero-weight tap or a tie cannot win.
     coverage = [
@@ -145,4 +224,4 @@ if __name__ == "__main__":
     options = parser.parse_args()
     target = getattr(spy.DeviceType, options.device)
     check(spy.Device(type=target, compiler_options={"include_paths": [str(SHADERS)]}))
-    print("PASS: stable plane heights, transformed triangles and mirror/Snell cell roots on both up axes")
+    print("PASS: water plane keys, mirror/Snell roots and a phase-averaged cutout pixel domain")

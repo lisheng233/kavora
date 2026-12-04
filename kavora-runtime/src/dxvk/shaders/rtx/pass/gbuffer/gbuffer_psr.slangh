@@ -29,7 +29,7 @@ import "rtx/pass/gbuffer/gbuffer_motion.slang";
 import "rtx/concept/surface_material/optical_direct_material.slang";
 #include "rtx/pass/gbuffer/gbuffer_output.slangh"
 #include "rtx/pass/gbuffer/gbuffer_water_footprint.slangh"
-#include "rtx/pass/gbuffer/gbuffer_cutout_coverage.slangh"
+#include "rtx/pass/gbuffer/cutout_call.slangh"
 #include "rtx/pass/gbuffer/gbuffer_optical_ray.slangh"
 #include "rtx/pass/gbuffer/gbuffer_shading_cache.slangh"
 #include "rtx/algorithm/geometry_resolver_state.slangh"
@@ -147,16 +147,6 @@ float3 waterOpticalSkyAlbedo(float3 direction, float3 boundary)
   return rrStableSkyAlbedo(boundary);
 }
 
-// A fractional cutout can share a shaded receiver with an unobstructed
-// environment. Any intervening geometry keeps the normal ordered resolve.
-bool psrHasBackdropGeometry(RaytracingAccelerationStructure scene, uint mask, RayDesc ray)
-{
-  RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-  query.TraceRayInline(scene, 0, mask, ray);
-  if (query.Proceed()) return true;
-  return query.CommittedStatus() != COMMITTED_NOTHING;
-}
-
 struct PsrMaterialContext : IVertexMaterialContext
 {
   static const bool captureOpticalPlane = false;
@@ -166,31 +156,43 @@ struct PsrMaterialContext : IVertexMaterialContext
   [mutating] void setOpticalPlane(uint plane) {}
   [mutating] void prepare(RayInteraction interaction, SurfaceInteraction point, bool pom, bool renderTarget) {}
 
-  [mutating] override void resolveCutout(OpaqueSurfaceMaterial material, Surface surface, SurfaceInteraction point,
+#ifdef PSR_QUEUE_INITIAL
+  [mutating] override void resolveCutout(uint surfaceIndex, OpaqueSurfaceMaterial material, Surface surface, SurfaceInteraction point,
     float3 direction, inout float opacity)
   {
-    if (!rayMask || !point.hasProjectedTextureFootprint) return;
-    const float fraction = filteredOpticalCutoutCoverage(material, surface, point);
-    if (fraction < 0.0f) return;
-    if (fraction == 0.0f || fraction == 1.0f)
+    if (!rayMask || !point.hasProjectedTextureFootprint || !surface.isStatic ||
+        !surface.isBlendingDisabled || surface.isDecal || surface.isEye || surface.isParticle ||
+        surface.texcoordGenerationMode != uint(TexGenMode::None) ||
+        surface.alphaTestType == uint(AlphaTestType::kAlways) || surface.alphaTestType == uint(AlphaTestType::kNever) ||
+        material.albedoOpacityTextureIndex == BINDING_INDEX_INVALID || material.samplerIndex >= kBindlessSamplerLimit ||
+        (cb.pomMode != DisplacementMode::Off && material.hasValidDisplacement()) ||
+        (material.flags & (OPAQUE_SURFACE_MATERIAL_FLAG_ALPHA_IS_THIN_FILM_THICKNESS |
+          OPAQUE_SURFACE_MATERIAL_FLAG_IGNORE_ALPHA_CHANNEL | OPAQUE_SURFACE_MATERIAL_FLAG_IS_RAYTRACED_RENDER_TARGET |
+          OPAQUE_SURFACE_MATERIAL_FLAG_IS_HAIR_CARD)))
     {
-      opacity = fraction;
       return;
     }
-
-    RayDesc behind;
-    behind.Origin = rayOffsetSurfaceOriginHelper(point, true);
-    behind.Direction = direction;
-    behind.TMin = 0.0f;
-    behind.TMax = floatMax;
-    if (psrHasBackdropGeometry(topLevelAS, uint(rayMask), behind)) return;
-    if (cb.enableSeparateUnorderedApproximations && cb.unorderedTlasInstanceCount &&
-        psrHasBackdropGeometry(unorderedTLAS, convertPrimaryRayMaskToUnordered(rayMask, OBJECT_MASK_ALL_UNORDERED), behind)) return;
-
-    // The shaded surface represents only the covered portion of the pixel.
-    coverage = fraction;
-    opacity = 1.0f;
+    OpticalCutoutQuery query;
+    query.surfaceIndex = surfaceIndex;
+    query.orderedMask = rayMask;
+    query.unorderedMask = cb.enableSeparateUnorderedApproximations && cb.unorderedTlasInstanceCount ?
+      uint(convertPrimaryRayMaskToUnordered(rayMask, OBJECT_MASK_ALL_UNORDERED)) : 0;
+    query.vertexAlpha = point.vertexColor.a;
+    query.uv = point.textureCoordinates;
+    query.dx = point.textureGradientX;
+    query.dy = point.textureGradientY;
+    query.bounds = point.textureCoordinateBounds;
+    query.origin = rayOffsetSurfaceOriginHelper(point, true);
+    query.direction = direction;
+    query.coverage = -1.0f;
+    CallShader(GBUFFER_CALLABLE_OPTICAL_CUTOUT, query);
+    if (query.coverage >= 0.0f)
+    {
+      opacity = query.coverage > 0.0f ? 1.0f : 0.0f;
+      if (opacity > 0.0f) coverage = query.coverage;
+    }
   }
+#endif
 };
 
 struct PsrUnorderedResolve : IGBufferUnorderedResolve<GeometryPSRResolverState, PsrMaterialContext>
@@ -319,25 +321,23 @@ void geometryPSRResolverVertex(
 #endif
 
   OpticalBackgroundCoverage background = {};
+  SkyPixelFootprint skyFootprint = {};
+  float3 boundaryWeight = 0.0f;
   if (materialContext.coverage < 1.0f)
   {
     background.fraction = 1.0f - materialContext.coverage;
     const float3 behind = rayOffsetSurfaceOriginHelper(surfaceInteraction, true);
     RayDifferentials tail = footprint;
     tail.distanceToOrigin += dot(behind - ray.origin, ray.direction);
-    const SkyPixelFootprint sky = tail.sky(ray.direction);
+    skyFootprint = tail.sky(ray.direction);
     float3 transmittance = segment.attenuation * background.fraction;
     float3 radiance = 0.0f;
     resolveAtmosphere(behind, ray.direction, floatMax, portalSpaceToVolumeHint(geometryPSRResolverState.portalSpace),
-      transmittance, radiance, SURFACE_INDEX_INVALID, ray.spreadAngle, sky);
-    float3 boundary = 0.0f;
-    if (!sky.valid() || !(cb.volumeArgs.clouds.enable || cb.volumeArgs.air.enable))
+      transmittance, radiance, SURFACE_INDEX_INVALID, ray.spreadAngle, skyFootprint);
+    if (!skyFootprint.valid() || !(cb.volumeArgs.clouds.enable || cb.volumeArgs.air.enable))
     {
-      boundary = samplePsrBackgroundRadiance(ray.direction, SkyProbe, LinearWrapSampler, SkyBackgroundSampler,
-        ray.spreadAngle, sky);
-      radiance += transmittance * boundary;
+      boundaryWeight = transmittance;
     }
-    background.albedo = waterOpticalSkyAlbedo(ray.direction, boundary);
     segment.emission += radiance;
     segment.attenuation *= materialContext.coverage;
   }
@@ -355,14 +355,20 @@ void geometryPSRResolverVertex(
     geometryPSRResolverState.apparentHitDistance +=
       geometryPSRResolverState.segmentHitDistance * geometryPSRResolverState.refractionScale;
   }
-  else
+  else if (!segment.includesSky && any(segment.attenuation > 0.0f))
   {
-    if (!segment.includesSky && any(segment.attenuation > 0.0f))
-    {
-      boundaryRadiance = samplePsrBackgroundRadiance(ray.direction, SkyProbe, LinearWrapSampler, SkyBackgroundSampler,
-        ray.spreadAngle, footprint.sky(ray.direction));
-      segment.emission += boundaryRadiance * segment.attenuation;
-    }
+    skyFootprint = footprint.sky(ray.direction);
+    boundaryWeight = segment.attenuation;
+  }
+  if (any(boundaryWeight > 0.0f))
+  {
+    boundaryRadiance = samplePsrBackgroundRadiance(ray.direction, SkyProbe, LinearWrapSampler, SkyBackgroundSampler,
+      ray.spreadAngle, skyFootprint);
+    segment.emission += boundaryRadiance * boundaryWeight;
+  }
+  if (background.fraction > 0.0f)
+  {
+    background.albedo = waterOpticalSkyAlbedo(ray.direction, boundaryRadiance);
   }
 
   const vec3 incomingThroughput = geometryPSRResolverState.attenuation;

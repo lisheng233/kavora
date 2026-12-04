@@ -122,7 +122,7 @@ float3 resolveAtmosphere<let Consumer : SceneAtmosphereConsumer = SceneAtmospher
   data.cloudAngularFootprint = cloudAngularFootprint;
   data.sky = sky;
   data.cameraPixel = getDispatchRaysIndex().xy;
-  CallShader(0, data);
+  CallShader(GBUFFER_CALLABLE_ATMOSPHERE, data);
   const AtmosphereSegment segment = { data.radiance, data.transmittance, data.cloudMoments };
   collectPsrFogSample(origin + direction * data.fogScatterDistance, sphereDirectionToSnorm2x16(direction),
     data.fogScatterWeight, attenuation, data.packedFogIncident, false);

@@ -1,0 +1,19 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kavora contributors
+// SPDX-License-Identifier: MIT
+#pragma once
+
+struct OpticalCutoutQuery
+{
+  uint surfaceIndex;
+  uint orderedMask;
+  uint unorderedMask;
+  float vertexAlpha;
+  float2 uv;
+  float2 dx;
+  float2 dy;
+  float4 bounds;
+  float3 origin;
+  float3 direction;
+  // A negative result leaves the original ordered hit decision in place.
+  float coverage;
+};
