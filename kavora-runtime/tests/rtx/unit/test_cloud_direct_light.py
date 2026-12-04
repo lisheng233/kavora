@@ -43,6 +43,13 @@ def check_shadow_map(probe, textures):
     actual = probe.run("shadowTexels", texels, clouds=args, textures=textures)
     expected = np.repeat([[np.exp(-.6)], [np.exp(-.6)], [1]], 4, axis=1)
     np.testing.assert_allclose(actual, expected, atol=2e-6)
+    # Straddle the 18-sample column with the same vertical density profile.
+    # Only 4 cm of extinction can change, including at the budget boundary.
+    edge = [probe.run("shadowTexels", texels[:1], clouds=args | {
+        "thickness": 12500. + delta, "extinction": .0001, "highExtinction": 0
+    }, textures=textures)[0, 1] for delta in (-.02, .02)]
+    assert 0 < edge[1] <= edge[0] < 1
+    assert edge[0] - edge[1] <= .0001 * .04 + 3e-7
     args["extinction"] = .002
     # Half the footprint sees both decks clear, half sees both opaque.
     # The joint transmission is .5 where multiplying the means would give .25.

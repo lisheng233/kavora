@@ -157,15 +157,22 @@ float beamTransmission(CloudArgs args, uint layer, float3 origin, float3 axis, f
 {
   const float span = range.y - range.x;
   if (span <= 0.0f) return 1.0f;
-  const uint steps = 16u + uint(16.0f * saturate(span / (100000.0f * args.meterToWorld)));
-  const float stepLength = span / float(steps);
+  // Keep the nodes continuous as the solar elevation changes. Only the last
+  // cell grows from zero when the chord needs another sample.
+  const float budget = 16.0f + 16.0f * saturate(span / (100000.0f * args.meterToWorld));
+  const uint steps = uint(ceil(budget));
+  const float stepLength = span / budget;
+  const float axialScale = layer == 0 ? 1.0f : length(cross(axis, args.up));
   const float sigma = layer == 0 ? args.extinction : args.highExtinction;
   const CloudDensityArgs density = cloudDensityParameters(args);
   float tau = 0;
   for (uint tap = 0; tap < steps; ++tap)
   {
-    const float t = range.x + (float(tap) + 0.5f) * stepLength;
-    tau += sigma * stepLength * cloudDensity(density, origin + axis * t, weather, base, detail, layer, false, footprint);
+    const float begin = float(tap) * stepLength;
+    const float length = min(stepLength, max(0.0f, span - begin));
+    const float t = range.x + (begin + 0.5f * length);
+    const float sampleFootprint = max(footprint, 0.5f * length * axialScale);
+    tau += sigma * length * cloudDensity(density, origin + axis * t, weather, base, detail, layer, false, sampleFootprint);
     if (tau >= 12.0f) break;
   }
   return exp(-tau);
