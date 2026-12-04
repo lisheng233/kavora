@@ -86,8 +86,15 @@ namespace dxvk {
 
   __forceinline void RtxFramePipeline::captureLighting(RtxContext& ctx, const FrameResources& rtOutput, RtxFrameCapture capture) {
     if (capture.capturesDebugImages()) {
-      if (const auto shadow = ctx.m_common->metaGlobalVolumetrics().getAirShadowDepth(); shadow != nullptr) {
+      const auto& volumes = ctx.m_common->metaGlobalVolumetrics();
+      if (const auto shadow = volumes.getAirShadowDepth(); shadow != nullptr) {
         ctx.takeScreenshot("airShadowDepthSun", shadow->image(), 0);
+      }
+      if (const auto shadow = volumes.getCloudShadow(); shadow != nullptr) {
+        ctx.takeScreenshot("cloudShadowSun", shadow->image(), 0);
+      }
+      if (const auto sky = volumes.getCloudSky(); sky != nullptr) {
+        ctx.takeScreenshot("volumeSkyRadiance", sky->image(), 0);
       }
       ctx.takeScreenshot("baseReflectivity", rtOutput.m_primaryBaseReflectivity.image(Resources::AccessType::Read));
       if (rtOutput.m_sharedSubsurfaceData.isValid()) {
