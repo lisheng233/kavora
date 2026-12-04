@@ -47,7 +47,6 @@
 #include <rtx_shaders/gbuffer_psr_fog_radiance.h>
 #include <rtx_shaders/gbuffer_primary_queue_args.h>
 #include <rtx_shaders/gbuffer_atmosphere.h>
-#include <rtx_shaders/gbuffer_cutout.h>
 #include <rtx_shaders/gbuffer_psr_queue_args.h>
 #include <rtx_shaders/gbuffer_psr_queue_shade_variants.h>
 #include <rtx_shaders/gbuffer_decal_prepare_variants.h>
@@ -247,13 +246,6 @@ namespace dxvk {
       END_PARAMETER()
     };
 
-    class GbufferCutoutShader : public ManagedShader {
-      SHADER_SOURCE(GbufferCutoutShader, VK_SHADER_STAGE_CALLABLE_BIT_KHR, gbuffer_cutout)
-
-      BEGIN_PARAMETER()
-      END_PARAMETER()
-    };
-
     constexpr uint32_t kGbufferVariantSER = 1u << 2;
     constexpr uint32_t kGbufferVariantLeanPSRFeatures = 1u << 4;
     constexpr uint32_t kGbufferVariantDebugFeatures = 1u << 6;
@@ -439,9 +431,6 @@ namespace dxvk {
       pipeline.addGeneralShader(getGbufferPSRQueueShadeShader(
         features, nrcEnabled, serEnabled, firstBounce));
       pipeline.addGeneralShader(GbufferAtmosphereShader::getShader());
-      if (firstBounce) {
-        pipeline.addGeneralShader(GbufferCutoutShader::getShader());
-      }
       if (serEnabled) {
         pipeline.addGeneralShader(GbufferTraversalMissShader::getShader());
         pipeline.addHitGroup(nullptr, OrderedCoverageAnyHitShader::getTraversalShader(), nullptr);

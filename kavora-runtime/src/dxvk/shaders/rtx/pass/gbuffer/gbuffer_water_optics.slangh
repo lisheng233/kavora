@@ -56,6 +56,8 @@ struct OpticalBackgroundCoverage
 {
   float3 albedo;
   float fraction;
+  float3 guideThroughput;
+  float3 cloudMoments;
 };
 
 uint waterSurfaceEndpointKey(Surface surface)
@@ -68,7 +70,7 @@ uint waterSurfaceEndpointKey(Surface surface)
 
 // Reflection runs first at every pixel. Transmission combines its colors with the reflected guide.
 bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, bool primarySurface, float3 throughput, float response, float depth,
-  WaterOpticalMotion optical, float4 normalRoughness, float3 diffuse, float3 specular, bool sky)
+  WaterOpticalMotion optical, float4 normalRoughness, float3 diffuse, float3 specular, bool sky, bool hasSurface)
 {
   // Compare both lobes at the precision retained in the winner record.
   const float weight = calcBt709Luminance(throughput);
@@ -78,7 +80,7 @@ bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, bool primarySur
   const float3 tint = rrPathTint(throughput);
   diffuse *= tint;
   specular *= tint;
-  uint materialFlags = sky ? 0u : kOpticalGuideHasSurface;
+  uint materialFlags = hasSurface ? kOpticalGuideHasSurface : 0u;
 
   uint2 geometry;
   if (transmission)
@@ -87,10 +89,9 @@ bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, bool primarySur
     const uint4 reflection = RrReflectionGuide[pixel];
     const bool hasReflection = hasWaterOpticalGuide(reflection);
     const uint reflectionRank = reflection.x & kOpticalWeightMagnitudeMask;
-    const bool bothReceivers = !sky && asint(reflection.x) >= 0 && reflectionRank != 0 && weightRank != 0;
     const uint reflectionResponse = (endpoints.y >> 2) & 0x7fffu;
-    const bool preferReflection = bothReceivers && responseRank != reflectionResponse
-      ? reflectionResponse > responseRank : hasReflection && reflectionRank > weightRank;
+    const bool preferReflection = hasReflection &&
+      (responseRank != reflectionResponse ? reflectionResponse > responseRank : reflectionRank > weightRank);
 
     if (hasReflection)
     {
@@ -126,7 +127,19 @@ bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, bool primarySur
     WaterEndpointCurrent[pixel] = uint2(optical.endpoint | kWaterGuideDominantBit, reflectionData);
   }
 
-  if (transmission && !sky)
+  uint motionFlags = 0u;
+  if (transmission && sky)
+  {
+    // Transmission is the last writer. Its winner no longer needs the throughput rank.
+    const float2 motion = optical.matched() ? optical.motion : float2(-2.0f * cb.camera.resolution.x, 0.0f);
+    geometry = uint2(packFloat2x16(motion), asuint(depth));
+    motionFlags = kOpticalSkyTransmission;
+    if (waterOpticalHistoryVisible(optical.history))
+    {
+      motionFlags |= kOpticalSkyTransmissionHistoryVisible;
+    }
+  }
+  else if (transmission)
   {
     geometry = uint2(0u, kOpticalFiniteTransmission | uint(optical.history));
   }
@@ -136,7 +149,6 @@ bool resolveWaterReflectionGuide(uint2 pixel, bool transmission, bool primarySur
     geometry = uint2(weightRank | (sky ? 0x80000000u : 0u) | history.x, asuint(depth) | history.y);
   }
 
-  const uint motionFlags = sky && transmission ? kOpticalSkyTransmission : 0u;
   RrReflectionGuide[pixel] = uint4(geometry,
     packOpticalGuideColor(diffuse) | kOpticalGuideValid | materialFlags,
     packOpticalGuideColor(specular) | motionFlags);

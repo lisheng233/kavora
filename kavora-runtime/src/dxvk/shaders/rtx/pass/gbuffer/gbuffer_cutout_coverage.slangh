@@ -10,41 +10,35 @@ import "rtx/concept/surface_material/surface_material_types.slang";
 import "rtx/pass/gbuffer/gbuffer_cutout_coverage_domain.slang";
 
 [ForceInline]
-float opticalCutoutPoint(OpaqueSurfaceMaterial material, Surface surface, float vertexAlpha, float2 uv)
+float opticalCutoutPoint(uint textureIndex, uint samplerIndex, Surface surface, float vertexAlpha, float2 uv)
 {
-  const float alpha = textures[nonuniformEXT(uint(material.albedoOpacityTextureIndex))]
-    .SampleLevel(samplers[nonuniformEXT(uint(material.samplerIndex))], uv, 0.0f).a;
+  const float alpha = textures[nonuniformEXT(textureIndex)].SampleLevel(samplers[nonuniformEXT(samplerIndex)], uv, 0.0f).a;
   return float(surfaceAlphaTest(surface, surfaceTextureAlpha(surface, alpha, vertexAlpha)) > 0.0f);
 }
 
-// Estimates the texture cutout's visible area over the projected receiver plane.
-// Geometry outside the hit primitive and other occluders are resolved separately.
-[noinline]
-float filteredOpticalCutoutCoverage(OpaqueSurfaceMaterial material, Surface surface, OpticalCutoutQuery query)
+// Estimates covered area on the local receiver plane, before testing the background.
+float filteredOpticalCutoutCoverage(uint textureIndex, uint samplerIndex, Surface surface, float vertexAlpha,
+  float2 uvAtHit, float2 dx, float2 dy, float4 bounds)
 {
-  const float2 dx = query.dx;
-  const float2 dy = query.dy;
-  const float4 bounds = query.bounds;
   const float2 extent = 0.5f * (abs(dx) + abs(dy));
   float2 jitter;
-  if (!all(isfinite(extent)) || !all(isfinite(bounds)) || !isfinite(query.vertexAlpha) ||
+  if (!all(isfinite(extent)) || !all(isfinite(bounds)) || !isfinite(vertexAlpha) ||
       !opticalCutoutRayJitter(cb.camera.viewToProjection, cb.camera.viewToProjectionJittered,
         cb.camera.projectionToViewJittered, cb.camera.resolution, jitter))
   {
     return -1.0f;
   }
 
-  const float2 center = opticalCutoutPixelCenter(query.uv, dx, dy, jitter);
+  const float2 center = opticalCutoutPixelCenter(uvAtHit, dx, dy, jitter);
   if (!all(isfinite(center)))
   {
     return -1.0f;
   }
 
   uint width, height;
-  textures[nonuniformEXT(uint(material.albedoOpacityTextureIndex))].GetDimensions(width, height);
+  textures[nonuniformEXT(textureIndex)].GetDimensions(width, height);
   const float2 size = float2(width, height);
-  const uint index = uint(material.samplerIndex);
-  const uint filter = (cb.atlasSamplerFilters.words[index / 64][index / 16 % 4] >> (2u * (index % 16))) & 3u;
+  const uint filter = (cb.atlasSamplerFilters.words[samplerIndex / 64][samplerIndex / 16 % 4] >> (2u * (samplerIndex % 16))) & 3u;
   const bool nearest = filter == kAtlasNearest;
   const bool bounded = all(bounds.zw > bounds.xy);
   if (bounded && any(ceil(bounds.xy * size) >= floor(bounds.zw * size)))
@@ -58,7 +52,7 @@ float filteredOpticalCutoutCoverage(OpaqueSurfaceMaterial material, Surface surf
   if (nearest && all(floor(lower * size) == floor(upper * size)) &&
       (!bounded || (all(lower >= bounds.xy) && all(upper < bounds.zw))))
   {
-    return opticalCutoutPoint(material, surface, query.vertexAlpha, atlas.wrap(center));
+    return opticalCutoutPoint(textureIndex, samplerIndex, surface, vertexAlpha, atlas.wrap(center));
   }
 
   // Each screen axis has eight strata, including when the UV footprint is nearly one-dimensional.
@@ -69,7 +63,37 @@ float filteredOpticalCutoutCoverage(OpaqueSurfaceMaterial material, Surface surf
   {
     const float2 offset = opticalCutoutTapOffset(tap, jitter);
     const float2 uv = atlas.wrap(center + offset.x * dx + offset.y * dy);
-    coverage += opticalCutoutPoint(material, surface, query.vertexAlpha, uv);
+    coverage += opticalCutoutPoint(textureIndex, samplerIndex, surface, vertexAlpha, uv);
   }
   return coverage * 0.125f;
+}
+
+bool opticalCutoutHasBackdrop(RaytracingAccelerationStructure scene, uint mask, RayDesc behind)
+{
+  RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+  query.TraceRayInline(scene, 0, mask, behind);
+  if (query.Proceed()) return true;
+  return query.CommittedStatus() != COMMITTED_NOTHING;
+}
+
+// A partial receiver can share the optical path with the environment only
+// after ruling out intervening geometry. Keep traversal scratch local here.
+[noinline]
+float opticalCutoutWithBackground(uint textureIndex, uint samplerIndex, Surface surface, SurfaceInteraction point,
+  float3 direction, uint8_t mask)
+{
+  const float coverage = filteredOpticalCutoutCoverage(textureIndex, samplerIndex, surface, point.vertexColor.a,
+    point.textureCoordinates, point.textureGradientX, point.textureGradientY, point.textureCoordinateBounds);
+  if (coverage <= 0.0f || coverage >= 1.0f) return coverage;
+
+  RayDesc behind;
+  behind.Origin = rayOffsetSurfaceOriginHelper(point, true);
+  behind.Direction = direction;
+  behind.TMin = 0.0f;
+  behind.TMax = floatMax;
+  if (opticalCutoutHasBackdrop(topLevelAS, mask, behind)) return -1.0f;
+  if (cb.enableSeparateUnorderedApproximations && cb.unorderedTlasInstanceCount &&
+      opticalCutoutHasBackdrop(unorderedTLAS, convertPrimaryRayMaskToUnordered(mask, OBJECT_MASK_ALL_UNORDERED), behind))
+    return -1.0f;
+  return coverage;
 }

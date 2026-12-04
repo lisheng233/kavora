@@ -131,7 +131,7 @@ interface IVertexMaterialContext
 {
   static const bool captureOpticalPlane;
   [mutating] void setOpticalPlane(uint plane);
-  [mutating] void resolveCutout(uint surfaceIndex, OpaqueSurfaceMaterial material, Surface surface, SurfaceInteraction point,
+  [mutating] void resolveCutout(OpaqueSurfaceMaterial material, Surface surface, SurfaceInteraction point,
     float3 direction, inout float opacity) {}
   [mutating] void prepare(RayInteraction rayInteraction, SurfaceInteraction surfaceInteraction,
     bool pomOpaqueSurfaceEncountered, bool isRaytracedRenderTarget);
@@ -336,8 +336,7 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
       opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteraction, evaluatePomSilhouette);
     if (!surface.isFullyOpaque && !resolveVertexState.decalEncountered && resolveVertexState.continueResolving && !forceFirstHit)
     {
-      materialContext.resolveCutout(rayInteraction.surfaceIndex, opaqueSurfaceMaterial, surface, surfaceInteraction,
-        ray.direction, materialSample.opacity);
+      materialContext.resolveCutout(opaqueSurfaceMaterial, surface, surfaceInteraction, ray.direction, materialSample.opacity);
     }
     opacity = opaqueSurfaceMaterialResolvedOpacity(opaqueSurfaceMaterial, surface, materialSample);
     if (decalMaterialBlending && resolveVertexState.decalEncountered)

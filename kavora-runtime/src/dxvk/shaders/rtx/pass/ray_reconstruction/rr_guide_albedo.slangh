@@ -23,7 +23,7 @@ bool waterOpticalHistoryVisible(WaterOpticalHistory history)
   return history == WaterOpticalHistory::Accepted || history == WaterOpticalHistory::VisibleReceiverFootprint;
 }
 
-// A positive weight represents a surface and a negative weight represents the sky.
+// Reflection records pack the weight and whether their representative is sky.
 // Three low weight bits and the unused two high bits of hardware depth carry the history.
 static const uint kOpticalWeightMagnitudeMask = 0x7ffffff8u;
 static const uint kOpticalDepthMask = 0x3fffffffu;
@@ -42,7 +42,10 @@ static const uint kOpticalFiniteTransmission = 0xfffffff0u;
 // The color words hold R10G10B10 in the low bits.
 static const uint kOpticalGuideValid = 1u << 30;
 static const uint kOpticalGuideHasSurface = 1u << 31;
+// A final transmission-sky record stores half2 motion in x and hardware depth in y.
+// It exposes the main history decision in w, without the exact reason or weight rank.
 static const uint kOpticalSkyTransmission = 1u << 30;
+static const uint kOpticalSkyTransmissionHistoryVisible = 1u << 31;
 
 bool hasWaterOpticalGuide(uint4 guide)
 {

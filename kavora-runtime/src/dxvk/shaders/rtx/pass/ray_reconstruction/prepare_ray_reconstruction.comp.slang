@@ -280,13 +280,16 @@ bool resolveOpticalGuide(uint2 pixel, uint4 guide)
     PrimaryAlbedo[pixel] = vec4(unpackOpticalGuideColor(guide.z), hasSurface ? 1.0f : 0.0f);
     PrimarySpecularAlbedo[pixel] = vec4(unpackOpticalGuideColor(guide.w), 0.0f);
 
-    if ((guide.y & kOpticalFiniteTransmission) != kOpticalFiniteTransmission)
+    const bool transmissionSky = (guide.w & kOpticalSkyTransmission) != 0;
+    if (transmissionSky || (guide.y & kOpticalFiniteTransmission) != kOpticalFiniteTransmission)
     {
-      const float2 motion = (guide.w & kOpticalSkyTransmission) != 0 ? InMotionVector[pixel] : ReflectionMotion[pixel];
+      const float2 motion = transmissionSky ? float2(unpackFloat2x16(guide.x)) : ReflectionMotion[pixel];
+      const bool historyVisible = transmissionSky ? (guide.w & kOpticalSkyTransmissionHistoryVisible) != 0
+        : waterOpticalHistoryVisible(unpackOpticalGuideHistory(guide.xy));
       const bool rejected = motion.x < -float(cb.camera.resolution.x);
-      InDepth[pixel] = asfloat(guide.y & kOpticalDepthMask);
+      InDepth[pixel] = asfloat(transmissionSky ? guide.y : guide.y & kOpticalDepthMask);
       ResolvedMotion[pixel] = motion;
-      DisocclusionMaskOutput[pixel] = rejected || !waterOpticalHistoryVisible(unpackOpticalGuideHistory(guide.xy)) ? 10000.0f : 0.0f;
+      DisocclusionMaskOutput[pixel] = rejected || !historyVisible ? 10000.0f : 0.0f;
       return true;
     }
   }

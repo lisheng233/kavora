@@ -29,7 +29,9 @@ import "rtx/pass/gbuffer/gbuffer_motion.slang";
 import "rtx/concept/surface_material/optical_direct_material.slang";
 #include "rtx/pass/gbuffer/gbuffer_output.slangh"
 #include "rtx/pass/gbuffer/gbuffer_water_footprint.slangh"
-#include "rtx/pass/gbuffer/cutout_call.slangh"
+#ifdef PSR_QUEUE_INITIAL
+#include "rtx/pass/gbuffer/gbuffer_cutout_coverage.slangh"
+#endif
 #include "rtx/pass/gbuffer/gbuffer_optical_ray.slangh"
 #include "rtx/pass/gbuffer/gbuffer_shading_cache.slangh"
 #include "rtx/algorithm/geometry_resolver_state.slangh"
@@ -157,7 +159,7 @@ struct PsrMaterialContext : IVertexMaterialContext
   [mutating] void prepare(RayInteraction interaction, SurfaceInteraction point, bool pom, bool renderTarget) {}
 
 #ifdef PSR_QUEUE_INITIAL
-  [mutating] override void resolveCutout(uint surfaceIndex, OpaqueSurfaceMaterial material, Surface surface, SurfaceInteraction point,
+  [mutating] override void resolveCutout(OpaqueSurfaceMaterial material, Surface surface, SurfaceInteraction point,
     float3 direction, inout float opacity)
   {
     if (!rayMask || !point.hasProjectedTextureFootprint || !surface.isStatic ||
@@ -172,24 +174,12 @@ struct PsrMaterialContext : IVertexMaterialContext
     {
       return;
     }
-    OpticalCutoutQuery query;
-    query.surfaceIndex = surfaceIndex;
-    query.orderedMask = rayMask;
-    query.unorderedMask = cb.enableSeparateUnorderedApproximations && cb.unorderedTlasInstanceCount ?
-      uint(convertPrimaryRayMaskToUnordered(rayMask, OBJECT_MASK_ALL_UNORDERED)) : 0;
-    query.vertexAlpha = point.vertexColor.a;
-    query.uv = point.textureCoordinates;
-    query.dx = point.textureGradientX;
-    query.dy = point.textureGradientY;
-    query.bounds = point.textureCoordinateBounds;
-    query.origin = rayOffsetSurfaceOriginHelper(point, true);
-    query.direction = direction;
-    query.coverage = -1.0f;
-    CallShader(GBUFFER_CALLABLE_OPTICAL_CUTOUT, query);
-    if (query.coverage >= 0.0f)
+    const float fraction = opticalCutoutWithBackground(material.albedoOpacityTextureIndex, material.samplerIndex,
+      surface, point, direction, rayMask);
+    if (fraction >= 0.0f)
     {
-      opacity = query.coverage > 0.0f ? 1.0f : 0.0f;
-      if (opacity > 0.0f) coverage = query.coverage;
+      opacity = fraction > 0.0f ? 1.0f : 0.0f;
+      if (opacity > 0.0f) coverage = fraction;
     }
   }
 #endif
@@ -330,10 +320,13 @@ void geometryPSRResolverVertex(
     RayDifferentials tail = footprint;
     tail.distanceToOrigin += dot(behind - ray.origin, ray.direction);
     skyFootprint = tail.sky(ray.direction);
-    float3 transmittance = segment.attenuation * background.fraction;
+    const float3 openThroughput = segment.attenuation * background.fraction;
+    float3 transmittance = openThroughput;
     float3 radiance = 0.0f;
-    resolveAtmosphere(behind, ray.direction, floatMax, portalSpaceToVolumeHint(geometryPSRResolverState.portalSpace),
+    background.cloudMoments = resolveAtmosphere(behind, ray.direction, floatMax, portalSpaceToVolumeHint(geometryPSRResolverState.portalSpace),
       transmittance, radiance, SURFACE_INDEX_INVALID, ray.spreadAngle, skyFootprint);
+    background.guideThroughput = float3(geometryPSRResolverState.attenuation) *
+      lerp(transmittance, openThroughput, saturate(background.cloudMoments.y));
     if (!skyFootprint.valid() || !(cb.volumeArgs.clouds.enable || cb.volumeArgs.air.enable))
     {
       boundaryWeight = transmittance;
@@ -391,26 +384,16 @@ void geometryPSRResolverVertex(
     if (waterPath)
     {
       WaterOpticalMotion optical;
-      WaterOpticalEndpoint endpoint = { ray.direction, ray.direction, kWaterSkyEndpoint, float3(0) };
-      float depth = cb.clearColorDepth;
-      if (segment.cloudMoments.y >= 0.5f)
-      {
-        const CloudArgs clouds = cb.volumeArgs.clouds;
-        const float3 moments = segment.cloudMoments;
-        const float distance = moments.x / moments.y * cloudMaxViewDistance(clouds);
-        const float3 wind = lerp(clouds.previousWindDelta, clouds.previousHighWindDelta, saturate(moments.z / moments.y));
-        const float3 position = ray.origin + ray.direction * distance;
-        endpoint = { position, position + wind, kWaterCloudEndpoint, float3(0) };
-        depth = projectVirtualHit(cb.camera, false, pixel,
-          geometryPSRResolverState.apparentHitDistance + distance * geometryPSRResolverState.refractionScale, wind).hardwareDepth();
-      }
+      float depth;
+      const WaterOpticalEndpoint endpoint = waterOpticalBackgroundEndpoint(pixel, ray.origin, ray.direction, segment.cloudMoments,
+        geometryPSRResolverState.apparentHitDistance, geometryPSRResolverState.refractionScale, depth);
       optical.history = solveWaterOpticalMotion(pixel, ray.direction, endpoint, geometryPSRResolverState.isTransmissionPSR,
         geometryPSRResolverState.refractionScale, geometryPSRResolverState.isFirstBounce(), false, optical.motion, optical.endpoint);
       const float3 sky = waterOpticalSkyAlbedo(ray.direction, boundaryRadiance);
       const float3 guideThroughput = lerp(float3(geometryPSRResolverState.attenuation),
         incomingThroughput, saturate(segment.cloudMoments.y));
       const bool dominant = resolveWaterReflectionGuide(pixel, geometryPSRResolverState.isTransmissionPSR, geometryPSRResolverState.primarySurface,
-        guideThroughput, 0.0f, depth, optical, float4(0.0f), sky, float3(0.0f), true);
+        guideThroughput, calcBt709Luminance(guideThroughput * sky), depth, optical, float4(0.0f), sky, float3(0.0f), true, false);
       if (geometryPSRResolverState.primarySurface)
       {
         if (optical.matched())
@@ -557,7 +540,6 @@ void geometryPSRResolverVertex(
     const bool waterOpticalPath = (cb.waterOpticsMode & GBUFFER_WATER_OPTICS_RECORD) != 0 &&
       !renderTargetPath && !geometryPSRResolverState.viewModelOpticalPath &&
       WaterOpticsCurrent[geometryPSRResolverState.pixelCoordinate].y != 0;
-    WaterOpticalMotion optical = {};
     if (waterOpticalPath)
     {
       // Diffusion profiles require auxiliary data that is only available for the selected receiver.
@@ -586,11 +568,6 @@ void geometryPSRResolverVertex(
         direct.setReceiver(geometryPSRResolverState.isTransmissionPSR, surfaceInteraction.shadowTerminatorOffset);
         OpticalDirectMaterialData[slot] = direct.words;
       }
-      optical.history = solveWaterOpticalMotion(geometryPSRResolverState.pixelCoordinate, ray.direction,
-        WaterOpticalEndpoint(surfaceInteraction.position, surfaceInteraction.position + surfaceInteraction.motion,
-          waterSurfaceEndpointKey(surface), surface.isStatic ? surfaceInteraction.triangleNormal : float3(0)), geometryPSRResolverState.isTransmissionPSR,
-        geometryPSRResolverState.refractionScale, geometryPSRResolverState.isFirstBounce(), surface.hasMaterialChanged,
-        optical.motion, optical.endpoint);
     }
     // Output the resolved Surface
 
@@ -609,7 +586,8 @@ void geometryPSRResolverVertex(
       geometryPSRResolverState.useAlternateDisocclusionThreshold,
       geometryPSRResolverState.isViewModelSurface || interaction.isViewModel,
       geometryPSRResolverState.viewModelOpticalPath, renderTargetPath, cameraHistoryValid, previousScreenPoint,
-      waterOpticalPath, geometryPSRResolverState.isTransmissionPSR, optical, background);
+      waterOpticalPath, geometryPSRResolverState.isTransmissionPSR, geometryPSRResolverState.isFirstBounce(),
+      geometryPSRResolverState.refractionScale, background);
 
     storeGBufferRadiance(geometryPSRResolverState.pixelCoordinate, geometryPSRResolverState.radiance);
   }
