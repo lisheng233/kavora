@@ -59,7 +59,7 @@ controls.
 | Ultra | Volumetric (64/20, 16) | Ray-traced | On | Quadtree, 64 iterations | 2 | 10 / 10 |
 | High | Volumetric (40/12, 10) | Full in primary view | On | Quadtree, 48 iterations | 1 | 8 / 8 |
 | Medium | Volumetric (40/12, 10) | Distance fog | Off | Offset, 32 shadow steps | 1 | 4 / 6 |
-| Low | Classic | Distance fog | Off | Off | 1 | 4 / 4 |
+| Low | Volumetric off. Classic follows Minecraft's cloud setting. | Distance fog | Off | Off | 1 | 4 / 4 |
 
 The profiles keep primary reflection and refraction, the Surface NRC, and
 temporal and spatial RTXDI reuse. Lower profiles reduce the number of lighting
@@ -144,11 +144,12 @@ credit and public-domain notice are in `packaging/licenses/NASA-Deep-Star-Maps.t
 The separate star field has sparse bright points over a much dimmer population.
 
 Sky contains the atmosphere and celestial environments. Weather & Volumes
-contains clouds, fog, and ground mist. Minecraft's cloud option
-remains the master switch: Off removes both styles. Volumetric clouds use a
-world-space density field along camera, reflection, and refraction rays;
-Classic uses Minecraft's blocky cloud pattern. Both volumetric layers reach
-24 km by default, independent of the terrain render distance.
+contains clouds, fog, and ground mist. Minecraft's cloud option controls
+whether either style is visible. Volumetric clouds use a world-space density
+field along camera, reflection, and refraction rays. Classic uses Minecraft's
+blocky cloud pattern and follows the scene's distance fade for geometry. Both
+volumetric layers reach 24 km by default, independent of the terrain render
+distance.
 
 Celestial Lights separates Moon Size from Moon Intensity. Moon Phase Contrast
 controls the illumination change across the month: zero keeps constant light,
