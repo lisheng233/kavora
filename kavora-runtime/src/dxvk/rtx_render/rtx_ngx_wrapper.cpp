@@ -26,6 +26,7 @@
 #include <exception>
 #include <limits>
 #include <mutex>
+#include <utility>
 
 #define WIN32_NO_STATUS
 #include <windows.h>
@@ -65,6 +66,63 @@
 namespace {
   std::atomic<int> s_dlssNeuralRenderingStatus { -1 };
   std::mutex s_ngxMutex;
+  thread_local VkCommandBuffer s_rayReconstructionCommands = VK_NULL_HANDLE;
+
+  class ScopedRayReconstructionCommands {
+  public:
+    explicit ScopedRayReconstructionCommands(VkCommandBuffer commands)
+      : m_previous(std::exchange(s_rayReconstructionCommands, commands)) { }
+
+    ~ScopedRayReconstructionCommands() {
+      s_rayReconstructionCommands = m_previous;
+    }
+
+    ScopedRayReconstructionCommands(const ScopedRayReconstructionCommands&) = delete;
+    ScopedRayReconstructionCommands& operator=(const ScopedRayReconstructionCommands&) = delete;
+
+  private:
+    VkCommandBuffer m_previous;
+  };
+
+  VKAPI_ATTR void VKAPI_CALL ngxClearColorImage(VkCommandBuffer commands, VkImage image,
+      VkImageLayout layout, const VkClearColorValue* value, uint32_t rangeCount,
+      const VkImageSubresourceRange* ranges) {
+    if (commands == s_rayReconstructionCommands) {
+      // NGX RR can clear its private images after a layout transition scoped to shader accesses.
+      // Order the transition before the transfer write for each cleared subresource.
+      for (uint32_t index = 0; index < rangeCount; ++index) {
+        const VkImageMemoryBarrier dependency {
+          VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr,
+          VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+          layout, layout, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
+          image, ranges[index]
+        };
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+          0, 0, nullptr, 0, nullptr, 1, &dependency);
+      }
+    }
+
+    vkCmdClearColorImage(commands, image, layout, value, rangeCount, ranges);
+  }
+
+  VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL ngxGetDeviceProcAddr(VkDevice device, const char* name) {
+    if (std::strcmp(name, "vkCmdClearColorImage") == 0) {
+      return reinterpret_cast<PFN_vkVoidFunction>(ngxClearColorImage);
+    }
+    return vkGetDeviceProcAddr(device, name);
+  }
+
+  VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL ngxGetInstanceProcAddr(VkInstance instance, const char* name) {
+    if (instance != VK_NULL_HANDLE) {
+      if (std::strcmp(name, "vkGetDeviceProcAddr") == 0) {
+        return reinterpret_cast<PFN_vkVoidFunction>(ngxGetDeviceProcAddr);
+      }
+      if (std::strcmp(name, "vkCmdClearColorImage") == 0) {
+        return reinterpret_cast<PFN_vkVoidFunction>(ngxClearColorImage);
+      }
+    }
+    return vkGetInstanceProcAddr(instance, name);
+  }
 
   bool hasLocalDlss5Library() {
     // The optional library is installed beside the renderer before the DLL loads.
@@ -224,7 +282,7 @@ namespace dxvk
     result = NGX_CALL(NVSDK_NGX_VULKAN_Init(
       RtxOptions::applicationId(), logFolder.c_str(),
       vkInstance, vkPhysicalDevice, vkDevice,
-      nullptr, nullptr,
+      ngxGetInstanceProcAddr, ngxGetDeviceProcAddr,
       &featureCommonInfo));
 
     if (NVSDK_NGX_FAILED(result)) {
@@ -917,8 +975,10 @@ namespace dxvk
     evalParams_DLDN.pInMotionVectorsReflections = &specularMotionResource;
     evalParams_DLDN.pInDisocclusionMask = &disocclusionMask;
 
-    NVSDK_NGX_Result result = NGX_CALL(
-      NGX_VULKAN_EVALUATE_DLSSD_EXT(vkCommandbuffer, m_featureRayReconstruction, m_parameters, &evalParams_DLDN));
+    NVSDK_NGX_Result result = ngxCall([&] {
+      const ScopedRayReconstructionCommands scope(vkCommandbuffer);
+      return NGX_VULKAN_EVALUATE_DLSSD_EXT(vkCommandbuffer, m_featureRayReconstruction, m_parameters, &evalParams_DLDN);
+    });
 
     if (NVSDK_NGX_FAILED(result)) {
       success = false;
