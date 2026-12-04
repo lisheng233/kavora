@@ -107,7 +107,7 @@ void integrateHazeColumn(uint2 column, AtmosphereRay ray, HazeReceivers receiver
     lerp(air.x, air.y, 0.03125f), lerp(air.x, air.y, 0.125f), lerp(air.x, air.y, 0.5f), end };
   sortHazeDepths(depths, end);
   const float4 phase = projectFogPhase(volume.volumetricFogAnisotropy, ray.direction);
-  const float3 exteriorFog = fog.y > fog.x ? evaluateFogSky(phase) : float3(0);
+  const float3 exteriorFog = hasLitFog(volume) && fog.y > fog.x ? evaluateFogSky(phase) : float3(0);
   var haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true, true>(
     NeuralFogRadiance(VolumeFilteredRadiance), volume, ray, end, airTables, exteriorFog);
   const uint base = hazeColumnOffset(column);

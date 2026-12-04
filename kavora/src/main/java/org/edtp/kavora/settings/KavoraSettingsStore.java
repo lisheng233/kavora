@@ -9,6 +9,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import org.edtp.kavora.QualityPreset;
 import org.edtp.kavora.logic.AtmosphereDimension;
 import java.io.IOException;
@@ -150,7 +151,7 @@ public final class KavoraSettingsStore {
                 case 3 -> migrateRelease3To4(root.getAsJsonObject("settings"));
                 case 4 -> migrateRelease4To5(root.getAsJsonObject("settings"));
                 case 5 -> migrateRelease5To6(root);
-                case 6 -> migrateRelease6To7(root.getAsJsonObject("settings"));
+                case 6 -> migrateRelease6To7(root);
                 default -> throw new IllegalArgumentException("No migration from settings schema " + version);
             }
             root.addProperty("version", ++version);
@@ -214,19 +215,60 @@ public final class KavoraSettingsStore {
         return QualityPreset.byId(selection.get("base").getAsString());
     }
 
-    private static void migrateRelease6To7(JsonObject values) {
+    private static void migrateRelease6To7(JsonObject root) {
+        JsonObject values = root.getAsJsonObject("settings");
+        if (values == null) return;
         for (String id : List.of("lighting.indirect", "cache.records", "cache.primary", "cache.filter",
                 "cache.spatialJitter", "cache.lodJitter", "materials.pomRestir")) {
             values.remove(id);
         }
+
+        var stock = stockPreset(root.getAsJsonObject("quality"));
+        if (stock.isEmpty() || stock.get() == QualityPreset.ULTRA) return;
+        QualityPreset base = stock.get();
+        // Only remove the released preset's saved values. Explicit edits still override the new profile.
+        dropStockValue(values, "clouds.samples", release6Budget(base, 40, 28, 16));
+        dropStockValue(values, "clouds.distance", release6Budget(base, 24000, 18000, 12000));
+        dropStockValue(values, "clouds.highSamples", release6Budget(base, 12, 8, 4));
+        dropStockValue(values, "clouds.highDistance", release6Budget(base, 24000, 20000, 16000));
+        dropStockValue(values, "clouds.shadowSamples", release6Budget(base, 12, 8, 4));
+        if (matchesStockInt(values, "fog.integration", 1)
+                && matchesStockInt(values, "fog.integrationResolution", release6Budget(base, 8, 12, 16))) {
+            values.remove("fog.integration");
+            values.remove("fog.integrationResolution");
+        }
+        dropStockValue(values, "lighting.bounces", release6Budget(base, 2, 1, 1));
+        dropStockValue(values, "lighting.initialSamples", release6Budget(base, 3, 2, 1));
+        dropStockValue(values, "lighting.spatialSamples", release6Budget(base, 2, 1, 1));
+        dropStockValue(values, "lighting.disocclusionSamples", release6Budget(base, 3, 2, 2));
+        dropStockValue(values, "lighting.risSamples", release6Budget(base, 5, 3, 2));
+        int opticalBounces = release6Budget(base, 8, 4, 2);
+        dropStockValue(values, "reflection.bounces", opticalBounces);
+        dropStockValue(values, "refraction.bounces", opticalBounces);
+        dropStockValue(values, "materials.pom", release6Budget(base, 2, 1, 3));
+        dropStockValue(values, "materials.pomIterations", release6Budget(base, 48, 24, 8));
+        if (base == QualityPreset.HIGH && new JsonPrimitive(false).equals(values.get("materials.pomTransmissionSilhouettes"))) {
+            values.remove("materials.pomTransmissionSilhouettes");
+        }
+    }
+
+    private static int release6Budget(QualityPreset base, int high, int medium, int low) {
+        return switch (base) {
+            case HIGH -> high;
+            case MEDIUM -> medium;
+            case LOW -> low;
+            case ULTRA -> throw new IllegalArgumentException("The Ultra budgets did not change");
+        };
     }
 
     private static void dropStockValue(JsonObject values, String id, int previousDefault) {
+        if (matchesStockInt(values, id, previousDefault)) values.remove(id);
+    }
+
+    private static boolean matchesStockInt(JsonObject values, String id, int previousDefault) {
         JsonElement value = values.get(id);
-        if (value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()
-                && value.getAsBigDecimal().compareTo(java.math.BigDecimal.valueOf(previousDefault)) == 0) {
-            values.remove(id);
-        }
+        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber()
+                && value.getAsBigDecimal().compareTo(java.math.BigDecimal.valueOf(previousDefault)) == 0;
     }
 
     private Object readEntry(KavoraSetting<?> setting, JsonElement value) {

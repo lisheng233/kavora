@@ -128,6 +128,9 @@ namespace dxvk {
     RTX_OPTION_ARGS("rtx.volumetrics", uint32_t, fogIntegrationPixelStride, 8,
       "Pixel width of a configurable fog and clear air column. Smaller spacing preserves narrower light beams at additional cost.",
       args.minValue = 2u, args.maxValue = 32u);
+    RTX_OPTION_ARGS("rtx.volumetrics", uint32_t, fogLighting, kFogLightingRayTraced,
+      "Volumetric lighting: 0 uses full scene lighting, 1 uses it for the primary view, 2 uses distance haze.",
+      args.minValue = kFogLightingRayTraced, args.maxValue = kFogLightingDistance);
 
     RTX_OPTION_FLAG("rtx.volumetrics", bool, historyInputsChanging, false, RtxOptionFlags::NoSave,
       "Whether dynamic illumination warrants a shorter online radiance training window.");
@@ -260,6 +263,8 @@ namespace dxvk {
 
     RTX_OPTION("rtx.volumetrics", bool, waterVolumeEnabled, true,
                "Enable scattering and its associated extinction inside water boundaries.");
+    RTX_OPTION("rtx.volumetrics", bool, waterScatteringEnabled, true,
+               "Evaluate in-scattered light inside water. Water extinction is independent.");
     RTX_OPTION("rtx.volumetrics", Vector3, waterTransmittanceColor, Vector3(0.6f, 0.9f, 0.89f),
                "Water volume transmittance in sRGB at the specified distance.");
     RTX_OPTION_ARGS("rtx.volumetrics", float, waterTransmittanceMeasurementDistanceMeters, 20.0f,
@@ -274,7 +279,7 @@ namespace dxvk {
     VolumeArgs getVolumeArgs(const CameraManager& cameraManager, const FogState& fogState);
     void invalidateVolumeField() { m_volumeNrcReset = true; }
 
-    void dispatch(class RtxContext* ctx);
+    void dispatch(class RtxContext* ctx, const VolumeArgs& volume);
     void bindVolumeNrcQuery(class RtxContext* ctx, uint32_t weightsBinding, uint32_t encodingBinding) const;
     void traceVolumeNrcTargets(class RtxContext* ctx, const DxvkBufferSlice& parameters,
       const DxvkBufferSlice& counters, const DxvkBufferSlice& radiance);
@@ -301,8 +306,9 @@ namespace dxvk {
   private:
     void dispatchCloudLighting(class RtxContext* ctx, const CloudArgs& clouds);
     void dispatchAirShadows(class RtxContext* ctx, const AirArgs& air);
-    void dispatchVolumeSkySamples(class RtxContext* ctx);
+    void dispatchVolumeSkySamples(class RtxContext* ctx, bool needsMoments);
     void allocateVolumeNrcImages(class RtxContext* ctx);
+    void releaseVolumeNrc();
 
     Resources::Resource m_cloudLocalLight;
     Resources::Resource m_cloudNeuralLight;

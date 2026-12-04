@@ -49,16 +49,33 @@ class QualityPresetTest {
     void stockProfilesSetBudgetsAndKeepIndependentFeatureSwitches() {
         for (QualityPreset preset : QualityPreset.values()) {
             var values = KavoraQualityPresets.values(preset);
-            for (String effect : List.of("clouds.procedural", "clouds.coverage", "clouds.highCoverage", "clouds.windSpeed",
-                    "clouds.multipleScattering", "lighting.direct", "lighting.secondary",
-                    "lighting.rtxdi", "reflection.psrr", "reflection.pstr", "materials.pomDirect", "materials.pomIndirect")) {
+            for (String effect : List.of("clouds.coverage", "clouds.highCoverage", "clouds.windSpeed",
+                    "clouds.multipleScattering", "fog.enabled", "fog.integration", "fog.integrationResolution",
+                    "lighting.samplingRate", "lighting.direct", "lighting.secondary", "lighting.rtxdi",
+                    "reflection.psrr", "reflection.pstr",
+                    "water.ior", "water.fog.range", "materials.pomDirect", "materials.pomIndirect")) {
                 assertFalse(values.containsKey(effect), preset.id() + ": " + effect);
             }
             for (String budget : List.of("clouds.samples", "clouds.shadowSamples", "lighting.bounces",
-                    "materials.pom", "fog.integrationResolution", "lighting.risSamples")) {
+                    "refraction.bounces", "lighting.risSamples")) {
                 assertTrue(((Integer) values.get(budget)) > 0, preset.id() + ": " + budget);
             }
         }
+    }
+
+    @Test
+    void tiersRetainDistinctTransportAndLightingFeatures() {
+        var ultra = KavoraQualityPresets.values(QualityPreset.ULTRA);
+        var high = KavoraQualityPresets.values(QualityPreset.HIGH);
+        var medium = KavoraQualityPresets.values(QualityPreset.MEDIUM);
+        var low = KavoraQualityPresets.values(QualityPreset.LOW);
+        assertEquals(List.of(0, 1, 2, 2), List.of(ultra.get("fog.lighting"), high.get("fog.lighting"),
+                medium.get("fog.lighting"), low.get("fog.lighting")));
+        assertEquals(true, high.get("water.scattering"));
+        assertEquals(false, medium.get("water.scattering"));
+        assertEquals(true, medium.get("clouds.procedural"));
+        assertEquals(false, low.get("clouds.procedural"));
+        assertEquals(0, low.get("materials.pom"));
     }
 
     @Test
@@ -67,16 +84,14 @@ class QualityPresetTest {
             int previous = 0;
             for (QualityPreset preset : QualityPreset.values()) {
                 int budget = (int) KavoraQualityPresets.values(preset).get(id);
-                assertTrue(budget > previous, preset.id() + ": " + id);
+                assertTrue(budget >= previous, preset.id() + ": " + id);
                 previous = budget;
             }
         }
         for (String id : List.of("clouds.distance", "clouds.highDistance")) {
-            double previous = 0;
+            Object ultraValue = KavoraQualityPresets.values(QualityPreset.ULTRA).get(id);
             for (QualityPreset preset : QualityPreset.values()) {
-                double range = (double) KavoraQualityPresets.values(preset).get(id);
-                assertTrue(range > 0 && range >= previous, preset.id() + ": " + id);
-                previous = range;
+                assertEquals(ultraValue, KavoraQualityPresets.values(preset).get(id), preset.id() + ": " + id);
             }
         }
     }

@@ -189,7 +189,7 @@ struct CachedAtmosphereHaze : IAtmosphereHaze
           sample = sampleHazePrefix(offset + GBUFFER_HAZE_QUERY_WORDS, distance, readFogGuide, columnGuide);
           guide += weight * columnGuide;
         }
-        if (Water || cb.volumeArgs.enable)
+        if (Water || hasLitFog(cb.volumeArgs))
         {
           // The random contribution belongs to an exact depth. Interpolating it
           // between prefix anchors would move scattering in front of that depth.

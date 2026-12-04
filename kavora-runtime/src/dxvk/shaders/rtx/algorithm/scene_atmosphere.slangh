@@ -97,14 +97,19 @@ AtmosphereSegment resolveSceneAtmosphere<let Consumer : SceneAtmosphereConsumer,
   MediumSampleKey sampleKey = {}, SkyPixelFootprint sky = {}, SamplerState skySampler = LinearWrapSampler)
 {
   static const bool canSampleCloudScattering = Consumer != SceneAtmosphereConsumer::Transport;
-  const VolumeArgs volume = cb.volumeArgs;
+  VolumeArgs volume = cb.volumeArgs;
+  if (DeferFog && volume.fogLighting == kFogLightingPrimary)
+  {
+    volume.fogLighting = kFogLightingDistance;
+  }
   AtmosphereRay ray = createAtmosphereRay<SceneAtmosphereFog>(volume, origin, direction,
     distance, volumeHint, cloudAngularFootprint);
   float cachedBegin;
   AtmosphereSegment tail;
   const bool useTail = findSharedAtmosphereTail(volume, ray, cloudAngularFootprint, sky, skySampler, cachedBegin, tail);
   const float end = useTail ? cachedBegin : distance;
-  if (min(end, ray.fogInterval.y) > ray.fogInterval.x)
+  const bool litFog = hasLitFog(volume) && ray.fogInterval.y > ray.fogInterval.x;
+  if (litFog && min(end, ray.fogInterval.y) > ray.fogInterval.x)
   {
     ray.lightingSampleOffset = sampleKey.volumeQuantile<Consumer>(cb.frameIdx);
   }
@@ -127,7 +132,7 @@ AtmosphereSegment resolveSceneAtmosphere<let Consumer : SceneAtmosphereConsumer,
   const NeuralFogRadiance fog = NeuralFogRadiance(VolumeFilteredRadiance);
   typealias Haze = IntegratedAtmosphereHaze<SceneAtmosphereFog, NeuralFogRadiance, SceneAirVisibility, true, false, DeferFog>;
   const float4 fogPhase = projectFogPhase(volume.volumetricFogAnisotropy, direction);
-  const float3 exteriorFog = ray.fogInterval.y > ray.fogInterval.x ? evaluateFogSky(fogPhase) : float3(0);
+  const float3 exteriorFog = litFog ? evaluateFogSky(fogPhase) : float3(0);
   const Haze haze = Haze(fog, volume, ray, distance, air, exteriorFog);
   FogScatterEstimate estimate;
   float2 unusedGuide;

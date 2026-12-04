@@ -166,11 +166,11 @@ namespace dxvk {
     }
   }
 
-  void RtxFramePipeline::dispatchVolumetrics(RtxContext& ctx, const Resources::RaytracingOutput&) {
+  void RtxFramePipeline::dispatchVolumetrics(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput) {
     ScopedGpuProfileZone(&ctx, "Volumetrics");
     ctx.setFramePassStage(RtxFramePassStage::Volumetrics);
 
-    ctx.m_common->metaGlobalVolumetrics().dispatch(&ctx);
+    ctx.m_common->metaGlobalVolumetrics().dispatch(&ctx, rtOutput.m_raytraceArgs.volumeArgs);
   }
 
   void RtxFramePipeline::dispatchIntegrate(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput) {

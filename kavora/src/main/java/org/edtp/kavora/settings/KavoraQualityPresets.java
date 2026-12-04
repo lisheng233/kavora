@@ -11,6 +11,12 @@ import java.util.function.Function;
 
 /** Editable visual profiles. Display resolution, reconstruction and frame generation have separate owners. */
 public final class KavoraQualityPresets {
+    private static final int RAY_TRACED_FOG = 0;
+    private static final int PRIMARY_FOG = 1;
+    private static final int DISTANCE_FOG = 2;
+    private static final int POM_OFF = 0;
+    private static final int POM_QUADTREE = 2;
+    private static final int POM_OFFSET = 3;
     private static final Map<QualityPreset, Map<String, Object>> PROFILES = java.util.Arrays.stream(QualityPreset.values())
             .collect(java.util.stream.Collectors.toUnmodifiableMap(preset -> preset, KavoraQualityPresets::build));
     private KavoraQualityPresets() {}
@@ -36,24 +42,29 @@ public final class KavoraQualityPresets {
 
     private static Map<String, Object> build(QualityPreset preset) {
         Map<String, Object> values = new LinkedHashMap<>();
-        values.put("clouds.samples", tier(preset, 64, 40, 28, 16));
-        values.put("clouds.distance", (double) tier(preset, 24000, 24000, 18000, 12000));
-        values.put("clouds.highSamples", tier(preset, 20, 12, 8, 4));
-        values.put("clouds.highDistance", (double) tier(preset, 24000, 24000, 20000, 16000));
-        values.put("clouds.shadowSamples", tier(preset, 16, 12, 8, 4));
+        boolean sceneLit = preset == QualityPreset.ULTRA || preset == QualityPreset.HIGH;
+        values.put("clouds.procedural", preset != QualityPreset.LOW);
+        values.put("clouds.samples", tier(preset, 64, 40, 40, 40));
+        values.put("clouds.distance", 24000.0);
+        values.put("clouds.highSamples", tier(preset, 20, 12, 12, 12));
+        values.put("clouds.highDistance", 24000.0);
+        values.put("clouds.shadowSamples", tier(preset, 16, 10, 10, 8));
+        values.put("fog.lighting", tier(preset, RAY_TRACED_FOG, PRIMARY_FOG, DISTANCE_FOG, DISTANCE_FOG));
+        values.put("water.scattering", sceneLit);
+
         // The runtime clamps the maximum to the current minimum.
         values.put("lighting.minBounces", 0);
-        values.put("lighting.bounces", tier(preset, 2, 2, 1, 1));
-        values.put("lighting.initialSamples", tier(preset, 4, 3, 2, 1));
-        values.put("lighting.spatialSamples", tier(preset, 2, 2, 1, 1));
-        values.put("lighting.disocclusionSamples", tier(preset, 4, 3, 2, 2));
-        values.put("lighting.risSamples", tier(preset, 7, 5, 3, 2));
-        values.put("reflection.bounces", tier(preset, 10, 8, 4, 2));
-        values.put("refraction.bounces", tier(preset, 10, 8, 4, 2));
-        values.put("fog.integration", preset == QualityPreset.ULTRA ? 0 : 1);
-        values.put("fog.integrationResolution", tier(preset, 2, 8, 12, 16));
-        values.put("materials.pom", tier(preset, 2, 2, 1, 3));
-        values.put("materials.pomIterations", tier(preset, 64, 48, 24, 8));
+        values.put("lighting.bounces", tier(preset, 2, 1, 1, 1));
+        values.put("lighting.initialSamples", tier(preset, 4, 3, 2, 2));
+        values.put("lighting.spatialSamples", tier(preset, 2, 1, 1, 1));
+        values.put("lighting.disocclusionSamples", tier(preset, 4, 4, 3, 3));
+        values.put("lighting.rtxdiRayTracedCorrection", preset == QualityPreset.ULTRA);
+        values.put("lighting.risSamples", tier(preset, 7, 6, 5, 4));
+
+        values.put("reflection.bounces", tier(preset, 10, 8, 4, 4));
+        values.put("refraction.bounces", tier(preset, 10, 8, 6, 4));
+        values.put("materials.pom", tier(preset, POM_QUADTREE, POM_QUADTREE, POM_OFFSET, POM_OFF));
+        values.put("materials.pomIterations", tier(preset, 64, 48, 32, 32));
         values.put("materials.pomTransmissionSilhouettes", preset == QualityPreset.ULTRA);
         return Map.copyOf(values);
     }

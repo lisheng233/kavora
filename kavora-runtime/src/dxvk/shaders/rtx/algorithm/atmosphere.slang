@@ -290,14 +290,15 @@ public float3 sampleFogDirectLight<Fog : IAtmosphereFog, Visibility : IAirLightV
 // reuse the same boundaries regardless of the cache's spatial resolution.
 struct FogTransportGrid
 {
-  static const uint sampleCount = 12;
+  uint sampleCount;
   float2 range;
   float baseSpacing;
   float logStep;
 
-  __init(float2 interval, float worldToKilometers)
+  __init(float2 interval, float worldToKilometers, bool litFog)
   {
     range = interval;
+    sampleCount = litFog ? 12u : 1u;
     baseSpacing = worldToKilometers > 0.0f ? 0.0005f / worldToKilometers : 0.5f;
     logStep = log2(1.0f + (range.y - range.x) / baseSpacing) / float(sampleCount);
   }
@@ -531,6 +532,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
   const FogTransportGrid fogGrid = grid.fog;
   const AirRayGrid airGrid = grid.air;
   const float2 fog = fogGrid.range;
+  const bool litFog = hasLitFog(args);
   const bool cameraDirect = CollectFogLighting && IntegrateFogSources;
   const float limit = min(rangeEnd, max(fog.y, airGrid.interval.y));
   const AirOpticalDepthRay airOptics = grid.airOpticalDepth;
@@ -622,7 +624,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
       if (scatteringFog)
       {
         incoming += fogMedium.scattering * integral * grid.fogAmbient;
-        if (!CollectFogLighting || IntegrateFogSources || CollectIndirectMoments || any(grid.exteriorFog > 0.0f))
+        if (litFog && (!CollectFogLighting || IntegrateFogSources || CollectIndirectMoments || any(grid.exteriorFog > 0.0f)))
         {
           const float near = max(previous, grid.localFogBounds.x);
           const float far = min(next, grid.localFogBounds.y);
@@ -668,7 +670,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
           }
           if (CollectFogLighting || IntegrateFogSources) incoming += fogMedium.scattering * incidentIntegral;
         }
-        if (CollectFogLighting && !cameraDirect)
+        if (litFog && CollectFogLighting && !cameraDirect)
         {
           // Direct light can illuminate the entire fog cell, including outside the learned cascade.
           fogEstimate.add(float2(previous, next), extinction,
@@ -679,7 +681,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
       {
         const BeerBeam beer = { length, extinction, integral };
         float center = 0.0f;
-        if (cameraDirect && scatteringFog && proposalScale > 0.0f)
+        if (litFog && cameraDirect && scatteringFog && proposalScale > 0.0f)
         {
           const float rate = min(extinction.x, min(extinction.y, extinction.z));
           center = length * volumeSourceCentroid(rate * length, max(stepTransmittance.x, max(stepTransmittance.y, stepTransmittance.z)));
@@ -689,7 +691,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
         {
           const AirLight celestial = args.air.lights[light];
           const float3 directAir = airMedium.directSource[light] * airDensityCorrection;
-          const bool deterministicFog = (!CollectFogLighting ||
+          const bool deterministicFog = litFog && (!CollectFogLighting ||
             (cameraDirect && proposalScale > 0.0f && (grid.fogLightMask & (1u << light)) != 0)) && scatteringFog;
           if (!any(directAir > 0.0f) && !(deterministicFog && any(celestial.irradiance > 0.0f)))
           {
@@ -722,7 +724,7 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
             }
           }
           if (visible <= 0.0f) continue;
-          if (!CollectFogLighting && scatteringFog && (fogLightsEvaluated & lightMask) == 0)
+          if (!CollectFogLighting && deterministicFog && (fogLightsEvaluated & lightMask) == 0)
           {
             const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, lightPosition);
             fogDirect[light] = any(irradiance > 0.0f) ? irradiance *
@@ -805,25 +807,31 @@ public struct IntegratedAtmosphereHaze<Fog : IAtmosphereFog, FogRadiance : IAtmo
   {
     this.fogRadiance = fogRadiance;
     cloudShadow = {};
-    grid.fog = FogTransportGrid(ray.fogInterval, args.air.worldToKilometers);
+    const bool litFog = hasLitFog(args);
+    grid.fog = FogTransportGrid(ray.fogInterval, args.air.worldToKilometers, litFog);
     grid.air = { ray.airInterval };
     grid.airEnd = min(endpoint, ray.airInterval.y);
     grid.fogLightMask = 0;
-    const float2 litFog = float2(max(ray.fogInterval.x, ray.airInterval.x), min(ray.fogInterval.y, grid.airEnd));
+    const float2 litRange = float2(max(ray.fogInterval.x, ray.airInterval.x), min(ray.fogInterval.y, grid.airEnd));
     [unroll]
     for (uint light = 0; light < 2; light++)
     {
       const AirLight source = args.air.lights[light];
-      if (CollectFogLighting && IntegrateFogSources && litFog.x < litFog.y && any(source.irradiance > 0) &&
-          airLightCanReachSegment(args.air, source, ray.origin + ray.direction * litFog.x, ray.origin + ray.direction * litFog.y))
+      if (litFog && CollectFogLighting && IntegrateFogSources && litRange.x < litRange.y && any(source.irradiance > 0) &&
+          airLightCanReachSegment(args.air, source, ray.origin + ray.direction * litRange.x, ray.origin + ray.direction * litRange.y))
         grid.fogLightMask |= 1u << light;
       grid.cloudShadowRange[light] = grid.airEnd > ray.airInterval.x && any(source.irradiance > 0)
         ? Visibility.cloudShadowRange(ray.origin, ray.direction, source.directionToLight, ray.airInterval.y) : float2(0);
     }
-    grid.localFogBounds = ray.fogInterval.y > ray.fogInterval.x
+    grid.localFogBounds = litFog && ray.fogInterval.y > ray.fogInterval.x
       && (!CollectFogLighting || IntegrateFogSources || CollectIndirectMoments || any(exteriorFog > 0.0f))
       ? fogRadiance.support(args, ray.origin, ray.direction) : float2(0);
     grid.fogAmbient = CollectFogLighting ? args.ambientRadiance : fogRadiance.ambient(args);
+    if (!litFog)
+    {
+      // The sky is the upper hemisphere of the isotropic incident radiance.
+      grid.fogAmbient += 0.5f * airTables.diffuseBoundary;
+    }
     grid.exteriorFog = exteriorFog;
     grid.airOpticalDepth = {};
     if (grid.airEnd > ray.airInterval.x)

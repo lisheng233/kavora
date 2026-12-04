@@ -660,6 +660,7 @@ namespace dxvk {
     volumeArgs.attenuationCoefficient = volumetricAttenuationCoefficient;
     volumeArgs.scatteringCoefficient = volumetricScatteringCoefficient;
     volumeArgs.enable = enable() && canUsePhysicalFog;
+    volumeArgs.fogLighting = uint16_t(fogLighting());
     volumeArgs.ambientRadiance = multiScatteringEstimate;
     volumeArgs.fogCacheMaxSamples = historyInputsChanging() ? 8 : 24;
     volumeArgs.volumetricFogAnisotropy = anisotropy();
@@ -669,12 +670,14 @@ namespace dxvk {
       const Vector3 extinction(-std::log(t.x) / distance, -std::log(t.y) / distance, -std::log(t.z) / distance);
       volumeArgs.waterExtinction = extinction;
       volumeArgs.waterAnisotropy = waterAnisotropy();
-      volumeArgs.waterScattering = extinction * clamp(waterSingleScatteringAlbedo(), Vector3(0.0f), Vector3(1.0f));
+      if (waterScatteringEnabled()) {
+        volumeArgs.waterScattering = extinction * clamp(waterSingleScatteringAlbedo(), Vector3(0.0f), Vector3(1.0f));
+      }
     }
     volumeArgs.fogIntegrationMode = std::min(fogIntegrationMode(), 1u);
     volumeArgs.fogIntegrationPixelStride = std::clamp(fogIntegrationPixelStride(), 2u, 32u);
 
-    volumeArgs.enableNoiseFieldDensity = enableHeterogeneousFog();
+    volumeArgs.enableNoiseFieldDensity = hasLitFog(volumeArgs) && enableHeterogeneousFog();
     volumeArgs.noiseFieldSubStepSize = noiseFieldSubStepSizeMeters() * RtxOptions::getMeterToWorldUnitScale();
     volumeArgs.noiseFieldOctaves = noiseFieldOctaves();
     volumeArgs.noiseFieldTimeScale = noiseFieldTimeScale();
@@ -703,7 +706,7 @@ namespace dxvk {
     volumeArgs.heightFogLowerFalloff = glm::packHalf1x16(std::min(
       heightFogLowerFalloffMeters() * RtxOptions::getMeterToWorldUnitScale(), kMaxHalfFloat));
     volumeArgs.densityTimeMS = static_cast<float>(RtxAnimationTime::milliseconds());
-    volumeArgs.groundMistExtinction = groundMistExtinctionPerMeter() / RtxOptions::getMeterToWorldUnitScale();
+    volumeArgs.groundMistExtinction = hasLitFog(volumeArgs) ? groundMistExtinctionPerMeter() / RtxOptions::getMeterToWorldUnitScale() : 0.0f;
     volumeArgs.groundMistBaseHeight = groundMistBaseHeightMeters() * RtxOptions::getMeterToWorldUnitScale();
     volumeArgs.groundMistFalloff = groundMistFalloffMeters() * RtxOptions::getMeterToWorldUnitScale();
     volumeArgs.groundMistRegionSize = groundMistRegionSizeMeters() * RtxOptions::getMeterToWorldUnitScale();
@@ -856,8 +859,8 @@ namespace dxvk {
     ctx->dispatch((extent.width + 7) / 8, (extent.height + 7) / 8, 1);
   }
 
-  void RtxGlobalVolumetrics::dispatchVolumeSkySamples(RtxContext* ctx) {
-    ScopedGpuProfileZone(ctx, "Volume Sky Importance Sampling");
+  void RtxGlobalVolumetrics::dispatchVolumeSkySamples(RtxContext* ctx, bool needsMoments) {
+    ScopedGpuProfileZone(ctx, "Sky Importance Sampling");
     if (!m_volumeSkyCdf.isValid()) {
       Rc<DxvkContext> resourceContext = ctx;
       m_volumeSkyCdf = Resources::createImageResource(resourceContext, "Volume sky luminance CDF",
@@ -884,12 +887,33 @@ namespace dxvk {
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeSkySamplesShader::getShader());
     ctx->dispatch(VOLUME_SKY_SAMPLE_COUNT / VOLUME_SKY_GROUP_SIZE, 1, 1);
 
-    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeSkyMomentsShader::getShader());
-    ctx->dispatch(1, 1, 1);
+    if (needsMoments) {
+      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, VolumeSkyMomentsShader::getShader());
+      ctx->dispatch(1, 1, 1);
+    }
   }
 
-  void RtxGlobalVolumetrics::dispatch(RtxContext* ctx) {
-    dispatchVolumeSkySamples(ctx);
+  void RtxGlobalVolumetrics::releaseVolumeNrc() {
+    if (m_volumeNrcParameters == nullptr) {
+      return;
+    }
+    m_volumeNrcSkyStats = nullptr;
+    m_volumeNrcFeatures = nullptr;
+    m_volumeNrcParameters = nullptr;
+    m_volumeNrcGradients = nullptr;
+    m_volumeNrcObservations = nullptr;
+    m_volumeNrcWeights = nullptr;
+    m_volumeNrcEncoding.reset();
+    m_filteredRadiance.reset();
+  }
+
+  void RtxGlobalVolumetrics::dispatch(RtxContext* ctx, const VolumeArgs& volume) {
+    const bool needsNrc = usesVolumeNrc(volume);
+    dispatchVolumeSkySamples(ctx, needsNrc);
+    if (!needsNrc) {
+      releaseVolumeNrc();
+      return;
+    }
     allocateVolumeNrcImages(ctx);
     const bool initialize = m_volumeNrcParameters == nullptr;
     if (initialize) {

@@ -9,12 +9,20 @@ import "rtx/algorithm/fog_radiance_cache.slang";
 
 float3 incidentVolumeIrradiance(Sampler3D<float4> atlas, VolumeArgs args, float3 position)
 {
+  if (!usesVolumeNrc(args))
+  {
+    return args.ambientRadiance;
+  }
   return fogIncidentRadiance(args, atlas, position).meanRadiance();
 }
 
 float3 phaseWeightedVolumeRadiance(Sampler3D<float4> atlas, VolumeArgs args,
   float3 position, float3 direction, float anisotropy)
 {
+  if (!usesVolumeNrc(args))
+  {
+    return args.ambientRadiance;
+  }
   return fogIncidentRadiance(args, atlas, position).evaluate(projectFogPhase(anisotropy, direction));
 }
 

@@ -50,24 +50,24 @@ editable visual options in the current Apply/Cancel transaction. It never locks
 the controls or changes DLSS, Ray Reconstruction, frame generation, or capture
 distances. An edit to a profile-controlled value labels the selection
 **Custom · High**, for example. Matching the profile again clears Custom.
-The source tier and values persist together. Independent settings such as
-cloud style and shape, fog and water color, and exposure keep their values
-when you switch profiles.
+The source tier and values persist together. Cloud shape, fog and water color,
+exposure, air and fog column spacing, and sparse sampling have independent
+controls.
 
-| Profile | Cloud view samples (low / high) | Fog lighting | Relief | Indirect bounces | Reflection/refraction limits |
-| --- | --- | --- | --- | --- | --- |
-| Ultra | 64 / 20 | 2-pixel columns | Quadtree, 64 iterations | 2 | 10 / 10 |
-| High | 40 / 12 | 8-pixel columns | Quadtree, 48 iterations | 2 | 8 / 8 |
-| Medium | 28 / 8 | 12-pixel columns | Ray-marched, 24 iterations | 1 | 4 / 4 |
-| Low | 16 / 4 | 16-pixel columns | Two-sample offset parallax | 1 | 2 / 2 |
+| Profile | Clouds (low/high view, light) | Air fog | Water scattering | Relief | Indirect bounces | Reflection/refraction limits |
+| --- | --- | --- | --- | --- | --- | --- |
+| Ultra | Volumetric (64/20, 16) | Ray-traced | On | Quadtree, 64 iterations | 2 | 10 / 10 |
+| High | Volumetric (40/12, 10) | Full in primary view | On | Quadtree, 48 iterations | 1 | 8 / 8 |
+| Medium | Volumetric (40/12, 10) | Distance fog | Off | Offset, 32 shadow steps | 1 | 4 / 6 |
+| Low | Classic | Distance fog | Off | Off | 1 | 4 / 4 |
 
-Ultra uses the largest cloud sampling budgets. Lower tiers keep path-traced scene
-lighting, primary reflection/refraction, cloud shadows, scattering and
-camera-surface relief. They use cheaper approximations and smaller light,
-fog and cache sampling budgets. Offset parallax keeps normal-mapped shading
-and relief shadows but approximates heightfield overlap and grazing angles.
-Its iteration control still sets the relief-shadow budget. Every value remains editable.
-These tiers are visual tradeoffs, not same-quality performance improvements.
+The profiles keep primary reflection and refraction, the Surface NRC, and
+temporal and spatial RTXDI reuse. Lower profiles reduce the number of lighting
+candidates and use basic RTXDI reuse correction. The selected light's shadow
+still uses ray tracing. Water absorption applies at every quality level.
+High uses diffuse sky lighting for air fog and retains the cached indirect
+lighting for water in reflected and refracted paths. The main view retains
+ray-traced fog lighting.
 
 `/kavora preset <low|medium|high|ultra>` fills the same visual options for the current
 session. The developer launch preset uses the same path. Neither saves until
@@ -147,9 +147,8 @@ Sky contains the atmosphere and celestial environments. Weather & Volumes
 contains clouds, fog, and ground mist. Minecraft's cloud option
 remains the master switch: Off removes both styles. Volumetric clouds use a
 world-space density field along camera, reflection, and refraction rays;
-Classic uses Minecraft's blocky cloud pattern. Cloud distance is independent
-of terrain render distance. Both volumetric layers reach 24 km on Ultra and High,
-18 km and 20 km on Medium, and 12 km and 16 km on Low.
+Classic uses Minecraft's blocky cloud pattern. Both volumetric layers reach
+24 km by default, independent of the terrain render distance.
 
 Celestial Lights separates Moon Size from Moon Intensity. Moon Phase Contrast
 controls the illumination change across the month: zero keeps constant light,
@@ -157,17 +156,15 @@ one makes new moon unlit, and the default 0.7 keeps a 30% new-moon baseline.
 Full-moon illumination is independent of that control. The lunar surface uses
 NASA color and elevation data through the Vulkan sky compositor.
 
-With Kavora's physical atmosphere, procedural clouds use world-space
-integration at every quality level so air, clouds and local fog share the same
-ray transfer. Lower quality levels reduce their sampling budgets. Classic
-clouds retain the complete sky and authored weather composition.
+Procedural clouds use world-space integration with air and local fog in
+the same ray transfer. Classic clouds use the existing mesh representation
+with the same atmosphere and weather settings.
 
 Low and high clouds use Revelation's weather and density fields. The primary
 view integrates clouds at each internal render pixel. All ray types use the
 same world-space cloud density.
 The **Cloud Quality** folder has separate view samples and distances for the low
-and high layers, plus a shared self-shadow control. Self-shadow quality is
-16 on Ultra, 12 on High, 8 on Medium and 4 on Low. Coverage, thickness, shape
+and high layers, plus a shared self-shadow control. Coverage, thickness, shape
 scale, density, wind and scattering live in the cloud appearance settings.
 Classic edge smoothing and thickness apply to Classic clouds, while the height
 offset applies to both styles.
@@ -183,6 +180,9 @@ scattering ratio and direction, ambient scattered light, and falloff around the
 peak density height. Reset a folder and apply to restore the authored profile.
 The Overworld's **Ground Mist** follows dawn, weather, and biome conditions.
 Shared sampling and density noise controls live alongside the dimension folders.
+Distance fog uses the weather and height profiles with diffuse sky lighting.
+Ground mist, local light scattering, geometry-shadowed fog beams, and fog
+noise require a lit fog mode.
 
 **Color** gives the Overworld, Nether, and End independent lava warmth, hue
 shift, saturation, and emitted brightness controls. These apply to each texel's
@@ -205,9 +205,8 @@ Smaller columns preserve narrower light shafts. Reflection and refraction
 segments use world-space integration.
 
 Indirect light candidate counts are independent of primary RTXDI candidates.
-The volume sampler has separate light-grid and depth controls; depth presets
-are 128 / 96 / 64 / 48 from Ultra to Low. Subsurface transmission and internal
-single-scattering sample counts are independently editable.
+Subsurface transmission and internal single-scattering sample counts are
+independently editable.
 
 ## Material detail
 

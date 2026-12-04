@@ -76,15 +76,16 @@ class KavoraSettingsSessionTest {
                 cloudSamples(QualityPreset.ULTRA), () -> highSamples, next -> operations.add("samples=" + next));
         var coverage = KavoraSetting.ofFloat("clouds.coverage", SettingGroup.CLOUDS, "k", "t", 0, 1, 0.5,
                 () -> 0.65, next -> operations.add("coverage=" + next));
+        int highBounces = (int) KavoraQualityPresets.values(QualityPreset.HIGH).get("reflection.bounces");
         var bounces = KavoraSetting.ofInt("reflection.bounces", SettingGroup.REFLECTIONS, "k", "t", 1, 16, 10,
-                () -> 8, next -> operations.add("bounces=" + next));
+                () -> highBounces, next -> operations.add("bounces=" + next));
         var settings = new KavoraSettings(List.of(samples, coverage, bounces));
         var high = new KavoraQualitySelection(QualityPreset.HIGH, false);
         settings.setQuality(high);
         var edit = new KavoraSettingsSession(settings);
         var values = new LinkedHashMap<String, Integer>();
         values.put(samples.id(), highSamples);
-        values.put(bounces.id(), 8);
+        values.put(bounces.id(), highBounces);
 
         edit.stagePreset(QualityPreset.HIGH, values);
         assertEquals(high, edit.quality());
@@ -97,7 +98,7 @@ class KavoraSettingsSessionTest {
         edit.stagePreset(QualityPreset.HIGH, values);
         assertTrue(edit.hasChanges());
         edit.apply();
-        assertEquals(List.of("samples=" + highSamples, "bounces=8"), operations);
+        assertEquals(List.of("samples=" + highSamples, "bounces=" + highBounces), operations);
         assertEquals(high, settings.quality());
         assertFalse(edit.hasChanges());
     }
@@ -116,14 +117,15 @@ class KavoraSettingsSessionTest {
         var settings = new KavoraSettings(List.of(coverage, reflections, capture));
         var edit = new KavoraSettingsSession(settings);
         edit.stage(coverage, 0.45);
-        edit.stagePreset(QualityPreset.MEDIUM, Map.of(reflections.id(), 4));
+        int mediumBounces = (int) KavoraQualityPresets.values(QualityPreset.MEDIUM).get(reflections.id());
+        edit.stagePreset(QualityPreset.MEDIUM, Map.of(reflections.id(), mediumBounces));
         var before = edit.quality();
         var invalid = new LinkedHashMap<String, Object>();
         invalid.put(reflections.id(), 3);
 
         assertThrows(IllegalArgumentException.class, () -> edit.stagePreset(QualityPreset.LOW, invalid));
         assertEquals(0.45, edit.value(coverage));
-        assertEquals(4, edit.value(reflections));
+        assertEquals(mediumBounces, edit.value(reflections));
         assertEquals(before, edit.quality());
 
         invalid.remove(reflections.id());
@@ -134,10 +136,10 @@ class KavoraSettingsSessionTest {
 
         assertEquals(EnumSet.of(SettingGroup.CLOUDS, SettingGroup.REFLECTIONS), edit.apply());
         assertEquals(0.45, clouds[0]);
-        assertEquals(4, bounces[0]);
+        assertEquals(mediumBounces, bounces[0]);
         assertEquals(8, distance[0]);
         assertEquals(new KavoraQualitySelection(QualityPreset.MEDIUM, false), settings.quality());
-        edit.stagePreset(QualityPreset.LOW, Map.of(reflections.id(), 2));
+        edit.stagePreset(QualityPreset.LOW, Map.of(reflections.id(), KavoraQualityPresets.values(QualityPreset.LOW).get(reflections.id())));
         edit.apply();
         assertEquals(0.45, clouds[0]);
         assertEquals(new KavoraQualitySelection(QualityPreset.LOW, false), settings.quality());

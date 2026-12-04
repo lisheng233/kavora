@@ -693,7 +693,7 @@ namespace dxvk {
     const VkDeviceSize primaryWords = pixels * (GBUFFER_PRIMARY_INTERSECTION_WORDS + GBUFFER_PRIMARY_ATMOSPHERE_WORDS)
       + std::max(pixels * GBUFFER_PRIMARY_TAIL_WORDS, atmosphereWords);
     const VkDeviceSize psrWords = pixels * (GBUFFER_PSR_STATE_WORDS
-      + (volume.enable || volume.waterScatters ? GBUFFER_PSR_FOG_QUERY_WORDS : 0));
+      + (usesPsrFogQueries(volume) ? GBUFFER_PSR_FOG_QUERY_WORDS : 0));
     ensurePathBuffer(m_pathStorage, std::max(psrWords, primaryWords) * sizeof(uint32_t),
       "GBuffer path storage", false);
   }
@@ -1053,7 +1053,7 @@ namespace dxvk {
         ctx->dispatch(hazeGroups.width, hazeGroups.height, hazeGroups.depth);
       }
       const bool cameraInAir = args.startInMediumMaterialIndex == SURFACE_INDEX_INVALID;
-      if (!cameraInAir || volume.enable) {
+      if (!cameraInAir || hasLitFog(volume)) {
         ScopedGpuProfileZone(ctx, "Resolve Haze Radiance");
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, GbufferHazeRadianceShader::getShader());
         ctx->dispatch(hazeGroups.width, hazeGroups.height, hazeGroups.depth);
@@ -1120,7 +1120,7 @@ namespace dxvk {
       ScopedGpuCommandStreamZone(ctx, "PSR");
       ctx->setFramePassStage(RtxFramePassStage::PSR);
       ctx->bindResourceBuffer(GBUFFER_BINDING_PATH_STORAGE, DxvkBufferSlice(m_pathStorage, 0, m_pathStorage->info().size));
-      if (volume.enable || volume.waterScatters) {
+      if (usesPsrFogQueries(volume)) {
         const VkDeviceSize pixels = VkDeviceSize(rayDims.width) * rayDims.height;
         // A zero total invalidates the payload. Unselected paths never read it.
         ctx->clearBuffer(m_pathStorage, pixels * GBUFFER_PSR_STATE_WORDS * sizeof(uint32_t),
@@ -1172,7 +1172,7 @@ namespace dxvk {
           command += queues.commandsPerBand * GBUFFER_PSR_COMMAND_WORDS;
         });
       }
-      if (volume.enable || volume.waterScatters) {
+      if (usesPsrFogQueries(volume)) {
         ScopedGpuProfileZone(ctx, "Resolve PSR Fog Radiance");
         globalVolumetrics.bindVolumeNrcQuery(ctx, GBUFFER_BINDING_VOLUME_NRC_WEIGHTS, GBUFFER_BINDING_VOLUME_NRC_ENCODING);
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, GbufferPsrFogRadianceShader::getShader());

@@ -96,12 +96,20 @@ float3 resolveAtmosphere<let Consumer : SceneAtmosphereConsumer = SceneAtmospher
     const float3 transmission = volumeTransmittance(extinction, distance);
     if (isWaterMedium(mediumState, cb.waterMediumMaterialIndex) && any(cb.volumeArgs.waterScattering > 0))
     {
-      const float u = sampleKey.volumeQuantile<Consumer>(cb.frameIdx);
-      const OpticalSample sample = sampleWaterScattering(extinction, cb.volumeArgs.waterScattering, distance, u);
 #ifdef RESOLVER_ATMOSPHERE_CALLABLE
       const OpticalIntegral control = integrateWaterScattering(extinction, cb.volumeArgs.waterScattering, distance, transmission);
+      // Keep the stable learned contribution. The full path also estimates
+      // direct illumination and the correction to this contribution.
+      OpticalSample sample = {};
+      if (usesPsrFogQueries(cb.volumeArgs))
+      {
+        const float u = sampleKey.volumeQuantile<Consumer>(cb.frameIdx);
+        sample = sampleWaterScattering(extinction, cb.volumeArgs.waterScattering, distance, u);
+      }
       collectPsrWaterSample(origin, direction, sample, control, attenuation, radiance);
 #else
+      const float u = sampleKey.volumeQuantile<Consumer>(cb.frameIdx);
+      const OpticalSample sample = sampleWaterScattering(extinction, cb.volumeArgs.waterScattering, distance, u);
       const float3 position = origin + direction * sample.distance;
       radiance += attenuation * sample.weight * waterIncidentRadiance(position, direction, LinearWrapSampler);
 #endif
@@ -124,8 +132,11 @@ float3 resolveAtmosphere<let Consumer : SceneAtmosphereConsumer = SceneAtmospher
   data.cameraPixel = getDispatchRaysIndex().xy;
   CallShader(0, data);
   const AtmosphereSegment segment = { data.radiance, data.transmittance, data.cloudMoments };
-  collectPsrFogSample(origin + direction * data.fogScatterDistance, sphereDirectionToSnorm2x16(direction),
-    data.fogScatterWeight, attenuation, data.packedFogIncident, false);
+  if (usesPsrFogQueries(cb.volumeArgs))
+  {
+    collectPsrFogSample(origin + direction * data.fogScatterDistance, sphereDirectionToSnorm2x16(direction),
+      data.fogScatterWeight, attenuation, data.packedFogIncident, false);
+  }
 #else
 #if defined(RESOLVER_PRECOMPUTED_PRIMARY_ATMOSPHERE) && GBUFFER_FEATURE_DLSSRR
   const MediumSampleKey cameraSample = { getDispatchRaysIndex().xy, 0 };

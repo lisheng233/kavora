@@ -34,6 +34,9 @@ import "rtx/pass/air_parameters.slang";
 #endif
 
 VOLUME_PARAMETER static const float kGroundMistDetailFrequency = 3.1f;
+VOLUME_PARAMETER static const uint kFogLightingRayTraced = 0;
+VOLUME_PARAMETER static const uint kFogLightingPrimary = 1;
+VOLUME_PARAMETER static const uint kFogLightingDistance = 2;
 
 // Shared optical parameters and world frame of the volume radiance field.
 VOLUME_PARAMETER struct VolumeArgs {
@@ -63,7 +66,7 @@ VOLUME_PARAMETER struct VolumeArgs {
   VOLUME_PARAMETER uint16_t enableNoiseFieldDensity;
   VOLUME_PARAMETER uint16_t hasTranslucentGeometry;
   VOLUME_PARAMETER uint16_t heightFogLowerFalloff;
-  VOLUME_PARAMETER uint16_t paddingVolume;
+  VOLUME_PARAMETER uint16_t fogLighting;
 
   VOLUME_PARAMETER float heightFogFalloff;
   VOLUME_PARAMETER float densityTimeMS;
@@ -91,6 +94,18 @@ VOLUME_PARAMETER struct VolumeArgs {
   VOLUME_PARAMETER vec3 waterScattering;
   VOLUME_PARAMETER uint waterScatters;
 };
+
+VOLUME_PARAMETER inline bool hasLitFog(VolumeArgs args) {
+  return args.enable != 0 && args.fogLighting != kFogLightingDistance;
+}
+
+VOLUME_PARAMETER inline bool usesVolumeNrc(VolumeArgs args) {
+  return hasLitFog(args) || args.waterScatters != 0;
+}
+
+VOLUME_PARAMETER inline bool usesPsrFogQueries(VolumeArgs args) {
+  return args.fogLighting != kFogLightingPrimary && usesVolumeNrc(args);
+}
 
 #undef VOLUME_PARAMETER
 
