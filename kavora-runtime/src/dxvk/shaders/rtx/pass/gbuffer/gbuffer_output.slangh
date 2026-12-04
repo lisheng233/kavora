@@ -569,10 +569,9 @@ void geometryResolverOutputSurfaceDynamic(
     const float covered = 1.0f - background.fraction;
     const float3 guideThroughput = attenuation / covered;
     const float3 guideDiffuse = lerp(diffuse, background.albedo, background.fraction);
-    const float surfaceResponse = calcBt709Luminance(
-      attenuation * (diffuse + specular + polymorphicSurfaceMaterialInteraction.emissiveRadiance));
-    const float backgroundResponse = calcBt709Luminance(background.guideThroughput * background.albedo);
-    const bool sky = background.fraction > 0.0f && backgroundResponse > surfaceResponse;
+    // A cutout edge moves with its occluder even when the occluder is black.
+    // Use the geometry covering most of this branch's pixel, with the nearer surface owning ties.
+    const bool sky = background.fraction > covered;
     float guideDepth = projection.hardwareDepth();
     WaterOpticalEndpoint endpoint = { surfaceInteraction.position, surfaceInteraction.position + surfaceInteraction.motion,
       waterSurfaceEndpointKey(surface), surface.isStatic ? surfaceInteraction.triangleNormal : float3(0.0f) };
@@ -589,8 +588,11 @@ void geometryResolverOutputSurfaceDynamic(
       // RTXDI rebuilds inactive primary receivers before Prepare RR publishes the combined optical colors.
       PrimaryAlbedoDLSSRR[pixelCoordinate] = vec4(diffuse, 1.0f);
     }
+    const float response = calcBt709Luminance(
+      attenuation * (diffuse + specular + polymorphicSurfaceMaterialInteraction.emissiveRadiance) +
+      background.guideThroughput * background.albedo);
     const bool dominant = resolveWaterReflectionGuide(pixelCoordinate, waterTransmission, primarySurface,
-      guideThroughput, surfaceResponse + backgroundResponse, guideDepth, optical,
+      guideThroughput, response, guideDepth, optical,
       sky ? vec4(0.0f) : vec4(normal, rrMaterial.perceptualRoughness), guideDiffuse,
       covered * scaleGuideSpecularAlbedo(specular, rrMaterial.perceptualRoughness), sky, true);
 
