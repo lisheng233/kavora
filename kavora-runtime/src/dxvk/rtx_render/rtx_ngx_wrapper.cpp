@@ -66,6 +66,19 @@ namespace {
   std::atomic<int> s_dlssNeuralRenderingStatus { -1 };
   std::mutex s_ngxMutex;
 
+  bool hasLocalDlss5Library() {
+    // The optional library is installed beside the renderer before the DLL loads.
+    static const bool present = [] {
+      const auto directory = dxvk::str::tows(dxvk::env::getDllDirectory().c_str());
+      if (directory.empty()) {
+        return false;
+      }
+      const DWORD attributes = GetFileAttributesW((directory + L"\\nvngx_dlssnr.dll").c_str());
+      return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+    }();
+    return present;
+  }
+
   // NGX requires client-enforced thread safety across render and frame-generation threads.
   template <typename Callback>
   auto ngxCall(Callback&& callback) {
@@ -135,6 +148,10 @@ namespace dxvk
     static_cast<void>(sourceComponent);
 
     Logger::info(str::format("DLSS Message: ", message));
+  }
+
+  bool NGXContext::isDlssNeuralRenderingSupportChecked() const {
+    return isInitializationComplete() || !hasLocalDlss5Library();
   }
 
   bool NGXContext::initialize() {
@@ -229,7 +246,7 @@ namespace dxvk
       return false;
     }
 
-    m_supportsDlssNeuralRendering = checkDlssNeuralRenderingSupport(tempParams);
+    m_supportsDlssNeuralRendering = hasLocalDlss5Library() && checkDlssNeuralRenderingSupport(tempParams);
     
 #if defined(NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver)        \
     && defined (NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMajor) \
@@ -1232,7 +1249,7 @@ namespace dxvk
 } // namespace dxvk
 
 int remixinternal_GetDlssNeuralRenderingStatus() {
-  return s_dlssNeuralRenderingStatus.load(std::memory_order_acquire);
+  return hasLocalDlss5Library() ? s_dlssNeuralRenderingStatus.load(std::memory_order_acquire) : 0;
 }
 
 #undef NGX_CALL

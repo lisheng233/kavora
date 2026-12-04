@@ -43,6 +43,10 @@ public final class NativeExtractor {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(NativeExtractor.class);
     private static final String JAR_NATIVE_ROOT = "native";
+    private static final String RUNTIME_DIR = "kavora-runtime";
+    private static final String DLSS5_MOD_ID = "kavora-dlss5";
+    private static final String DLSS5_LIBRARY = "nvngx_dlssnr.dll";
+    private static final String DLSS5_CHECKSUM = "dlss5.sha256";
     private static final String VERSION_MARKER = ".kavora-version";
     private static final String RTX_CONF = "rtx.conf";
     private static final String TEXTURES_DIR = "textures";
@@ -161,22 +165,81 @@ public final class NativeExtractor {
      */
     public static void extractIfNeeded() {
         try {
-            ModContainer container = FabricLoader.getInstance()
-                    .getModContainer(KavoraCommonMod.MOD_ID)
-                    .orElse(null);
+            FabricLoader loader = FabricLoader.getInstance();
+            ModContainer container = loader.getModContainer(KavoraCommonMod.MOD_ID).orElse(null);
             if (container == null) {
                 LOGGER.warn("Cannot find own mod container, skipping native extraction");
                 return;
             }
-            extractIfNeeded(
-                    container.getRootPaths().get(0).resolve(JAR_NATIVE_ROOT),
-                    FabricLoader.getInstance().getGameDir(),
-                    container.getMetadata().getVersion().getFriendlyString(),
-                    detectPlatformSdkDir(System.getProperty("os.arch")),
-                    RETIRED_SDK_CLEANUP);
+            Path nativeRoot = container.getRootPaths().getFirst().resolve(JAR_NATIVE_ROOT);
+            Path gameDir = loader.getGameDir();
+            String version = container.getMetadata().getVersion().getFriendlyString();
+            String archDir = detectPlatformSdkDir(System.getProperty("os.arch"));
+            extractIfNeeded(nativeRoot, gameDir, version, archDir, RETIRED_SDK_CLEANUP);
+            if (Files.isDirectory(nativeRoot.resolve(archDir))) {
+                Path addon = loader.getModContainer(DLSS5_MOD_ID)
+                        .flatMap(mod -> mod.findPath(JAR_NATIVE_ROOT + "/" + archDir))
+                        .orElse(null);
+                installOptionalDlss5(addon, gameDir);
+            }
         } catch (Exception e) {
             LOGGER.error("Native extraction failed; the mod may not function correctly. "
                     + "Relaunch to retry the staged payload update.", e);
+        }
+    }
+
+    public static boolean hasDlss5Payload() {
+        return Files.isRegularFile(FabricLoader.getInstance().getGameDir()
+                .resolve(RUNTIME_DIR).resolve(DLSS5_LIBRARY));
+    }
+
+    private static void installOptionalDlss5(Path addon, Path gameDir) throws IOException {
+        Path runtime = gameDir.resolve(RUNTIME_DIR);
+        if (!runtime.toRealPath().equals(gameDir.toRealPath().resolve(RUNTIME_DIR))) {
+            throw new IOException("Cannot install DLSS 5 through a redirected runtime directory: " + runtime);
+        }
+        try {
+            syncDlss5Payload(addon, runtime);
+        } catch (IOException e) {
+            try {
+                syncDlss5Payload(null, runtime);
+            } catch (IOException cleanup) {
+                e.addSuppressed(cleanup);
+            }
+            LOGGER.warn("Could not install the optional DLSS 5 library. Relaunch to retry.", e);
+        }
+    }
+
+    // The add-on can change even when the main runtime marker still matches.
+    // Replace only its library and keep the user's runtime configuration intact.
+    static void syncDlss5Payload(Path addon, Path runtime) throws IOException {
+        Path library = runtime.resolve(DLSS5_LIBRARY);
+        Path checksum = runtime.resolve(DLSS5_CHECKSUM);
+        Path staging = runtime.resolve(DLSS5_LIBRARY + ".staging");
+        if (addon == null) {
+            Files.deleteIfExists(library);
+            Files.deleteIfExists(checksum);
+            Files.deleteIfExists(staging);
+            return;
+        }
+
+        Path source = addon.resolve(DLSS5_LIBRARY);
+        String expected = Files.readString(addon.resolve(DLSS5_CHECKSUM)).strip();
+        if (Files.isRegularFile(library) && Files.size(library) == Files.size(source)
+                && Files.isRegularFile(checksum) && expected.equals(Files.readString(checksum).strip())) {
+            Files.deleteIfExists(staging);
+            return;
+        }
+
+        try {
+            Files.copy(source, staging, StandardCopyOption.REPLACE_EXISTING);
+            if (!expected.equals(sha256(staging))) {
+                throw new IOException("The DLSS 5 library does not match its packaged checksum");
+            }
+            Files.move(staging, library, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            Files.writeString(checksum, expected);
+        } finally {
+            Files.deleteIfExists(staging);
         }
     }
 
@@ -187,7 +250,7 @@ public final class NativeExtractor {
     static void extractIfNeeded(Path nativeRoot, Path gameDir, String modVersion, String archDir,
                                 Executor retiredSdkCleanup) throws IOException {
         Path versionFile = gameDir.resolve(VERSION_MARKER);
-        Path remixSdkDir = gameDir.resolve("kavora-runtime");
+        Path remixSdkDir = gameDir.resolve(RUNTIME_DIR);
 
         if (!Files.isDirectory(nativeRoot)) {
             LOGGER.warn("No native/ directory in mod JAR, skipping extraction");

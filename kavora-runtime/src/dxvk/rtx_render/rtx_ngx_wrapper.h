@@ -122,9 +122,7 @@ namespace dxvk {
       return isInitializationComplete() && m_initialized && m_supportsDlssNeuralRendering;
     }
 
-    bool isDlssNeuralRenderingSupportChecked() const {
-      return isInitializationComplete();
-    }
+    bool isDlssNeuralRenderingSupportChecked() const;
 
     const std::string& getDLFGNotSupportedReason() {
       static const std::string kInitializingReason = "DLSS is initializing.";

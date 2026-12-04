@@ -12,12 +12,16 @@ import org.junit.jupiter.params.provider.CsvSource;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeExtractorTest {
@@ -309,6 +313,54 @@ class NativeExtractorTest {
         NativeExtractor.extractIfNeeded(nativeRoot, gameDir, "1.0", "kavora-runtime-win64", INLINE_CLEANUP);
 
         assertEquals("existing runtime", Files.readString(gameDir.resolve("kavora-runtime/runtime.dll")));
+    }
+
+    @Test
+    void dlss5CanBeInstalledRepairedUpdatedAndRemovedIndependently(@TempDir Path tmp) throws Exception {
+        Path nativeRoot = createNativePayload(tmp);
+        Path gameDir = Files.createDirectories(tmp.resolve("game"));
+        NativeExtractor.extractIfNeeded(nativeRoot, gameDir, "1.0", "kavora-runtime-win64", INLINE_CLEANUP);
+        Path runtime = gameDir.resolve("kavora-runtime");
+        Path library = runtime.resolve("nvngx_dlssnr.dll");
+        Path config = gameDir.resolve("rtx.conf");
+        Files.writeString(config, "rtx.dlssNeuralRendering.enable = true");
+        String coreMarker = Files.readString(gameDir.resolve(".kavora-version"));
+        Path addon = Files.createDirectory(tmp.resolve("addon"));
+
+        writeDlss5Payload(addon, "model A");
+        NativeExtractor.syncDlss5Payload(addon, runtime);
+        assertEquals("model A", Files.readString(library));
+        FileTime existingTime = FileTime.fromMillis(1_700_000_000_000L);
+        Files.setLastModifiedTime(library, existingTime);
+        NativeExtractor.syncDlss5Payload(addon, runtime);
+        assertEquals(existingTime, Files.getLastModifiedTime(library));
+
+        Files.delete(library);
+        NativeExtractor.syncDlss5Payload(addon, runtime);
+        assertEquals("model A", Files.readString(library));
+
+        writeDlss5Payload(addon, "model B");
+        NativeExtractor.syncDlss5Payload(addon, runtime);
+        assertEquals("model B", Files.readString(library));
+
+        writeDlss5Payload(addon, "model C");
+        Files.writeString(addon.resolve("nvngx_dlssnr.dll"), "corrupt");
+        assertThrows(IOException.class, () -> NativeExtractor.syncDlss5Payload(addon, runtime));
+        assertEquals("model B", Files.readString(library));
+        assertFalse(Files.exists(runtime.resolve("nvngx_dlssnr.dll.staging")));
+
+        NativeExtractor.syncDlss5Payload(null, runtime);
+        assertFalse(Files.exists(library));
+        assertFalse(Files.exists(runtime.resolve("dlss5.sha256")));
+        assertTrue(Files.isRegularFile(runtime.resolve("d3d9.dll")));
+        assertEquals(coreMarker, Files.readString(gameDir.resolve(".kavora-version")));
+        assertEquals("rtx.dlssNeuralRendering.enable = true", Files.readString(config));
+    }
+
+    private static void writeDlss5Payload(Path addon, String text) throws Exception {
+        Path library = Files.writeString(addon.resolve("nvngx_dlssnr.dll"), text);
+        byte[] checksum = MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(library));
+        Files.writeString(addon.resolve("dlss5.sha256"), HexFormat.of().formatHex(checksum));
     }
 
     @Test

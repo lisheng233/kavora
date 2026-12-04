@@ -15,10 +15,16 @@ tasks.register('test') {
     group = 'verification'
     dependsOn ':kavora:test', ':kavora-horizon:test'
 }
+
+def includeDlss5 = providers.gradleProperty('arch').orElse('win64').get() == 'win64'
+
 tasks.register('package') {
     group = 'build'
-    description = 'Packages the Minecraft mod and the optional Kavora Horizon add-on.'
+    description = 'Packages the Minecraft mod and its optional add-ons.'
     dependsOn ':kavora:verifyPackageJar', ':kavora-horizon:fabric:verifyAddonArtifact'
+    if (includeDlss5) {
+        dependsOn ':kavora:verifyDlss5Jar'
+    }
 }
 tasks.register('release', Sync) {
     group = 'distribution'
@@ -28,13 +34,16 @@ tasks.register('release', Sync) {
     def versionSuffix = "-${project.version}"
     from({ project(':kavora').tasks.named('packageJar').get().archiveFile.get().asFile }) { rename { "Kavora${versionSuffix}.jar" } }
     from({ project(':kavora-horizon:fabric').tasks.named('jar').get().archiveFile.get().asFile }) { rename { "Kavora-horizon${versionSuffix}.jar" } }
+    if (includeDlss5) {
+        from({ project(':kavora').tasks.named('dlss5Jar').get().archiveFile.get().asFile })
+    }
     from({ project(':kavora').tasks.named('sourcesJar').get().archiveFile.get().asFile }) { rename { "Kavora-sources${versionSuffix}.jar" } }
     from({ project(':kavora-sdk').tasks.named('sourcesJar').get().archiveFile.get().asFile }) { rename { "Kavora-sdk-sources${versionSuffix}.jar" } }
     from({ project(':kavora-sdk').tasks.named('jar').get().archiveFile.get().asFile }) { rename { "Kavora-sdk${versionSuffix}.jar" } }
     from({ project(':kavora-horizon:fabric').tasks.named('sourcesJar').get().archiveFile.get().asFile }) { rename { "Kavora-horizon-sources${versionSuffix}.jar" } }
     into layout.projectDirectory.dir('dist')
     doLast {
-        def digests = fileTree('dist').matching { include '*.jar' }.files.sort { it.name }.collect { archive ->
+        def digests = fileTree(destinationDir).matching { include '*.jar' }.files.sort { it.name }.collect { archive ->
             def sha = java.security.MessageDigest.getInstance('SHA-256')
             archive.withInputStream { input ->
                 byte[] buffer = new byte[1024 * 1024]
@@ -42,6 +51,6 @@ tasks.register('release', Sync) {
             }
             "${sha.digest().encodeHex()}  ${archive.name}"
         }
-        file('dist/SHA256SUMS.txt').text = digests.join('\n') + '\n'
+        new File(destinationDir, 'SHA256SUMS.txt').text = digests.join('\n') + '\n'
     }
 }

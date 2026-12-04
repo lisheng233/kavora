@@ -458,6 +458,7 @@
   "kavora.video.neuralRendering.title": "DLSS 5",
   "kavora.video.neuralRendering.enabled": "Neural Rendering",
   "kavora.video.neuralRendering.enabled.tip": "Use DLSS 5 to adjust scene detail, lighting and color. This increases GPU work and memory use.",
+  "kavora.video.neuralRendering.installAddon": "Install the matching Kavora DLSS 5 add-on and restart the game.",
   "kavora.video.neuralRendering.initializing": "DLSS is initializing. Reopen video settings to refresh availability.",
   "kavora.video.neuralRendering.unavailable": "DLSS 5 Neural Rendering is unavailable with the current GPU, driver or runtime.",
   "kavora.video.neuralRendering.settings": "Advanced Settings",

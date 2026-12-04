@@ -319,6 +319,7 @@
   "kavora.video.neuralRendering.title": "DLSS 5",
   "kavora.video.neuralRendering.enabled": "神经渲染",
   "kavora.video.neuralRendering.enabled.tip": "使用 DLSS 5 调整场景细节、光照和色彩。开启后会增加 GPU 开销和显存占用。",
+  "kavora.video.neuralRendering.installAddon": "安装同版本的 Kavora DLSS 5 附加包，然后重启游戏。",
   "kavora.video.neuralRendering.initializing": "DLSS 正在初始化。重新打开视频设置即可刷新可用状态。",
   "kavora.video.neuralRendering.unavailable": "当前显卡、驱动或运行时无法使用 DLSS 5 神经渲染。",
   "kavora.video.neuralRendering.settings": "高级设置",

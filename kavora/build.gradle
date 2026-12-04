@@ -38,7 +38,10 @@ def benchmarkJfrThrowables = providers.gradleProperty("benchmarkJfrThrowables")
         .orElse(providers.environmentVariable("KAVORA_BENCHMARK_JFR_THROWABLES"))
         .orElse("false")
 
-// Shared exclusion rules for both setupRuntime and packageJar.
+def dlss5LibraryName = 'nvngx_dlssnr.dll'
+def dlss5ChecksumName = 'dlss5.sha256'
+
+// Keep only the core runtime in the main distributable.
 //   - Strip dxvk PDBs (~100MB), keep kavora-support.pdb (small, useful for debugging)
 //   - Drop NvRemixBridge.exe / .pdb (32-bit game bridge, unused in MC Java;
 //     avoids naming confusion with kavora-support.dll, the FFM crash helper)
@@ -47,6 +50,7 @@ ext.sdkExclusions = { details ->
     if (name == '.local-sdk-source' || name.endsWith('.lib') || name.endsWith('.exp')) return true
     if (name == 'NvRemixBridge.exe' || name == 'NvRemixBridge.pdb') return true
     if (name == 'libxess.dll') return true
+    if (name == dlss5LibraryName || name == dlss5ChecksumName) return true
     if (name.endsWith('.pdb') && name != 'kavora-support.pdb') return true
     return false
 }
@@ -306,6 +310,13 @@ def runtimeSupportDir = "../kavora-sdk/build/native/${runtimeArch}"
 // local snapshots, belong to the developer; Gradle never replaces or updates them.
 // Runtime binaries must come from the source-built Vulkan fork. The published
 // 0.x packages expose a different ABI and must never be fetched as a fallback.
+def sha256Of = { InputStream stream ->
+    def digest = java.security.MessageDigest.getInstance('SHA-256')
+    byte[] buffer = new byte[1024 * 1024]
+    for (int n; (n = stream.read(buffer)) > 0;) digest.update(buffer, 0, n)
+    digest.digest().encodeHex().toString()
+}
+
 def validateRuntimeSdk = { File directory, String arch ->
     def metadata = new File(directory, '.runtime-provenance.json')
     def dll = new File(directory, 'd3d9.dll')
@@ -321,12 +332,7 @@ def validateRuntimeSdk = { File directory, String arch ->
             !(provenance.sourceDirty instanceof Boolean)) {
         throw new GradleException("Runtime provenance does not identify the required source-built ${arch} Remix 1.5.0: ${metadata}")
     }
-    def digest = java.security.MessageDigest.getInstance('SHA-256')
-    dll.withInputStream { stream ->
-        byte[] buffer = new byte[1024 * 1024]
-        for (int n; (n = stream.read(buffer)) > 0;) digest.update(buffer, 0, n)
-    }
-    if (provenance.dllSha256 != digest.digest().encodeHex().toString()) {
+    if (provenance.dllSha256 != dll.withInputStream(sha256Of)) {
         throw new GradleException("Runtime d3d9.dll differs from its source build provenance: ${directory}. Rebuild and restage the runtime.")
     }
 }
@@ -644,6 +650,80 @@ def packageJarTask = tasks.register('packageJar', Zip) {
 }
 
 def packageJarArchive = packageJarTask.flatMap { it.archiveFile }
+
+def dlss5Library = layout.projectDirectory.file("runtime/win64/${dlss5LibraryName}")
+def dlss5Checksum = layout.buildDirectory.file("generated/dlss5/${dlss5ChecksumName}")
+def fingerprintDlss5 = tasks.register('fingerprintDlss5') {
+    inputs.file(dlss5Library)
+    outputs.file(dlss5Checksum)
+    doLast {
+        def output = dlss5Checksum.get().asFile
+        output.parentFile.mkdirs()
+        output.text = dlss5Library.asFile.withInputStream(sha256Of) + '\n'
+    }
+}
+
+def dlss5NativeDir = 'native/kavora-runtime-win64'
+def dlss5Jar = tasks.register('dlss5Jar', Zip) {
+    group = 'build'
+    description = 'Packages the optional Kavora DLSS 5 Neural Rendering component'
+    dependsOn fetchRuntimeSdkTasks.win64, fingerprintDlss5
+    archiveBaseName.set('Kavora-dlss5')
+    archiveVersion.set(resolvedBuildVersion)
+    archiveExtension.set('jar')
+    destinationDirectory.set(layout.buildDirectory.dir('distributions'))
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    inputs.property('modVersion', resolvedBuildVersion)
+    from('packaging/dlss5/fabric.mod.json') {
+        expand version: resolvedBuildVersion
+    }
+    from(rootProject.file('design/Kavora_DLSS5_256.png')) {
+        into 'assets/kavora-dlss5'
+        rename { 'icon.png' }
+    }
+    from([dlss5Library, dlss5Checksum]) {
+        into dlss5NativeDir
+    }
+    from('packaging/licenses/remix-runtime/LICENSE.dlss.txt') {
+        into 'META-INF/licenses'
+    }
+}
+
+tasks.register('verifyDlss5Jar') {
+    group = 'verification'
+    dependsOn dlss5Jar
+    inputs.file(dlss5Jar.flatMap { it.archiveFile })
+    doLast {
+        def archive = dlss5Jar.get().archiveFile.get().asFile
+        new java.util.zip.ZipFile(archive).withCloseable { zip ->
+            def required = ['fabric.mod.json', 'assets/kavora-dlss5/icon.png',
+                            'META-INF/licenses/LICENSE.dlss.txt',
+                            "${dlss5NativeDir}/${dlss5LibraryName}", "${dlss5NativeDir}/${dlss5ChecksumName}"]
+            def contents = zip.entries().findAll { !it.directory }.collect { it.name }.toSet()
+            if (contents != required.collect { it.toString() }.toSet()) {
+                throw new GradleException("Unexpected contents in DLSS 5 add-on: ${contents}")
+            }
+            def metadata = zip.getInputStream(zip.getEntry('fabric.mod.json')).withCloseable {
+                new groovy.json.JsonSlurper().parse(it)
+            }
+            if (metadata.id != 'kavora-dlss5' || metadata.version != resolvedBuildVersion ||
+                    metadata.depends.kavora != "=${resolvedBuildVersion}" ||
+                    metadata.depends['kavora-dlss5-install-v1'] != '*') {
+                throw new GradleException('DLSS 5 add-on metadata must require the matching Kavora release')
+            }
+            def fingerprint = zip.getInputStream(zip.getEntry("${dlss5NativeDir}/${dlss5ChecksumName}")).withCloseable {
+                it.getText('US-ASCII').strip()
+            }
+            def payloadHash = zip.getInputStream(zip.getEntry("${dlss5NativeDir}/${dlss5LibraryName}")).withCloseable(sha256Of)
+            if (payloadHash != fingerprint) {
+                throw new GradleException('DLSS 5 library does not match its packaged checksum')
+            }
+        }
+    }
+}
+
 def remixModsPayloadDir = file('packaging/rtx-remix')
 def licensesPayloadDir = file('packaging/licenses')
 def verifyPackageJarTask = tasks.register('verifyPackageJar') {
@@ -688,6 +768,9 @@ def verifyPackageJarTask = tasks.register('verifyPackageJar') {
             }
 
             def entryNames = zip.entries().collect { it.name }
+            if (entryNames.any { it.endsWith("/${dlss5LibraryName}") }) {
+                throw new GradleException('The DLSS 5 library belongs exclusively to the optional add-on')
+            }
             if (entryNames.any { it.startsWith('com/nvidia/rtxremix/') || it.startsWith('com/gbwater/rtxremix/') }) {
                 throw new GradleException('Distributable JAR contains classes from the old project namespace')
             }

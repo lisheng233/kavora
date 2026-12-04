@@ -10,6 +10,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.edtp.kavora.KavoraMod;
+import org.edtp.kavora.NativeExtractor;
 
 /** DLSS 5 settings have their own transaction and do not participate in quality presets. */
 final class KavoraNeuralRenderingSettings {
@@ -40,6 +41,9 @@ final class KavoraNeuralRenderingSettings {
     }
 
     static Component tooltip() {
+        if (!NativeExtractor.hasDlss5Payload()) {
+            return Component.translatable("kavora.video.neuralRendering.installAddon");
+        }
         return Component.translatable("kavora.video.neuralRendering." + switch (status()) {
             case 1 -> "enabled.tip";
             case -1 -> "initializing";

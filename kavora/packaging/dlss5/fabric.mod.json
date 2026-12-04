@@ -1,0 +1,14 @@
+{
+    "schemaVersion": 1,
+    "id": "kavora-dlss5",
+    "version": "${version}",
+    "name": "Kavora DLSS 5",
+    "description": "Optional NVIDIA DLSS 5 Neural Rendering component for Kavora on Windows x64.",
+    "environment": "client",
+    "icon": "assets/kavora-dlss5/icon.png",
+    "license": "NVIDIA RTX SDKs License",
+    "depends": {
+        "kavora": "=${version}",
+        "kavora-dlss5-install-v1": "*"
+    }
+}

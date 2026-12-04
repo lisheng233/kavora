@@ -32,8 +32,11 @@ Use **Fabric Loader 0.20.1 or newer**, and place these JARs in your instance's `
 | Sodium 0.9.2 | Required, installed separately |
 | Fabric API 0.165.0+26.3 or newer for 26.3 | Required, installed separately |
 | `Kavora-horizon-1.2.4+mc26.3.jar` | Optional distant-terrain add-on |
+| `Kavora-dlss5-1.2.4+mc26.3.jar` | Optional DLSS 5 Neural Rendering add-on for Windows x64 |
 
 The runtime is extracted automatically; the first launch and shader compilation can take some time. Large resource packs and long view distances increase RAM and VRAM requirements.
+
+For DLSS 5, install the add-on matching your Kavora version, restart the game, and enable DLSS 5 in video settings when the GPU and driver support it.
 
 Kavora uses Vulkan exclusively, so some OpenGL-based mods are incompatible. It does not load Iris shader packs. Voxy is unsupported, and Kavora Horizon cannot be installed alongside Distant Horizons.
 
