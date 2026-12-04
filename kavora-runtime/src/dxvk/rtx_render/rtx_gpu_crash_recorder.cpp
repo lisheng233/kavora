@@ -225,6 +225,13 @@ struct TlasBuildRecord {
   std::vector<VkAccelerationStructureInstanceKHR> cpuInstances;
 };
 
+struct TlasBuildSnapshot {
+  uint32_t buildFrameId = 0;
+  size_t metadataBytes = sizeof(TlasBuildSnapshot);
+  bool truncated = false;
+  std::vector<TlasBuildRecord> builds;
+};
+
 struct SceneRecord {
   uint32_t snapshotFrameId = 0;
   uint64_t sceneGeneration = 0;
@@ -249,7 +256,7 @@ struct FrameRecord {
   VkDeviceAddress blasTransformBufferAddress = 0;
   std::vector<VkTransformMatrixKHR> blasTransforms;
   std::vector<BuildRecord> blasBuilds;
-  std::vector<TlasBuildRecord> tlasBuilds;
+  std::shared_ptr<TlasBuildSnapshot> tlas;
   std::shared_ptr<SceneRecord> scene;
 };
 
@@ -681,6 +688,7 @@ struct RtxGpuCrashRecorder::State {
   mutable std::mutex mutex;
   std::deque<FrameRecord> frames;
   std::shared_ptr<SceneRecord> lastScene;
+  std::shared_ptr<TlasBuildSnapshot> lastTlas;
 };
 
 static FrameRecord& getFrame(RtxGpuCrashRecorder::State& state, uint32_t frameId) {
@@ -703,11 +711,15 @@ static void trimFrames(RtxGpuCrashRecorder::State& state) {
   auto getMetadataBytes = [&state] {
     size_t result = 0;
     std::unordered_set<const SceneRecord*> uniqueScenes;
-    // Shared static-scene snapshots only consume metadata once.
+    std::unordered_set<const TlasBuildSnapshot*> uniqueTlas;
+    // Shared snapshots only consume metadata once.
     for (const FrameRecord& frame : state.frames) {
       result += frame.metadataBytes;
       if (frame.scene != nullptr && uniqueScenes.insert(frame.scene.get()).second) {
         result += frame.scene->metadataBytes;
+      }
+      if (frame.tlas != nullptr && uniqueTlas.insert(frame.tlas.get()).second) {
+        result += frame.tlas->metadataBytes;
       }
     }
     return result;
@@ -753,6 +765,7 @@ void RtxGpuCrashRecorder::clear() {
   std::lock_guard lock(m_state->mutex);
   m_state->frames.clear();
   m_state->lastScene.reset();
+  m_state->lastTlas.reset();
 }
 
 void RtxGpuCrashRecorder::recordScene(
@@ -890,10 +903,16 @@ void RtxGpuCrashRecorder::recordTlasBuild(
 
   std::lock_guard lock(m_state->mutex);
   FrameRecord& frame = getFrame(*m_state, frameId);
+  if (frame.tlas == nullptr || frame.tlas->buildFrameId != frameId) {
+    frame.tlas = std::make_shared<TlasBuildSnapshot>();
+    frame.tlas->buildFrameId = frameId;
+    m_state->lastTlas = frame.tlas;
+  }
+  auto& snapshot = *frame.tlas;
   const size_t bytes = sizeof(TlasBuildRecord)
     + sizeof(BuildGeometryRecord)
     + cpuInstances.size() * sizeof(VkAccelerationStructureInstanceKHR);
-  if (!reserveMetadata(frame, bytes)) {
+  if (!reserveMetadata(snapshot, bytes)) {
     return;
   }
 
@@ -908,8 +927,18 @@ void RtxGpuCrashRecorder::recordTlasBuild(
     record.destinationAddress = destination->getAccelDeviceAddress();
     record.destinationSize = destination->info().size;
   }
-  frame.tlasBuilds.push_back(std::move(record));
+  snapshot.builds.push_back(std::move(record));
 
+  trimFrames(*m_state);
+}
+
+void RtxGpuCrashRecorder::recordTlasReuse(uint32_t frameId) {
+  if (m_state == nullptr || m_state->dumpStarted.load()) {
+    return;
+  }
+
+  std::lock_guard lock(m_state->mutex);
+  getFrame(*m_state, frameId).tlas = m_state->lastTlas;
   trimFrames(*m_state);
 }
 
@@ -959,6 +988,7 @@ void RtxGpuCrashRecorder::dump(const char* reason) const {
   uint64_t payloadBytes = 0;
   // Multiple frames often reference the same physical range; serialize it once.
   std::unordered_map<DumpedRangeKey, DumpedRange, DumpedRangeKeyHash> dumpedRanges;
+  std::unordered_map<const TlasBuildRecord*, DumpedRange> dumpedTlasInstances;
 
   stateFile << "Remix GPU crash CPU flight recorder\n"
             << "reason=" << (reason != nullptr ? reason : "unknown") << '\n'
@@ -972,10 +1002,12 @@ void RtxGpuCrashRecorder::dump(const char* reason) const {
             << "notes=Point-instancer slots are GPU-generated and are counted but are not present in the CPU payload.\n\n";
 
   const SceneRecord emptyScene;
+  const TlasBuildSnapshot emptyTlas;
   // Serialize each retained frame and its associated scene snapshot.
   for (const FrameRecord& frame : m_state->frames) {
     const bool hasScene = frame.scene != nullptr;
     const SceneRecord& scene = hasScene ? *frame.scene : emptyScene;
+    const TlasBuildSnapshot& tlasSnapshot = frame.tlas != nullptr ? *frame.tlas : emptyTlas;
     stateFile << "[frame] id=" << frame.frameId
               << " sceneGeneration=" << scene.sceneGeneration
               << " sceneSnapshotFrame=";
@@ -984,14 +1016,21 @@ void RtxGpuCrashRecorder::dump(const char* reason) const {
     } else {
       stateFile << "none";
     }
-    stateFile << " truncated=" << (frame.truncated || scene.truncated)
+    stateFile << " tlasBuildFrame=";
+    if (frame.tlas != nullptr) {
+      stateFile << tlasSnapshot.buildFrameId;
+    } else {
+      stateFile << "none";
+    }
+    stateFile << " truncated=" << (frame.truncated || scene.truncated || tlasSnapshot.truncated)
               << " metadataBytes=" << frame.metadataBytes + (hasScene ? scene.metadataBytes : 0)
+                + (frame.tlas != nullptr ? tlasSnapshot.metadataBytes : 0)
               << " retainedSourceBytes=" << scene.retainedSourceBytes
               << " instances=" << scene.instances.size()
               << " geometries=" << scene.geometries.size()
               << " accelerationStructures=" << scene.accelerationStructures.size()
               << " blasBuilds=" << frame.blasBuilds.size()
-              << " tlasBuilds=" << frame.tlasBuilds.size() << "\n\n";
+              << " tlasBuilds=" << tlasSnapshot.builds.size() << "\n\n";
 
     stateFile << "[sourceBuffers]\n";
     // Write retained source ranges once and reference duplicate ranges by offset.
@@ -1203,14 +1242,17 @@ void RtxGpuCrashRecorder::dump(const char* reason) const {
     stateFile << '\n';
 
     stateFile << "[tlasBuilds]\n";
-    // Serialize TLAS build descriptors together with their CPU instance payloads.
-    for (size_t i = 0; i < frame.tlasBuilds.size(); i++) {
-      const TlasBuildRecord& tlas = frame.tlasBuilds[i];
-      uint64_t instanceOffset = 0;
+    // Reuse frames reference the build's original CPU payload in the binary file.
+    for (size_t i = 0; i < tlasSnapshot.builds.size(); i++) {
+      const TlasBuildRecord& tlas = tlasSnapshot.builds[i];
       const uint64_t instanceSize = tlas.cpuInstances.size()
         * sizeof(VkAccelerationStructureInstanceKHR);
-      const bool instancesWritten = writeBinary(
-        binaryFile, tlas.cpuInstances.data(), instanceSize, payloadBytes, instanceOffset);
+      const auto [range, firstReference] = dumpedTlasInstances.try_emplace(&tlas);
+      auto& payload = range->second;
+      if (firstReference && writeBinary(
+          binaryFile, tlas.cpuInstances.data(), instanceSize, payloadBytes, payload.binaryOffset)) {
+        payload.binarySize = instanceSize;
+      }
 
       stateFile << "tlas[" << i << "] type=" << tlas.type
                 << " cpuInstanceCount=" << tlas.cpuInstances.size()
@@ -1220,10 +1262,10 @@ void RtxGpuCrashRecorder::dump(const char* reason) const {
                 << " destinationAddress=0x" << std::hex << tlas.destinationAddress
                 << " destinationSize=" << std::dec << tlas.destinationSize
                 << " cpuInstancePayloadStatus="
-                << (instanceSize == 0 ? "empty" : (instancesWritten ? "written" : "payload-limit-or-write-error"));
-      if (instancesWritten) {
-        stateFile << " cpuInstanceBinaryOffset=" << instanceOffset
-                  << " cpuInstanceBinarySize=" << instanceSize;
+                << (instanceSize == 0 ? "empty" : (payload.binarySize != 0 ? "written" : "payload-limit-or-write-error"));
+      if (payload.binarySize != 0) {
+        stateFile << " cpuInstanceBinaryOffset=" << payload.binaryOffset
+                  << " cpuInstanceBinarySize=" << payload.binarySize;
       }
       stateFile << '\n';
       writeBuild(stateFile, tlas.build, "tlasBuildDescriptor", i);

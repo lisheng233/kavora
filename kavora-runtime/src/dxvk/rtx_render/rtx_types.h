@@ -1075,8 +1075,14 @@ struct Tlas {
 
   VkBuildAccelerationStructureFlagsKHR flags = 0;
   uint32_t instanceCount = 0;
+  uint64_t buildRevision = 0;
+  bool previousMatchesCurrent = false;
   Rc<DxvkAccelStructure> accelStructure = nullptr;
   Rc<DxvkAccelStructure> previousAccelStructure = nullptr;
+
+  const Rc<DxvkAccelStructure>& getPreviousAccelStructure() const {
+    return previousMatchesCurrent || previousAccelStructure == nullptr ? accelStructure : previousAccelStructure;
+  }
 };
 
 enum class RtxGeometryStatus {

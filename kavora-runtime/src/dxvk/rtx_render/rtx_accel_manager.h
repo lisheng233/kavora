@@ -254,6 +254,13 @@ private:
   // dirty on the next incremental rebuild so tryBindOpacityMicromap runs.
   bool m_ommBindPending = false;
 
+  uint64_t m_tlasRevision = 0;
+  struct TlasBuildPlan {
+    VkBuildAccelerationStructureFlagsKHR flags = 0;
+    bool buildSss = false;
+    bool reuse = false;
+  } m_tlasBuildPlan;
+
   // Number of non-billboard entries in m_mergedInstances per TLAS type.
   // prepareSceneData() truncates to this baseline before appending fresh billboard instances.
   uint32_t m_mergedInstancesBaselineCount[Tlas::Count] = {};

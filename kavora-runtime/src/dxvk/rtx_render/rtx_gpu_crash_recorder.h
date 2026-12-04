@@ -73,6 +73,8 @@ public:
     VkDeviceSize instanceBufferOffset,
     const Rc<DxvkAccelStructure>& destination);
 
+  void recordTlasReuse(uint32_t frameId);
+
   void dump(const char* reason) const;
 
 private:
