@@ -144,10 +144,9 @@ final class CelestialSky implements AutoCloseable {
         }
     }
 
-    // A display-referred sun image contains a clipped light source and an authored glow.
-    // Recover highlight headroom before normalizing the projected image to unit irradiance.
-    // The dome and bloom can then use their ordinary HDR paths, including when a cloud occludes it.
-    private static float prepareSolarEmission(ByteBuffer pixels, int width, int height, float projectionWidth) {
+    // A display-referred sprite can contain both a clipped emitter and a painted atmospheric glow.
+    // Only emission above diffuse white belongs at the outer boundary of the atmosphere.
+    static float prepareSolarEmission(ByteBuffer pixels, int width, int height, float projectionWidth) {
         // projectedUv() maps local x/z in [-0.5, 0.5] across the full texture width.
         double area = (double) projectionWidth * projectionWidth / ((double) width * height);
         double flux = 0;
@@ -174,18 +173,20 @@ final class CelestialSky implements AutoCloseable {
                 double luminance = solarLuminance(pixels, i);
                 double relative = Math.min(1.0, luminance / (alpha * peak));
                 double recovered = inverseWhite / ((1.0 - relative) + inverseWhite * relative);
-                // The sprite supplies the spatial profile and its original painted colour.
-                // Beyond its display white, the additional radiance has the spectrum of
-                // the analytic sunlight supplied to draw(), including in camera bloom.
+                double hdrLuminance = luminance * recovered;
+                double diffuseWhite = alpha * peak * inverseWhite;
+                double emissiveFraction = hdrLuminance > diffuseWhite ? 1.0 - diffuseWhite / hdrLuminance : 0.0;
+                // Remove the diffuse pedestal in linear light. Fractional coverage retains
+                // its share of emitter flux, and the disk keeps its authored silhouette.
                 double highlight = luminance * (recovered - inverseWhite);
                 for (int channel = 0; channel < 6; channel += 2) {
                     float value = Float.float16ToFloat(pixels.getShort(i + channel));
-                    pixels.putShort(i + channel, Float.floatToFloat16((float) (value * inverseWhite + highlight)));
+                    pixels.putShort(i + channel, Float.floatToFloat16((float) ((value * inverseWhite + highlight) * emissiveFraction)));
                 }
                 hdrFlux += solarLuminance(pixels, i) * projectedWeight(x, y, width, height, projectionWidth);
             }
         }
-        return (float) (1.0 / (hdrFlux * area));
+        return hdrFlux > 0 ? (float) (1.0 / (hdrFlux * area)) : 0;
     }
 
     private static double solarLuminance(ByteBuffer pixels, int i) {
