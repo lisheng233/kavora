@@ -20,10 +20,17 @@ void main(uint2 column : SV_DispatchThreadID)
     return;
   }
   const Ray ray = hazeColumnCameraRay(column, stride);
-  const uint lights = water ? 3u : (1u << (asuint(sample.distance) >> 31u));
+  const uint light = asuint(sample.distance) >> 31u;
   sample.distance = abs(sample.distance);
   const float3 position = ray.origin + ray.direction * sample.distance;
-  const float3 radiance = sample.weight * resolveFogLighting<true>(position, ray.direction, water, lights);
+  const VolumeArgs volume = cb.volumeArgs;
+  float3 connection;
+  if (water)
+    connection = volume.air.enable ? sampleFogDirectLight<SceneAtmosphereFog, SceneAirVisibility>(volume,
+      sceneAirTables(volume.air, LinearWrapSampler), ray.direction, position, true) : float3(0);
+  else
+    connection = SceneAirVisibility.directFogTransmission(volume.air, light, position, float3(1), false);
+  const float3 radiance = sample.weight * connection;
   // This slot changes from a query weight to a resolved radiance at the same depth.
   storeHazeScatterQuery(base, { radiance, sample.distance });
 }

@@ -473,21 +473,17 @@ struct AirCloudShadowQuadrature
   }
 };
 
-float3 integrateClearFogSpan<Visibility : IAirLightVisibility>(uint light, uint airCell, AtmosphereRay ray,
-  float start, float begin, float end, BeerBeam beer, float2 cloudSpan, float airEnd, bool crossesCloud,
-  inout AirCloudShadowQuadrature cloud)
+float3 clearFogIntegral(BeerBeam beer, float begin, float end)
 {
   const float length = end - begin;
   if (length <= 0.0f) return 0;
-  const BeerBeam part = { length, beer.extinction, beer.prefix(length) };
-  const float3 lit = crossesCloud ? cloud.integrate<Visibility, BeerBeam>(airCell, light, cloudSpan, ray, airEnd,
-    start + begin, start + end, part, part.integral) : part.integral;
+  const float3 lit = beer.prefix(length);
   return begin == 0.0f ? lit : exp(-beer.extinction * begin) * lit;
 }
 
-float3 integrateCameraFogBeam<Visibility : IAirLightVisibility>(AirArgs air, uint light, uint airCell,
-  AtmosphereRay ray, float start, BeerBeam beer, float2 cloudSpan, float airEnd, bool crossesCloud,
-  float3 visibleScattering, float importance, inout FogScatterEstimate estimate, inout AirCloudShadowQuadrature cloud)
+float3 integrateCameraFogBeam<Visibility : IAirLightVisibility>(AirArgs air, uint light,
+  AtmosphereRay ray, float start, BeerBeam beer, float3 visibleSource, float importance,
+  inout FogScatterEstimate estimate)
 {
   const float3 origin = ray.origin + ray.direction * start;
   float3 lit = 0;
@@ -504,17 +500,15 @@ float3 integrateCameraFogBeam<Visibility : IAirLightVisibility>(AirArgs air, uin
     {
       if (unknown.x > pending.y)
       {
-        estimate.addLight(light, start, pending, beer, visibleScattering, importance);
-        lit += integrateClearFogSpan<Visibility>(light, airCell, ray, start, pending.y, unknown.x,
-          beer, cloudSpan, airEnd, crossesCloud, cloud);
+        estimate.addLight(light, start, pending, beer, visibleSource, importance);
+        lit += clearFogIntegral(beer, pending.y, unknown.x);
         pending.x = unknown.x;
       }
       pending.y = unknown.y;
     }
   }
-  estimate.addLight(light, start, pending, beer, visibleScattering, importance);
-  return lit + integrateClearFogSpan<Visibility>(light, airCell, ray, start, pending.y, beer.length,
-    beer, cloudSpan, airEnd, crossesCloud, cloud);
+  estimate.addLight(light, start, pending, beer, visibleSource, importance);
+  return lit + clearFogIntegral(beer, pending.y, beer.length);
 }
 
 // Air and fog share the view transmittance. Cloud shadow queries are anchored
@@ -709,18 +703,22 @@ AtmosphereSegment integrateHazeRange<Fog : IAtmosphereFog, FogRadiance : IAtmosp
           if (cameraDirect && deterministicFog)
           {
             const float3 position = from + direction * center;
-            const float phase = fogPhase(args.volumetricFogAnisotropy, ray.airPhase.cosine[light]);
-            const float importance = proposalScale * phase *
-              max(celestial.irradiance.x, max(celestial.irradiance.y, celestial.irradiance.z));
-            const float3 lit = integrateCameraFogBeam<Visibility>(args.air, light, airCell, ray, previous, beer,
-              span, grid.airEnd, crossesCloudShadow, prefixTransmission * result.transmittance * fogMedium.scattering,
-              importance, fogEstimate, cloudShadow);
-            if (any(lit > 0.0f))
+            const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, position);
+            if (any(irradiance > 0.0f))
             {
-              const float3 irradiance = celestialIrradiance(args.air, airTables, celestial, position);
-              if (any(irradiance > 0.0f))
-                incoming += fogMedium.scattering * lit * irradiance * phase *
-                  Fog.directionalTransmission(args, position, celestial.directionToLight);
+              // Both visibility classes see the same disk-filtered incident beam.
+              // Only the scene connection is stochastic. Its proposal includes
+              // the local RGB sunlight after atmospheric and cloud extinction.
+              const float beam = crossesCloudShadow ? Visibility.cloudBeam(light, position, direction * length) : 1.0f;
+              if (beam > 0.0f)
+              {
+                const float3 source = fogMedium.scattering * irradiance *
+                  (beam * fogPhase(args.volumetricFogAnisotropy, ray.airPhase.cosine[light]));
+                const float3 lit = integrateCameraFogBeam<Visibility>(args.air, light, ray, previous, beer,
+                  prefixTransmission * result.transmittance * source, proposalScale, fogEstimate);
+                if (any(lit > 0.0f))
+                  incoming += source * lit * Fog.directionalTransmission(args, position, celestial.directionToLight);
+              }
             }
           }
           if (visible <= 0.0f) continue;

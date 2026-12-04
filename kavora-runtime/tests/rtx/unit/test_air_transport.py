@@ -301,10 +301,11 @@ def check_camera_fog_column(probe):
     incident = dc + first * (.5 * .48860251190291992)
     args = parameters(groundReference=[0, 0, 0], rayleighExtinction=(1000 * air).tolist(),
                       rayleighHeight=1e20, mieHeight=1e20, mieExtinction=0)
-    args["lights"][0]["irradiance"] = [1, 1, 1]
+    sunlight = np.array([1., .5, .125])
+    args["lights"][0]["irradiance"] = sunlight.tolist()
     args["lights"][1]["irradiance"] = [0, 0, 0]
     front, window, far = 1.75, 1.8125, 12.75
-    count = 8192
+    count = 32768
     scales = np.array([.5, 1, .125])
     quantiles = (np.arange(count) + .5) / count
     queries = np.column_stack((np.tile(scales, (count, 1)), quantiles))
@@ -326,7 +327,12 @@ def check_camera_fog_column(probe):
 
     front_mass = scatter * integral(front)
     phase = .75 / (4 * np.pi * 1.25**1.5)
-    projected = scatter * (integral(front) - integral(1.5)) * phase
+    beam = phase * sunlight
+    # Query weights include incident RGB. Compare the recovered optical masses
+    # to the same Beer integrals as the deterministically lit spans.
+    for output in (crossed, baseline, clear_center, budget, full, thin):
+        output[:, 2, :3] /= beam
+    projected = scatter * (integral(front) - integral(1.5)) * beam
     np.testing.assert_allclose(crossed[0, 0, :3] - baseline[0, 0, :3], projected, atol=3e-7)
     sample = crossed[:, 2]
     assert not np.any((sample[:, 3] > 1.5) & (sample[:, 3] < 3.5))
@@ -335,9 +341,9 @@ def check_camera_fog_column(probe):
     # The first cell overlaps an occluder at its edge despite a clear optical centroid.
     edge = .25
     clear_mass = scatter * (integral(front) - integral(edge))
-    air_source = (3 / (16 * np.pi)) * air * integral(front)
+    air_source = (3 / (16 * np.pi)) * sunlight * air * integral(front)
     np.testing.assert_allclose(clear_center[0, 0, :3] - baseline[0, 0, :3],
-                               air_source + phase * clear_mass, atol=3e-7)
+                               air_source + beam * clear_mass, atol=3e-7)
     sample = clear_center[:, 2]
     assert np.all((sample[:, 3] > 0) & (sample[:, 3] < edge))
     np.testing.assert_allclose(sample[:, :3].mean(axis=0, dtype=np.float64), scatter * integral(edge), atol=5e-7)
