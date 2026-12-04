@@ -13,15 +13,6 @@ $builtDll = Join-Path $buildRoot 'src/d3d9/d3d9.dll'
 if (-not (Test-Path -LiteralPath $builtDll -PathType Leaf)) {
   throw 'Build the d3d9 target successfully before staging the Minecraft runtime.'
 }
-& meson install -C $buildRoot --no-rebuild --tags output
-if ($LASTEXITCODE) {
-  throw 'Meson runtime installation failed.'
-}
-$stagedDll = Join-Path $outputRoot 'd3d9.dll'
-if ((Get-FileHash -LiteralPath $builtDll).Hash -ne (Get-FileHash -LiteralPath $stagedDll).Hash) {
-  throw 'Staged d3d9.dll differs from this build output.'
-}
-
 # Verify the actual DLL's custom API before giving it source-build provenance.
 if (-not ('MinecraftRemix.RuntimeProbe' -as [type])) {
   Add-Type -TypeDefinition @'
@@ -72,25 +63,91 @@ namespace MinecraftRemix {
 if ($Architecture -eq 'arm64' -and [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64') {
   throw 'Verify and stage the ARM64 DLL on an ARM64 host before issuing runtime provenance.'
 }
-[MinecraftRemix.RuntimeProbe]::Verify($stagedDll)
-$sourceCommit = (& git -C $sourceRoot rev-parse HEAD).Trim()
-if ($LASTEXITCODE -or $sourceCommit -notmatch '^[0-9a-f]{40}$') {
-  throw 'Cannot identify the source revision.'
+
+function Assert-LocalDirectory([string]$Path) {
+  $directory = Get-Item -LiteralPath $Path -Force
+  if ($directory.FullName -ne $Path -or -not $directory.PSIsContainer -or
+      ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "Expected a local build directory at $Path"
+  }
 }
-$dirty = [bool](& git -C $sourceRoot status --porcelain --untracked-files=normal)
-$buildOptions = Get-Content -LiteralPath (Join-Path $buildRoot 'meson-info/intro-buildoptions.json') -Raw | ConvertFrom-Json
-$buildType = ($buildOptions | Where-Object name -eq 'buildtype').value
-$tracyEnabled = ($buildOptions | Where-Object name -eq 'enable_tracy').value
-$marker = [ordered]@{
-  fork = 'water2004/dxvk-remix'
-  apiVersion = '1.5.0'
-  architecture = $Architecture
-  sourceCommit = $sourceCommit
-  sourceDirty = $dirty
-  buildType = $buildType
-  tracyEnabled = $tracyEnabled
-  dllSha256 = (Get-FileHash -LiteralPath $stagedDll -Algorithm SHA256).Hash.ToLowerInvariant()
+
+function Assert-LocalTree([string]$Path) {
+  Assert-LocalDirectory $Path
+  if (Get-ChildItem -LiteralPath $Path -Recurse -Force -Attributes ReparsePoint | Select-Object -First 1) {
+    throw "Unexpected link in the build output at $Path"
+  }
 }
-[IO.File]::WriteAllText((Join-Path $outputRoot '.runtime-provenance.json'),
-  ($marker | ConvertTo-Json) + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
-Write-Output "Verified custom source runtime staged at $outputRoot"
+
+Assert-LocalDirectory $buildRoot
+$stagingRoot = Join-Path $sourceRoot '_runtime-stage'
+[IO.Directory]::CreateDirectory($stagingRoot) | Out-Null
+Assert-LocalDirectory $stagingRoot
+$stageLock = [IO.File]::Open((Join-Path $stagingRoot 'install.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+try {
+  $transactionRoot = Join-Path $stagingRoot ('install-' + [Guid]::NewGuid().ToString('N'))
+  $previousOutput = Join-Path $transactionRoot 'previous'
+  New-Item -ItemType Directory -Path $transactionRoot | Out-Null
+  $installStarted = $false
+  $published = $false
+  try {
+    # Install into an empty _output so only this build's files enter the inventory.
+    if (Test-Path -LiteralPath $outputRoot) {
+      Assert-LocalTree $outputRoot
+      Move-Item -LiteralPath $outputRoot -Destination $previousOutput
+    }
+    $installStarted = $true
+    & meson install -C $buildRoot --no-rebuild --tags output
+    if ($LASTEXITCODE) {
+      throw 'Meson runtime installation failed.'
+    }
+    Assert-LocalTree $outputRoot
+    $stagedDll = Join-Path $outputRoot 'd3d9.dll'
+    $builtHash = (Get-FileHash -LiteralPath $builtDll -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($builtHash -ne (Get-FileHash -LiteralPath $stagedDll -Algorithm SHA256).Hash.ToLowerInvariant()) {
+      throw 'Staged d3d9.dll differs from this build output.'
+    }
+    [MinecraftRemix.RuntimeProbe]::Verify($stagedDll)
+
+    $sourceCommit = (& git -C $sourceRoot rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -or $sourceCommit -notmatch '^[0-9a-f]{40}$') {
+      throw 'Cannot identify the source revision.'
+    }
+    $dirty = [bool](& git -C $sourceRoot status --porcelain --untracked-files=normal -- .)
+    $buildOptions = Get-Content -LiteralPath (Join-Path $buildRoot 'meson-info/intro-buildoptions.json') -Raw | ConvertFrom-Json
+    $files = [ordered]@{}
+    Get-ChildItem -LiteralPath $outputRoot -File -Recurse -Force | Sort-Object FullName | ForEach-Object {
+      $relativePath = $_.FullName.Substring($outputRoot.Length + 1).Replace('\', '/')
+      $files[$relativePath] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    $marker = [ordered]@{
+      fork = 'water2004/dxvk-remix'
+      apiVersion = '1.5.0'
+      architecture = $Architecture
+      sourceCommit = $sourceCommit
+      sourceDirty = $dirty
+      buildType = ($buildOptions | Where-Object name -eq 'buildtype').value
+      tracyEnabled = ($buildOptions | Where-Object name -eq 'enable_tracy').value
+      dllSha256 = $builtHash
+      files = $files
+    }
+    [IO.File]::WriteAllText((Join-Path $outputRoot '.runtime-provenance.json'),
+      ($marker | ConvertTo-Json -Depth 3) + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+    $published = $true
+    Write-Output "Verified custom source runtime staged at $outputRoot"
+  } finally {
+    if ($installStarted -and -not $published) {
+      if (Test-Path -LiteralPath $outputRoot) {
+        Assert-LocalTree $outputRoot
+        Move-Item -LiteralPath $outputRoot -Destination (Join-Path $transactionRoot 'incomplete')
+      }
+      if (Test-Path -LiteralPath $previousOutput) {
+        Move-Item -LiteralPath $previousOutput -Destination $outputRoot
+      }
+    }
+    Assert-LocalTree $transactionRoot
+    Remove-Item -LiteralPath $transactionRoot -Recurse -Force
+  }
+} finally {
+  $stageLock.Dispose()
+}

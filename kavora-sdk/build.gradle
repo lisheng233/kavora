@@ -1,7 +1,5 @@
 plugins { id 'java-library' }
 
-group = providers.gradleProperty('maven_group').get()
-version = providers.gradleProperty('mod_version').get()
 base { archivesName = 'kavora-sdk' }
 java {
     toolchain { languageVersion = JavaLanguageVersion.of(25) }

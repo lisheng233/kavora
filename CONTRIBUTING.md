@@ -40,10 +40,12 @@ script to enable on-demand Tracy instrumentation. More details are in the
 
 This project requires the custom Remix C API **1.5.0**, independently of Kavora's
 own version. Upstream 0.x binary packages are incompatible. The runtime build
-generates `.runtime-provenance.json` for the completed DLL. `stage-runtime.ps1`
-validates that provenance, the DLL hash and PE architecture before copying the
-output into `kavora/runtime/win64/`. The `water2004/dxvk-remix` provenance value
-identifies the custom API branch; it is not the mod's display name.
+generates `.runtime-provenance.json` from a fresh Meson installation.
+`stage-runtime.ps1` validates that provenance, the DLL hash and PE architecture
+before copying the output into `kavora/runtime/win64/`. Release packaging
+checks the listed file hashes and selects its native payload from that
+inventory. The `water2004/dxvk-remix` provenance value identifies the custom
+API branch.
 
 Gradle builds the separate Windows support library under
 `kavora-sdk/build/native/win64/`. Do not write support-library outputs or local

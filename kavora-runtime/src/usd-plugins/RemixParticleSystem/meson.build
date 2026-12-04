@@ -1,14 +1,4 @@
-# Minimal RemixParticleSystem.dll — registers TfType for HasAPI() support.
-# Schema property defs come from the codeless resources/ folder, copied into
-# this subdir's build folder so scripts-common/install_usd_plugins.bat picks
-# them up alongside the DLL.
-
-# shared_module: plugin DLL loaded at runtime by USD's plug registry.
-# Nothing links against it, so no import-lib is needed (and MSVC won't emit
-# a .lib because we have no dllexport'd symbols — only a TF_REGISTRY_FUNCTION).
-# install: false because scripts-common/install_usd_plugins.bat copies the DLL
-# from <BUILD>/src/usd-plugins/RemixParticleSystem/ into each apic's runtime
-# layout at <output_path>/usd/plugins/RemixParticleSystem/.
+# USD loads this module to register the TfType used by HasAPI().
 remix_particle_system_plugin = shared_module(
   'RemixParticleSystem',
   'particleSystemAPI.cpp',
@@ -19,10 +9,7 @@ remix_particle_system_plugin = shared_module(
   install: false,
 )
 
-# Stage the codeless-schema resources next to the DLL in the build tree.
-# install_usd_plugins.bat reads <BUILD>/src/usd-plugins/<plugin>/{plugInfo.json,
-# generatedSchema.usda} and writes the schema to the plugin root used by USD
-# and Toolkit.
+# Keep the codeless resources available to build-tree USD tools.
 configure_file(
   input: 'resources/plugInfo.json',
   output: 'plugInfo.json',

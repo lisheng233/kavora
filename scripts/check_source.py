@@ -14,7 +14,11 @@ ROOT = Path(__file__).resolve().parent.parent
 def check() -> None:
     required = [
         'kavora/build.gradle', 'kavora-sdk/build.gradle',
+        'kavora/gradle/scene-stages.gradle', 'kavora/gradle/runtime-payload.gradle',
         'kavora-horizon/fabric/build.gradle', 'kavora-runtime/meson.build',
+        'kavora/packaging/rtx.conf', 'kavora/packaging/dlss5/fabric.mod.json',
+        'kavora/packaging/runtime-textures/cirrus_density.dds',
+        'kavora/packaging/runtime-textures/milky_way.dds',
         'README.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md',
         'LICENSES/README.md', 'LICENSES/Apache-2.0.txt', 'LICENSES/MIT-NVIDIA.txt',
         'LICENSES/Zlib-DXVK.txt', 'LICENSES/LGPL-3.0.txt', 'LICENSES/GPL-3.0.txt',
@@ -23,10 +27,10 @@ def check() -> None:
         'kavora-horizon/LICENSE.LESSER.txt', 'kavora-horizon/LICENSE.txt',
         'kavora-horizon/licenses/rocksdb-LICENSE-Apache.txt',
         'kavora-horizon/licenses/rocksdb-LICENSE.leveldb.txt',
-        'design/Kavora_256.png', 'design/Kavora_Horizon_256.png',
+        'design/Kavora_256.png', 'design/Kavora_Horizon_256.png', 'design/Kavora_DLSS5_256.png',
     ]
-    payload = ROOT / 'kavora/packaging/licenses'
-    required += [str(p.relative_to(ROOT)) for p in payload.rglob('*') if p.is_file()]
+    for payload in ('kavora/packaging/licenses', 'kavora/packaging/rtx-remix'):
+        required += [p.relative_to(ROOT).as_posix() for p in (ROOT / payload).rglob('*') if p.is_file()]
     for name in required:
         path = ROOT / name
         assert path.is_file() and path.stat().st_size > 0, f'Missing source/license: {name}'
@@ -41,6 +45,9 @@ def check() -> None:
     assert '--enable-native-access=ALL-UNNAMED' in defaults['RECOMMENDED_JVM_ARGS']
     index_output = subprocess.check_output(['git', 'ls-files', '--stage', '-z'], cwd=ROOT).decode()
     index = [entry.split('\t', 1) for entry in index_output.split('\0') if entry]
+    tracked = {name for _, name in index}
+    untracked = sorted(set(required) - tracked)
+    assert not untracked, f'Build source or payload missing from the Git index: {", ".join(untracked)}'
     pinned = {name for entry, name in index if entry.startswith('160000 ')}
     config = configparser.ConfigParser()
     config.read(ROOT / '.gitmodules')

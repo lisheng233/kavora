@@ -117,7 +117,7 @@ hdremix_test_exe = executable(
   hdremix_test_exe_src,
   include_directories: hdremix_includes,
   cpp_args: hdremix_defines + hdremix_compilerflags,
-  dependencies: hdremix_linklibs + hdremix_dxvksdkbuilt + usd_plugin_deps + lib_glfw3,
+  dependencies: hdremix_linklibs + hdremix_dxvksdkbuilt + lib_glfw3,
   override_options: ['cpp_std=c++17'],
   install: true,
   install_dir: hdremix_outdir,

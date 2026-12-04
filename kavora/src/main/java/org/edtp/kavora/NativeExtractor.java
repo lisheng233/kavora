@@ -65,7 +65,9 @@ public final class NativeExtractor {
             "dimensions/nether-lighting.conf", Set.of("8335a312440d45563c36fea091f73a97dad044b20d502cb122a3cbc7ae5989ce",
                     "b035502592c079cab9ee5e18292c2836be95d5c0915c7dee8c59de3e4088ce4f"),
             "water.conf", Set.of("fa82b0114f803965b45a39b94c96469b97ce4ebec8bb29ba7114f39842c9bdf4",
-                    "363359589ba739d3d7736f4842aa65519f51ce9b49aacbc27e164136be0febb9"));
+                    "363359589ba739d3d7736f4842aa65519f51ce9b49aacbc27e164136be0febb9",
+                    "ee1270e37eda1391eaec7c2b2ebfd973ab80cd38d4bb2557fe505556c4dba97a",
+                    "bcbffd7e5863ef246eb56334d5e1dee866865c4ba314241abe261d699b8baebe"));
 
     /** Deletes a retired SDK on a daemon thread, off the mod-init path. */
     private static final Executor RETIRED_SDK_CLEANUP = task -> {

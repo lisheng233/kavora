@@ -541,11 +541,6 @@ add_project_arguments('-DVK_ENABLE_BETA_EXTENSIONS', language : 'cpp')
 # (Reflex, NRD and NRC are configured below)
 subdir('external-build')
 
-# This will be populated by the usd plugin builder
-usd_plugins = []
-usd_plugin_deps = []
-usd_plugin_delay_load_args = []
-
 # Cache lib locations
 external_dll_paths += usd_lib_path
 
@@ -746,7 +741,7 @@ if dxvk_is_ninja or dxvk_is_woa_ec
     target_suffix = dxvkrt_copy_targets[key]['target_suffix']
     output_path = dxvkrt_copy_targets[key]['output_path']
     src_exe = dxvkrt_copy_targets[key]['src_exe']
-	requires_pdb = target_suffix == 'sdk' or target_suffix == 'output'
+    requires_pdb = target_suffix == 'sdk' or target_suffix == 'output'
 
     # using tagged install targets to get the files in the right place at install time (each project in VS knows which tag to use)
 
@@ -762,12 +757,18 @@ if dxvk_is_ninja or dxvk_is_woa_ec
     # Python DLL not needed for nopy USD build
     install_data(join_paths(global_src_root_norm, 'src', 'usd-plugins', 'plugInfo.json'), install_dir : join_paths(output_path, 'usd', 'plugins'), install_tag: target_suffix) 
 
-    # install USD plugins
-    meson.add_install_script(
-      join_paths(global_src_root_norm, 'scripts-common/install_usd_plugins.bat'),
-      output_path,
-      install_tag: target_suffix 
-    )
+    foreach plugin_name, plugin : usd_schema_plugins
+      plugin_install_dir = join_paths(output_path, 'usd', 'plugins', plugin_name)
+      plugin_source_dir = join_paths(usd_schema_plugin_source_dir, plugin_name, 'resources')
+      install_data(join_paths(plugin_source_dir, 'generatedSchema.usda'),
+        install_dir: plugin_install_dir, install_tag: target_suffix)
+      install_data(join_paths(plugin_source_dir, 'plugInfo.json'),
+        install_dir: join_paths(plugin_install_dir, 'resources'), install_tag: target_suffix)
+      meson.add_install_script(
+        join_paths(global_src_root_norm, 'scripts-common/install_file_in_dir.bat'),
+        plugin, plugin_install_dir, install_tag: target_suffix
+      )
+    endforeach
 
     install_data(join_paths(nrc_dll_path, nrc_dll_name), install_dir : output_path, install_tag: target_suffix)
     install_data(join_paths(nrc_dll_path, 'cudart64_13.dll'), install_dir : output_path, install_tag: target_suffix)
@@ -816,21 +817,22 @@ if dxvk_is_ninja or dxvk_is_woa_ec
       )
     endif
 
-    if t != '_output'
-      meson.add_install_script(
-        join_paths(global_src_root_norm, 'scripts-common/install_file_in_dir.bat'),
-        join_paths(current_build_dir_norm, 'src/d3d9', 'd3d9*.dll'), output_path,
-        install_tag: target_suffix
-      )
-    endif
-
-    if requires_pdb
-	  # ensure we copy everything to these special targets, the PDB is important!
-      meson.add_install_script(
-        join_paths(global_src_root_norm, 'scripts-common/install_file_in_dir.bat'),
-        join_paths(current_build_dir_norm, 'src/d3d9', 'd3d9*.*'), output_path,
-        install_tag: target_suffix
-      )
+    if get_option('enable_d3d9')
+      foreach runtime_target : remix_runtime_targets
+        meson.add_install_script(
+          join_paths(global_src_root_norm, 'scripts-common/install_file_in_dir.bat'),
+          runtime_target, output_path, install_tag: target_suffix
+        )
+        if requires_pdb
+          foreach ext : ['.pdb', '.lib']
+            meson.add_install_script(
+              join_paths(global_src_root_norm, 'scripts-common/install_file_in_dir.bat'),
+              join_paths(current_build_dir_norm, 'src/d3d9', runtime_target.name() + ext), output_path,
+              'optional', install_tag: target_suffix
+            )
+          endforeach
+        endif
+      endforeach
     endif
 
   endforeach

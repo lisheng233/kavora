@@ -42,7 +42,7 @@ cl /nologo /O2 /Zi /LD /EHsc /std:c++17 /D_CRT_SECURE_NO_WARNINGS ^
    /Fe"%OUT_DIR%\kavora-support.dll" ^
    /Fo"%OUT_DIR%\kavora-support.obj" ^
    /Fd"%OUT_DIR%\kavora-support-compile.pdb" ^
-   /link /nologo /DEBUG /PDB:"%OUT_DIR%\kavora-support.pdb" dbghelp.lib
+   /link /nologo /DEBUG /PDB:"%OUT_DIR%\kavora-support.pdb" /PDBALTPATH:kavora-support.pdb dbghelp.lib
 if errorlevel 1 exit /b 1
 echo Built %OUT_DIR%\kavora-support.dll
 endlocal

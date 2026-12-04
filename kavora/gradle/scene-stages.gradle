@@ -1,0 +1,97 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+def sceneStagesFile = layout.projectDirectory.file('src/main/effects/scene-stages.txt')
+def sceneStagesSources = layout.buildDirectory.dir('generated/sources/scene-stages')
+def generateSceneStages = tasks.register('generateSceneStages') {
+    inputs.file(sceneStagesFile)
+    outputs.dir(sceneStagesSources)
+    doLast {
+        def stages = new LinkedHashMap()
+        def calls = new LinkedHashMap()
+        def generatedPackage = 'org.edtp.kavora'
+        def identifier = /[A-Za-z_$][A-Za-z0-9_$]*/
+        def primitive = ['boolean', 'byte', 'char', 'double', 'float', 'int', 'long', 'short'] as Set
+        sceneStagesFile.asFile.eachLine('UTF-8') { line, number ->
+            def commentStart = line.indexOf('#')
+            def declaration = (commentStart < 0 ? line : line.substring(0, commentStart)).trim()
+            if (!declaration.isEmpty()) {
+                def parts = declaration.split(/\s+/)
+                if (parts[0] == 'stage') {
+                    if (parts.length < 2 || !(parts[1] ==~ identifier) || stages.containsKey(parts[1])) {
+                        throw new GradleException("Invalid scene stage declaration at line ${number}: ${declaration}")
+                    }
+                    def inputs = []
+                    parts.drop(2).each { input ->
+                        def match = input =~ /^(${identifier}):(${identifier}(?:\.${identifier})*)$/
+                        if (!match.matches()) {
+                            throw new GradleException("Invalid typed scene input at line ${number}: ${input}")
+                        }
+                        def name = match[0][1]
+                        def type = match[0][2]
+                        if (inputs.any { it.name == name } || !(type in primitive) && !type.contains('.')) {
+                            throw new GradleException("Invalid or duplicate scene input at line ${number}: ${input}")
+                        }
+                        inputs.add([name: name, type: type])
+                    }
+                    stages[parts[1]] = inputs
+                    calls[parts[1]] = []
+                } else if (parts[0] == 'call') {
+                    if (parts.length < 3 || !stages.containsKey(parts[1])) {
+                        throw new GradleException("Invalid scene call at line ${number}: ${declaration}")
+                    }
+                    def target = parts[2]
+                    def arguments = parts.toList().drop(3)
+                    def declaredNames = stages[parts[1]].collect { it.name }
+                    def targetParts = target.split(/\./)
+                    def receiverName = declaredNames.contains(targetParts[0])
+                    def instanceCall = targetParts.length == 2 && receiverName &&
+                            targetParts.every { it ==~ identifier }
+                    def staticCall = targetParts.length >= 3 && !receiverName && targetParts.every { it ==~ identifier }
+                    def duplicate = calls[parts[1]].any { it.target == target && it.arguments == arguments }
+                    if ((!instanceCall && !staticCall) || arguments.any { !(it ==~ identifier) || !declaredNames.contains(it) } ||
+                            arguments.toSet().size() != arguments.size() || duplicate) {
+                        throw new GradleException("Invalid scene call target or inputs at line ${number}: ${declaration}")
+                    }
+                    calls[parts[1]].add([target: target, arguments: arguments])
+                } else {
+                    throw new GradleException("Unknown scene stage directive at line ${number}: ${declaration}")
+                }
+            }
+        }
+        def methods = stages.collect { stage, inputs ->
+            def stageCalls = calls[stage]
+            def invocations = stageCalls.collect { call ->
+                "        ${call.target}(${call.arguments.join(', ')});"
+            }.join('\n')
+            def args = inputs.collect { input -> "${input.type.contains('.') ? input.type.tokenize('.').last() : input.type} ${input.name}" }
+            def signature = args.join(', ')
+            """    static void ${stage}(${signature}) {
+${invocations}
+    }"""
+        }.join('\n\n')
+        def output = sceneStagesSources.get().file('org/edtp/kavora/SceneEffectSchedule.java').asFile
+        output.parentFile.mkdirs()
+        def importedTypes = stages.values().flatten().collect { it.type }
+                .findAll { it.contains('.') && it.substring(0, it.lastIndexOf('.')) != generatedPackage }.unique().sort()
+        def imports = importedTypes.collect { "import ${it};" }.join('\n')
+        output.setText("""/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Kavora contributors.
+ * SPDX-License-Identifier: Apache-2.0
+ * Generated by generateSceneStages from scene-stages.txt.
+ */
+package org.edtp.kavora;
+
+${imports}
+
+final class SceneEffectSchedule {
+    private SceneEffectSchedule() {}
+
+${methods}
+}
+""", 'UTF-8')
+    }
+}
+sourceSets.main.java.srcDir(files(sceneStagesSources).builtBy(generateSceneStages))

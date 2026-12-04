@@ -365,11 +365,20 @@ The visual settings schema advances one version at a time. Kavora 1.0.0 and
 vanilla dimension profiles and removes the old saturation setting. Schema 5
 moves the shared transparent normal strength to Materials while keeping saved
 water edits. New water controls start at the previous runtime and underwater
-profile defaults. Schema 7 removes the old indirect-lighting selector, SHaRC
-controls and ReSTIR GI relief toggle. Current controls retain their saved values.
-The preset label is recalculated from the saved
-preset-controlled values. The upgraded file is saved automatically. Unknown
-schema versions are preserved on disk.
+profile defaults. Schema 6 updates the cloud budgets and removes retired cloud
+controls. Kavora 1.2.4 used schema 6.
+
+Kavora 2.0.0 migrates schema 6 to 7. Saved budgets that match the 1.2.4 source
+tier inherit the 2.0.0 tier's values, including inside custom profiles. Values
+that differ from the former defaults are retained, including the complete fog
+sampling pair if either control was edited. The migration removes the old
+Froxel and volume ReSTIR controls, the indirect-lighting selector, SHaRC
+controls, and the ReSTIR GI relief toggle. The installed stock water profile is
+refreshed and authored profiles retain their values.
+
+The preset label is recalculated from the effective preset-controlled values.
+The upgraded visual file is saved automatically. Unknown schema versions
+are preserved on disk.
 Unknown setting IDs and out-of-range values are logged and skipped while the
 remaining values load.
 

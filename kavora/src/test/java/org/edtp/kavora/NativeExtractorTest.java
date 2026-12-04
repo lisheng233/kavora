@@ -92,6 +92,41 @@ class NativeExtractorTest {
         assertEquals(custom, Files.readString(rain));
     }
 
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void refreshes124WaterDefaultInEitherLineEnding(boolean crlf, @TempDir Path tmp) throws IOException {
+        Path bundled = Files.createDirectory(tmp.resolve("bundled"));
+        Path installed = Files.createDirectory(tmp.resolve("installed"));
+        String released = """
+                # Underwater volumetric profile - full strength immediately while the camera
+                # is underwater. These are the shipped defaults for Materials > Water >
+                # Underwater Medium & Fog. Player edits layer over this file on Apply.
+                # See ../README.md, especially the Water section.
+                rtx.volumetrics.enable = True
+                rtx.volumetrics.enableAtmosphere = false
+                rtx.volumetrics.heightFogFalloffMeters = 0.0
+                rtx.volumetrics.transmittanceColor = 0.6, 0.9, 0.89
+                rtx.volumetrics.transmittanceMeasurementDistanceMeters = 20.0
+                # Balance scattering against the channel-dependent extinction so white lights
+                # remain neutral while transmittance still colors distant light blue-green.
+                rtx.volumetrics.singleScatteringAlbedo = 0.206, 0.999, 0.903
+                rtx.volumetrics.anisotropy = 0.4
+                """;
+        String revised = "rtx.volumetrics.waterTransmittanceMeasurementDistanceMeters = 20.0\n";
+        Files.writeString(bundled.resolve("water.conf"), revised);
+        Path water = installed.resolve("water.conf");
+        String legacy = crlf ? released.replace("\n", "\r\n") : released;
+        Files.writeString(water, legacy);
+
+        NativeExtractor.refreshProfiles(bundled, installed);
+        assertEquals(revised, Files.readString(water));
+
+        String custom = legacy.replace("20.0", "27.0");
+        Files.writeString(water, custom);
+        NativeExtractor.refreshProfiles(bundled, installed);
+        assertEquals(custom, Files.readString(water));
+    }
+
     @Test
     void extractTreeWithoutAKeptCountReplacesExistingFiles(@TempDir Path tmp) throws IOException {
         Path src = Files.createDirectories(tmp.resolve("src"));

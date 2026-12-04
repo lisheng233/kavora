@@ -28,11 +28,11 @@ Kavora 是面向 Minecraft 的渲染模组，通过 Vulkan 和 NVIDIA RTX Remix 
 
 | 文件 | 说明 |
 | --- | --- |
-| `Kavora-1.2.4+mc26.3.jar` | 主模组，发布版包含匹配的原生运行时 |
+| `Kavora-2.0.0+mc26.3.jar` | 主模组，发布版包含匹配的原生运行时 |
 | Sodium 0.9.2 | 必需，独立安装 |
 | Fabric API 0.165.0+26.3 或适用于 26.3 的更新版本 | 必需，独立安装 |
-| `Kavora-horizon-1.2.4+mc26.3.jar` | 可选，远景附加包 |
-| `Kavora-dlss5-1.2.4+mc26.3.jar` | 可选，Windows x64 的 DLSS 5 神经渲染附加包 |
+| `Kavora-horizon-2.0.0+mc26.3.jar` | 可选，远景附加包 |
+| `Kavora-dlss5-2.0.0+mc26.3.jar` | 可选，Windows x64 的 DLSS 5 神经渲染附加包 |
 
 首次启动会自动解压运行时，着色器编译可能需要一些时间。复杂资源包和较高的视距会增加内存与显存需求。
 

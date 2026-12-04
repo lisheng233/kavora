@@ -19,9 +19,9 @@ git submodule update --init --recursive
 
 `build-runtime.ps1` 在 `kavora-runtime/_BuildMinecraft/` 配置 Release 构建，编译运行时和着色器，再使用 `scripts-common/stage-minecraft-runtime.ps1` 生成 `kavora-runtime/_output/`。下载内容保留在忽略的依赖缓存中。增量编译仍使用 `meson compile`。
 
-本分支需要自定义 Remix C API **1.5.0**。不要替换成上游 0.x 二进制。生成的 `.runtime-provenance.json` 记录源码提交、工作区是否有修改、架构、构建类型、Tracy 状态和 DLL 的 SHA-256。来源中的 `water2004/dxvk-remix` 是该 API 分支的身份标识。
+本分支需要自定义 Remix C API **1.5.0**。发布包使用 Release 原生构建。暂存脚本在空输出目录安装 Meson 声明的目标，生成 `.runtime-provenance.json`，记录源码提交、工作区状态、架构、构建类型、Tracy 状态，以及每个文件的相对路径和 SHA-256。`water2004/dxvk-remix` 是该 API 分支的身份标识。
 
-`stage-runtime.ps1` 先验证来源、PE 架构及 DLL 哈希，再复制完整输出到 `kavora/runtime/win64/`。`kavora-support.dll` 则由 `kavora-sdk` 单独编译到自身 `build/native/`，不写入 Packman 缓存。
+`stage-runtime.ps1` 先验证来源、PE 架构及 DLL 哈希，再复制完整输出到 `kavora/runtime/win64/`。Gradle 发布任务校验文件清单和哈希，并从清单选取发行包的运行时文件。`kavora-support.dll` 则由 `kavora-sdk` 单独编译到自身 `build/native/`。
 
 ## Java 工程
 

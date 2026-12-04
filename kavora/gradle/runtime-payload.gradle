@@ -1,0 +1,91 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+
+def metadataName = '.runtime-provenance.json'
+def stagedRuntime = { String arch -> layout.projectDirectory.dir("runtime/${arch}").asFile }
+ext.runtimeSha256 = { InputStream stream ->
+    def digest = MessageDigest.getInstance('SHA-256')
+    byte[] buffer = new byte[1024 * 1024]
+    for (int n; (n = stream.read(buffer)) > 0;) digest.update(buffer, 0, n)
+    digest.digest().encodeHex().toString()
+}
+
+def readProvenance = { String arch ->
+    def directory = stagedRuntime(arch)
+    def metadata = new File(directory, metadataName)
+    def dll = new File(directory, 'd3d9.dll')
+    if (!dll.isFile() || !metadata.isFile()) {
+        throw new GradleException("Source-built Remix 1.5.0 (${arch}) is missing at ${directory}. " +
+                'Build and stage the runtime as described in docs/GETTING_STARTED.md.')
+    }
+    def provenance = new JsonSlurper().parse(metadata)
+    if (provenance.fork != 'water2004/dxvk-remix' || provenance.apiVersion != '1.5.0' ||
+            provenance.architecture != arch || !(provenance.sourceCommit ==~ /[0-9a-f]{40}/) ||
+            !(provenance.sourceDirty instanceof Boolean)) {
+        throw new GradleException("Invalid custom Remix 1.5.0 (${arch}) provenance at ${metadata}.")
+    }
+    provenance
+}
+
+def releaseInventory = { String arch ->
+    def provenance = readProvenance(arch)
+    if (provenance.buildType != 'release' || !(provenance.files instanceof Map) ||
+            provenance.files['d3d9.dll'] != provenance.dllSha256 || !provenance.files.containsKey('d3d9.dll')) {
+        throw new GradleException('Build and stage a Release runtime with a file inventory before packaging. ' +
+                'See docs/GETTING_STARTED.md.')
+    }
+    provenance.files.each { path, hash ->
+        if (!(path ==~ /[A-Za-z0-9_.+-]+(\/[A-Za-z0-9_.+-]+)*/) ||
+                path.split('/').any { it in ['.', '..'] } || path == metadataName ||
+                !(hash ==~ /[0-9a-f]{64}/)) {
+            throw new GradleException("Invalid runtime inventory entry '${path}' for ${arch}.")
+        }
+    }
+    provenance.files
+}
+
+ext.runtimePayloadFiles = { String arch ->
+    def inventory = releaseInventory(arch)
+    fileTree(stagedRuntime(arch)) {
+        include metadataName
+        include inventory.keySet()
+    }
+}
+
+ext.fetchRuntimeSdkTasks = ['win64', 'arm64'].collectEntries { arch ->
+    def validate = tasks.register(arch == 'win64' ? 'fetchRuntimeSdkWin64' : 'fetchRuntimeSdkArm64') {
+        description = "Validates the source-built ${arch} Vulkan runtime and ABI provenance"
+        group = 'build'
+        doLast {
+            def provenance = readProvenance(arch)
+            def dll = new File(stagedRuntime(arch), 'd3d9.dll')
+            if (provenance.dllSha256 != dll.withInputStream(runtimeSha256)) {
+                throw new GradleException("Runtime d3d9.dll differs from its source build provenance: ${dll}")
+            }
+        }
+    }
+    [(arch): validate]
+}
+
+ext.verifyRuntimePayloadTasks = ['win64', 'arm64'].collectEntries { arch ->
+    def verify = tasks.register(arch == 'win64' ? 'verifyRuntimePayloadWin64' : 'verifyRuntimePayloadArm64') {
+        description = "Verifies the ${arch} files declared by the Release runtime installation"
+        group = 'verification'
+        dependsOn fetchRuntimeSdkTasks[arch]
+        doLast {
+            def directory = stagedRuntime(arch)
+            releaseInventory(arch).each { path, hash ->
+                def payload = new File(directory, path)
+                if (!payload.isFile() || payload.withInputStream(runtimeSha256) != hash) {
+                    throw new GradleException("Runtime payload file '${path}' differs from the ${arch} build. Restage the runtime.")
+                }
+            }
+        }
+    }
+    [(arch): verify]
+}

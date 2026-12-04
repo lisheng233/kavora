@@ -104,7 +104,7 @@ d3d9_impl_dll = shared_library('d3d9' + d3d9_arch_str, d3d9_src, dxvk_version, g
   name_prefix         : '',
 
   link_with           : [ util_lib ],
-  link_args           : [ usd_plugin_delay_load_args, dxvk_release_link_args ],
+  link_args           : dxvk_release_link_args + (dxvk_is_msvc ? ['/PDBALTPATH:d3d9' + d3d9_arch_str + '.pdb'] : []),
   dependencies        : [ dxso_dep, dxvk_dep, util_dep, sentry_dep ],
   include_directories : [ dxvk_include_path, dxvk_shader_include_path, usd_include_paths, remix_api_include_path ],
   objects             : not dxvk_is_msvc ? 'd3d9' + def_spec_ext : [],
@@ -114,6 +114,7 @@ d3d9_impl_dll = shared_library('d3d9' + d3d9_arch_str, d3d9_src, dxvk_version, g
   cpp_pch             : ['pch/d3d9.pch.h'],
   install: true
   )
+remix_runtime_targets = [d3d9_impl_dll]
 
 if dxvk_is_x64 and remix_with_shim
   d3d9_shim_src = [
@@ -127,6 +128,7 @@ if dxvk_is_x64 and remix_with_shim
   ]
 
   d3d9_shim_dll = shared_library('d3d9', d3d9_shim_src, dxvk_version, d3d9_res,
+    link_args           : dxvk_is_msvc ? ['/PDBALTPATH:d3d9.pdb'] : [],
     dependencies        : [ lib_shlwapi ],
     include_directories : [ dxvk_include_path, dxvk_shader_include_path, usd_include_paths, remix_api_include_path ],
     objects             : not dxvk_is_msvc ? 'd3d9' + def_spec_ext : [],
@@ -135,6 +137,7 @@ if dxvk_is_x64 and remix_with_shim
     cpp_args            : [ '/DRTX_NO_GETENV_FALLBACK=1', '/DREMIX_LIBRARY_EXPORTS=1', '/UTRACY_ENABLE' ],
     install             : true
     )
+  remix_runtime_targets += d3d9_shim_dll
 
   # The d3d9 dependency now points to the shim so that the libraries won't link against the implementation.
   d3d9_dll = d3d9_shim_dll

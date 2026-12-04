@@ -1,6 +1,4 @@
-# Minimal RemixParticleSystem.dll — only registers TfType for HasAPI() support.
-# Property definitions come from the codeless schema (generatedSchema.usda + plugInfo.json)
-# deployed alongside the DLL by scripts-common/install_usd_plugins.bat.
+# The plugin DLLs register TfTypes. The codeless schemas define their properties.
 
 usd_schema_plugins_cpp_compiler = meson.get_compiler('cpp')
 if usd_schema_plugins_cpp_compiler.get_id() != 'msvc'
@@ -38,6 +36,11 @@ foreach ulib : usd_schema_plugins_deplibs
   usd_schema_plugins_linklibs += usd_schema_plugins_cpp_compiler.find_library(ulib, dirs: usd_schema_plugins_nvusd_libdir)
 endforeach
 
-# Each plugin lives in a subdir; install_usd_plugins.bat walks those subdirs at install time.
 subdir('RemixParticleSystem')
 subdir('RemixCategories')
+
+usd_schema_plugins = {
+  'RemixParticleSystem': remix_particle_system_plugin,
+  'RemixCategories': remix_categories_plugin,
+}
+usd_schema_plugin_source_dir = meson.current_source_dir()

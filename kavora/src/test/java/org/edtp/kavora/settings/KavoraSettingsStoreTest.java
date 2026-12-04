@@ -266,12 +266,13 @@ class KavoraSettingsStoreTest {
     }
 
     @Test
-    void migratesReleasedFogToEachDimensionAndRecomputesThePresetLabel(@TempDir Path dir) throws Exception {
+    void upgradesSchema3ThroughEveryReleasedSchema(@TempDir Path dir) throws Exception {
         Path file = dir.resolve("kavora.json");
         Files.writeString(file, """
                 {"version":3,"quality":{"base":"high","custom":true},
                  "settings":{"fog.heightFalloff":22,"fog.transmittance.red":0.8,
-                             "fog.end.heightFalloff":14,"image.saturation":0.85,"unknown":9}}
+                             "fog.end.heightFalloff":14,"image.saturation":0.85,"unknown":9,
+                             "water.normalStrength":1.25,"clouds.transport":1,"fog.grid":16,"lighting.indirect":2}}
                 """);
         double[] overworldFalloff = {0}, netherFalloff = {0}, endFalloff = {4}, red = {0.999};
         var settings = new KavoraSettings(List.of(
@@ -293,6 +294,11 @@ class KavoraSettingsStoreTest {
         var values = root.getAsJsonObject("settings");
         assertFalse(values.has("fog.heightFalloff"));
         assertFalse(values.has("image.saturation"));
+        assertFalse(values.has("water.normalStrength"));
+        assertFalse(values.has("clouds.transport"));
+        assertFalse(values.has("fog.grid"));
+        assertFalse(values.has("lighting.indirect"));
+        assertEquals(1.25, values.get("materials.translucentNormalStrength").getAsDouble());
         assertEquals(22, values.get("fog.overworld.heightFalloff").getAsInt());
         assertEquals(22, values.get("fog.nether.heightFalloff").getAsInt());
         assertEquals(9, values.get("unknown").getAsInt());
@@ -428,45 +434,48 @@ class KavoraSettingsStoreTest {
     }
 
     @Test
-    void updatesReleasedPresetBudgetsWithoutOverwritingCustomValues(@TempDir Path dir) throws Exception {
+    void rebasesUnedited124BudgetsAndPreservesEditedValues(@TempDir Path dir) throws Exception {
         var low = KavoraQualityPresets.values(QualityPreset.LOW);
         for (boolean custom : new boolean[]{false, true}) {
             Path file = dir.resolve("low-" + custom + ".json");
             Files.writeString(file, """
                     {"version":6,"quality":{"base":"low","custom":%s},
-                     "settings":{"clouds.samples":16,"clouds.distance":12000.0,
-                                 "fog.integration":1,"fog.integrationResolution":16,"reflection.bounces":2,"f":3.5}}
-                    """.formatted(custom));
+                     "settings":{"clouds.samples":%d,"clouds.distance":12000.0,
+                                 "fog.integration":1,"fog.integrationResolution":%d,"reflection.bounces":2,"f":3.5}}
+                    """.formatted(custom, custom ? 48 : 16, custom ? 12 : 16));
             double[] artistic = {1.0};
             var controls = new ArrayList<>(registryWith(artistic, new int[]{0}, new boolean[]{true}).all());
             double[] cloudDistance = {24000.0};
             int[] fogMode = {0};
-            int[] columnWidth = {2};
+            int[] columnWidth = {8};
             int[] reflectionBounces = {10};
             controls.add(KavoraSetting.ofFloat("clouds.distance", SettingGroup.CLOUD_QUALITY, "l", "t", 512, 160000,
                     24000, () -> cloudDistance[0], v -> cloudDistance[0] = v));
             controls.add(KavoraSetting.ofInt("fog.integration", SettingGroup.FOG_QUALITY, "l", "t", 0, 1,
                     0, () -> fogMode[0], v -> fogMode[0] = v));
             controls.add(KavoraSetting.ofInt("fog.integrationResolution", SettingGroup.FOG_QUALITY, "l", "t", 2, 32,
-                    2, () -> columnWidth[0], v -> columnWidth[0] = v));
+                    8, () -> columnWidth[0], v -> columnWidth[0] = v));
             controls.add(KavoraSetting.ofInt("reflection.bounces", SettingGroup.REFLECTIONS, "l", "t", 1, 16,
                     10, () -> reflectionBounces[0], v -> reflectionBounces[0] = v));
             var settings = new KavoraSettings(controls);
             var store = new KavoraSettingsStore(file);
             store.load(settings);
 
-            assertEquals(custom ? 16 : low.get("clouds.samples"), settings.byId("clouds.samples").get());
-            assertEquals(custom ? 12000.0 : low.get("clouds.distance"), cloudDistance[0]);
+            assertEquals(custom ? 48 : low.get("clouds.samples"), settings.byId("clouds.samples").get());
+            assertEquals(low.get("clouds.distance"), cloudDistance[0]);
             assertEquals(custom ? 1 : 0, fogMode[0]);
-            assertEquals(custom ? 16 : 2, columnWidth[0]);
-            assertEquals(custom ? 2 : low.get("reflection.bounces"), reflectionBounces[0]);
+            assertEquals(custom ? 12 : 8, columnWidth[0]);
+            assertEquals(low.get("reflection.bounces"), reflectionBounces[0]);
             assertEquals(3.5, artistic[0]);
             assertEquals(new KavoraQualitySelection(QualityPreset.LOW, custom), settings.quality());
+            String migrated = Files.readString(file);
+            store.load(settings);
+            assertEquals(migrated, Files.readString(file));
         }
     }
 
     @Test
-    void retiresSavedIndirectBackendsAndPreservesNrcAndVisualEdits(@TempDir Path dir) throws Exception {
+    void retiresLegacyLightingControlsAndPreservesNrcAndVisualEdits(@TempDir Path dir) throws Exception {
         int highSamples = (int) KavoraQualityPresets.values(QualityPreset.HIGH).get("clouds.samples");
         for (int cloudSamples : new int[]{highSamples, highSamples + 1}) {
             Path file = dir.resolve("kavora-" + cloudSamples + ".json");
@@ -474,6 +483,9 @@ class KavoraSettingsStoreTest {
                     {"version":6,"quality":{"base":"high","custom":true},
                      "settings":{"lighting.indirect":0,"cache.records":4096,"cache.primary":false,
                                  "cache.filter":1,"cache.spatialJitter":false,"cache.lodJitter":true,
+                                 "fog.translucentShadows":false,"fog.grid":16,"fog.initialSamples":24,"fog.spatialSamples":6,
+                                 "fog.lightingGrid":4,"fog.lightingDepthSlices":96,"fog.depthSlices":48,
+                                 "fog.depthDistribution":2.0,"fog.history":128,
                                  "materials.pomRestir":false,"clouds.samples":%d,"nrc.trainingIterations":8,"f":2.5}}
                     """.formatted(cloudSamples));
             double[] artistic = {1.0};
@@ -494,7 +506,8 @@ class KavoraSettingsStoreTest {
             var root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
             assertEquals(7, root.get("version").getAsInt());
             assertEquals(customized, root.getAsJsonObject("quality").get("custom").getAsBoolean());
-            assertEquals(java.util.Set.of("clouds.samples", "nrc.trainingIterations", "f"),
+            assertEquals(customized ? java.util.Set.of("clouds.samples", "nrc.trainingIterations", "f")
+                            : java.util.Set.of("nrc.trainingIterations", "f"),
                     root.getAsJsonObject("settings").keySet());
         }
     }

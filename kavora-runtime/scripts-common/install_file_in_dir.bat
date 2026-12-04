@@ -3,12 +3,15 @@ setlocal enabledelayedexpansion
 
 REM %1 = source file
 REM %2 = destination directory
+REM %3 = optional when the compiler may omit a symbol or import library
 
 REM Normalize separators to backslashes
 set "SRC=%~1"
 set "DST_DIR=%~2"
 set "SRC=!SRC:/=\!"
 set "DST_DIR=!DST_DIR:/=\!"
+
+if "%~3"=="optional" if not exist "!SRC!" exit /b 0
 
 REM echo SRC      = "!SRC!"
 REM echo DST_DIR  = "!DST_DIR!"
