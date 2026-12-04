@@ -178,8 +178,7 @@ public class SkyRenderer {
     // ====================================================================
 
     /** Publishes the sky from the same weather snapshot used by the cloud renderer. */
-    public void render(ClientLevel world, Vec3 cameraPos, EnvironmentSnapshot environment,
-                       boolean volumetricClouds) {
+    public void render(ClientLevel world, Vec3 cameraPos, EnvironmentSnapshot environment) {
         if (world == null || !enabled) {
             nightSky.disable();
             return;
@@ -194,7 +193,7 @@ public class SkyRenderer {
 
         float[] fixedRadiance = fixedSkyRadiance(environment.skybox);
         if (fixedRadiance == null) {
-            renderAtmosphericSky(world, cameraPos, environment, volumetricClouds);
+            renderAtmosphericSky(world, cameraPos, environment);
         } else {
             if (environment.skybox == DimensionType.Skybox.END) {
                 nightSky.updateEnd(clock.animationGameTime(environment.gameTime) * 0.05);
@@ -221,8 +220,7 @@ public class SkyRenderer {
     private void renderAtmosphericSky(
             ClientLevel world,
             Vec3 cameraPos,
-            EnvironmentSnapshot environment,
-            boolean volumetricClouds) {
+            EnvironmentSnapshot environment) {
         LightManager.SkyLightState lightState = lights.getSkyLightState();
         OvercastIllumination weather = lightState.weather();
 
@@ -233,7 +231,7 @@ public class SkyRenderer {
             nightSky.update(environment.starBrightness, environment.starAngle,
                     clock.animationGameTime(environment.gameTime) * 0.05, environment.moonPhase);
             updateAtmosphericDomeLight(api, lightState, (float) (cameraPos.y - world.getSeaLevel()),
-                    world.getSeaLevel(), volumetricClouds);
+                    world.getSeaLevel());
         }
         try (ProfileScope ignored = ProfileScope.begin("Sky.Weather")) {
             if (weather.opacity() > 0) {
@@ -293,10 +291,9 @@ public class SkyRenderer {
 
     private void updateAtmosphericDomeLight(
             RemixAPI api,
-            LightManager.SkyLightState lightState, float observerHeight, float seaLevelMeters,
-            boolean finiteAtmosphere) {
+            LightManager.SkyLightState lightState, float observerHeight, float seaLevelMeters) {
         regenerateSkyTexture(api, lightState, observerHeight, seaLevelMeters);
-        publishSkyDome(api, finiteAtmosphere, lightState.weather());
+        publishSkyDome(api, true, lightState.weather());
     }
 
     /**

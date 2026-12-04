@@ -84,15 +84,14 @@ final class KavoraSceneEffects {
         }
     }
 
-    void recordSky(Minecraft client, ClientLevel world, Camera camera, Vec3 position, float partialTick) {
+    void recordSky(ClientLevel world, Camera camera, Vec3 position, float partialTick) {
         metrics.begin(metrics.perfSky);
         try (ProfileScope skyScope = ProfileScope.begin("Sky")) {
             if (SkyRenderer.isEnabled() && !environmentCaptured) {
                 environment.capture(world, camera, partialTick);
                 environmentCaptured = true;
             }
-            sky.render(world, position, environment,
-                    KavoraMod.isWorldActive() && clouds.hasVolumetricClouds(environment, client.options.getCloudStatus()));
+            sky.render(world, position, environment);
         } catch (Exception e) {
             LOGGER.error("Error rendering sky", e);
         } finally {
