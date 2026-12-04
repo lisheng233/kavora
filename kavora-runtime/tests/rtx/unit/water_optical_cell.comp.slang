@@ -48,7 +48,7 @@ void cutoutDomain(uint i : SV_DispatchThreadID)
   const bool valid = opticalCutoutRayJitter(projection, jittered, inverseJittered, uint2(settings.xy), jitter);
   const float2 center = opticalCutoutPixelCenter(hitAndDx.xy, hitAndDx.zw, dy, jitter);
   output[2*i] = float4(jitter, float(valid), 0);
-  output[2*i+1] = float4(center, opticalCutoutTapOffset(uint(settings.z), jitter));
+  output[2*i+1] = float4(center, opticalCutoutTapOffset(uint(settings.z), jitter, settings.w != 0.0f));
 }
 
 [shader("compute")]

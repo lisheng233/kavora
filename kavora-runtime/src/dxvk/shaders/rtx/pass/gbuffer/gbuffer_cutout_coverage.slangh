@@ -5,34 +5,37 @@
 #include "rtx/utility/packing.slangh"
 import "rtx/utility/atlas_coordinates.slang";
 import "rtx/utility/color_transfer.slang";
-#include "rtx/concept/surface_material/opaque_surface_material_blending.slangh"
+#include "rtx/concept/surface_material/opaque_surface_material_interaction.slangh"
 import "rtx/concept/surface_material/surface_material_types.slang";
 import "rtx/pass/gbuffer/gbuffer_cutout_coverage_domain.slang";
 
 [ForceInline]
-float opticalCutoutPoint(uint textureIndex, uint samplerIndex, Surface surface, float vertexAlpha, float2 uv)
+OpaqueCutoutSample opticalCutoutPoint(uint textureIndex, uint samplerIndex, Surface surface, float vertexAlpha, float2 uv)
 {
-  const float alpha = textures[nonuniformEXT(textureIndex)].SampleLevel(samplers[nonuniformEXT(samplerIndex)], uv, 0.0f).a;
-  return float(surfaceAlphaTest(surface, surfaceTextureAlpha(surface, alpha, vertexAlpha)) > 0.0f);
+  const float4 rgba = textures[nonuniformEXT(textureIndex)].SampleLevel(samplers[nonuniformEXT(samplerIndex)], uv, 0.0f);
+  const float alpha = surfaceTextureAlpha(surface, rgba.a, vertexAlpha);
+  return { rgba.rgb, float(surfaceAlphaTest(surface, alpha) > 0.0f) };
 }
 
-// Estimates covered area on the local receiver plane, before testing the background.
-float filteredOpticalCutoutCoverage(uint textureIndex, uint samplerIndex, Surface surface, float vertexAlpha,
+// Estimates covered area and its mean albedo on the local receiver plane.
+OpaqueCutoutSample filteredOpticalCutout(uint textureIndex, uint samplerIndex, Surface surface, float vertexAlpha,
   float2 uvAtHit, float2 dx, float2 dy, float4 bounds)
 {
-  const float2 extent = 0.5f * (abs(dx) + abs(dy));
+  const bool temporalReconstruction = cb.enableDLSSRR != 0u;
+  // The mirrored RR taps stay within 3/16 of the jittered hit on each screen axis.
+  const float2 extent = (temporalReconstruction ? 3.0f / 16.0f : 0.5f) * (abs(dx) + abs(dy));
   float2 jitter;
   if (!all(isfinite(extent)) || !all(isfinite(bounds)) || !isfinite(vertexAlpha) ||
       !opticalCutoutRayJitter(cb.camera.viewToProjection, cb.camera.viewToProjectionJittered,
         cb.camera.projectionToViewJittered, cb.camera.resolution, jitter))
   {
-    return -1.0f;
+    return kUnresolvedOpaqueCutout;
   }
 
   const float2 center = opticalCutoutPixelCenter(uvAtHit, dx, dy, jitter);
   if (!all(isfinite(center)))
   {
-    return -1.0f;
+    return kUnresolvedOpaqueCutout;
   }
 
   uint width, height;
@@ -43,29 +46,36 @@ float filteredOpticalCutoutCoverage(uint textureIndex, uint samplerIndex, Surfac
   const bool bounded = all(bounds.zw > bounds.xy);
   if (bounded && any(ceil(bounds.xy * size) >= floor(bounds.zw * size)))
   {
-    return -1.0f;
+    return kUnresolvedOpaqueCutout;
   }
   const AtlasSampleRegion atlas = atlasSampleRegionCreate(bounds, size, 0.0f, nearest);
 
-  const float2 lower = center - extent;
-  const float2 upper = center + extent;
+  const float2 footprintCenter = temporalReconstruction ? uvAtHit : center;
+  const float2 lower = footprintCenter - extent;
+  const float2 upper = footprintCenter + extent;
   if (nearest && all(floor(lower * size) == floor(upper * size)) &&
       (!bounded || (all(lower >= bounds.xy) && all(upper < bounds.zw))))
   {
-    return opticalCutoutPoint(textureIndex, samplerIndex, surface, vertexAlpha, atlas.wrap(center));
+    return opticalCutoutPoint(textureIndex, samplerIndex, surface, vertexAlpha, atlas.wrap(footprintCenter));
   }
 
-  // Each screen axis has eight strata, including when the UV footprint is nearly one-dimensional.
-  // Test the mip-zero alpha before averaging to estimate covered area.
-  float coverage = 0.0f;
+  // Sample the RR subpixel footprint or the full pixel for other reconstruction modes.
+  // Only mip-zero samples that pass alpha testing contribute to the mean color.
+  float3 albedoSum = 0.0f;
+  float covered = 0.0f;
   [unroll]
   for (uint tap = 0; tap < 8; ++tap)
   {
-    const float2 offset = opticalCutoutTapOffset(tap, jitter);
+    const float2 offset = opticalCutoutTapOffset(tap, jitter, temporalReconstruction);
     const float2 uv = atlas.wrap(center + offset.x * dx + offset.y * dy);
-    coverage += opticalCutoutPoint(textureIndex, samplerIndex, surface, vertexAlpha, uv);
+    const OpaqueCutoutSample sample = opticalCutoutPoint(textureIndex, samplerIndex, surface, vertexAlpha, uv);
+    if (sample.coverage > 0.0f)
+    {
+      albedoSum += gammaToLinear(sample.gammaAlbedo);
+      covered += 1.0f;
+    }
   }
-  return coverage * 0.125f;
+  return { linearToGamma(albedoSum / max(covered, 1.0f)), covered * 0.125f };
 }
 
 bool opticalCutoutHasBackdrop(RaytracingAccelerationStructure scene, uint mask, RayDesc behind)
@@ -79,21 +89,29 @@ bool opticalCutoutHasBackdrop(RaytracingAccelerationStructure scene, uint mask, 
 // A partial receiver can share the optical path with the environment only
 // after ruling out intervening geometry. Keep traversal scratch local here.
 [noinline]
-float opticalCutoutWithBackground(uint textureIndex, uint samplerIndex, Surface surface, SurfaceInteraction point,
-  float3 direction, uint8_t mask)
+OpaqueCutoutSample opticalCutoutWithBackground(uint textureIndex, uint samplerIndex, Surface surface,
+  SurfaceInteraction point, float3 direction, uint8_t mask)
 {
-  const float coverage = filteredOpticalCutoutCoverage(textureIndex, samplerIndex, surface, point.vertexColor.a,
+  const OpaqueCutoutSample cutout = filteredOpticalCutout(textureIndex, samplerIndex, surface, point.vertexColor.a,
     point.textureCoordinates, point.textureGradientX, point.textureGradientY, point.textureCoordinateBounds);
-  if (coverage <= 0.0f || coverage >= 1.0f) return coverage;
+  if (cutout.coverage <= 0.0f || cutout.coverage >= 1.0f)
+  {
+    return cutout;
+  }
 
   RayDesc behind;
   behind.Origin = rayOffsetSurfaceOriginHelper(point, true);
   behind.Direction = direction;
   behind.TMin = 0.0f;
   behind.TMax = floatMax;
-  if (opticalCutoutHasBackdrop(topLevelAS, mask, behind)) return -1.0f;
+  if (opticalCutoutHasBackdrop(topLevelAS, mask, behind))
+  {
+    return kUnresolvedOpaqueCutout;
+  }
   if (cb.enableSeparateUnorderedApproximations && cb.unorderedTlasInstanceCount &&
       opticalCutoutHasBackdrop(unorderedTLAS, convertPrimaryRayMaskToUnordered(mask, OBJECT_MASK_ALL_UNORDERED), behind))
-    return -1.0f;
-  return coverage;
+  {
+    return kUnresolvedOpaqueCutout;
+  }
+  return cutout;
 }

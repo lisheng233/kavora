@@ -278,6 +278,14 @@ struct OpaqueMaterialSample
   uint8_t flags;
 };
 
+struct OpaqueCutoutSample
+{
+  vec3 gammaAlbedo;
+  float coverage;
+};
+
+static const OpaqueCutoutSample kUnresolvedOpaqueCutout = { vec3(0.0f), -1.0f };
+
 float opaqueSurfaceMaterialResolvedOpacity(OpaqueSurfaceMaterial material, Surface surface, OpaqueMaterialSample sample)
 {
   // The iris override replaces opacity independently of its sampled color.
@@ -293,7 +301,8 @@ OpaqueMaterialSample opaqueSurfaceMaterialPrepare<let EnablePom : bool>(
   Surface surface,
   inout SurfaceInteraction surfaceInteraction,
   MinimalRayInteraction minimalRayInteraction,
-  bool evaluatePomSilhouette = false)
+  bool evaluatePomSilhouette = false,
+  OpaqueCutoutSample cutout = kUnresolvedOpaqueCutout)
 {
   OpaqueMaterialSample sample;
   // Note: need initialize the flags explicitely to get rid of garbage data.
@@ -354,7 +363,21 @@ OpaqueMaterialSample opaqueSurfaceMaterialPrepare<let EnablePom : bool>(
 #endif
 
   vec4 albedoOpacitySample;
-  const bool albedoOpacityLoaded = surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.albedoOpacityTextureIndex, opaqueSurfaceMaterial.samplerIndex, surfaceInteraction, albedoOpacitySample, materialLodBias);
+  bool albedoOpacityLoaded;
+#ifdef PSR_QUEUE_INITIAL
+  const bool resolvedCutout = cutout.coverage >= 0.0f;
+  // Keep the ordinary raw color available to debug views when there is no covered sample.
+  if (resolvedCutout && (cutout.coverage > 0.0f || shaderDebugView(cb.debugView) == DEBUG_VIEW_DISABLED))
+  {
+    albedoOpacitySample = vec4(cutout.gammaAlbedo, 0.0f);
+    albedoOpacityLoaded = true;
+  }
+  else
+#endif
+  {
+    albedoOpacityLoaded = surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.albedoOpacityTextureIndex,
+      opaqueSurfaceMaterial.samplerIndex, surfaceInteraction, albedoOpacitySample, materialLodBias);
+  }
 
   // Load Albedo/Opacity
 
@@ -454,11 +477,21 @@ OpaqueMaterialSample opaqueSurfaceMaterialPrepare<let EnablePom : bool>(
     // Adjust opacity via texture operations.
     // Fixed function texture stage state for alpha channel
 
-    opacity = surfaceTextureAlpha(surface, opacity, surfaceInteraction.vertexColor.a);
-    
-    // Ensure we perform these opacity calculations after the texture operations have been applied to abledo and alpha.
-    calcOpaqueSurfaceMaterialOpacity(
-      albedo, opacity, surface, opacity, emissiveBlendOverrideInfluence);
+#ifdef PSR_QUEUE_INITIAL
+    if (resolvedCutout)
+    {
+      // The tap tests resolve binary opacity. Coverage is applied by the optical path.
+      opacity = float(cutout.coverage > 0.0f);
+    }
+    else
+#endif
+    {
+      opacity = surfaceTextureAlpha(surface, opacity, surfaceInteraction.vertexColor.a);
+
+      // Ensure we perform these opacity calculations after the texture operations have been applied to albedo and alpha.
+      calcOpaqueSurfaceMaterialOpacity(
+        albedo, opacity, surface, opacity, emissiveBlendOverrideInfluence);
+    }
   }
 
   if (opaqueSurfaceMaterial.flags & OPAQUE_SURFACE_MATERIAL_FLAG_IGNORE_ALPHA_CHANNEL)

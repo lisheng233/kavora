@@ -131,8 +131,10 @@ interface IVertexMaterialContext
 {
   static const bool captureOpticalPlane;
   [mutating] void setOpticalPlane(uint plane);
-  [mutating] void resolveCutout(OpaqueSurfaceMaterial material, Surface surface, SurfaceInteraction point,
-    float3 direction, inout float opacity) {}
+#ifdef PSR_QUEUE_INITIAL
+  [mutating] OpaqueCutoutSample resolveCutout(OpaqueSurfaceMaterial material, Surface surface, SurfaceInteraction point,
+    float3 direction) { return kUnresolvedOpaqueCutout; }
+#endif
   [mutating] void prepare(RayInteraction rayInteraction, SurfaceInteraction surfaceInteraction,
     bool pomOpaqueSurfaceEncountered, bool isRaytracedRenderTarget);
 }
@@ -332,12 +334,18 @@ float resolveVertex<T: IBasePayloadState, M: IVertexMaterialContext, Footprint :
   {
     const OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial);
 
-    materialSample = opaqueSurfaceMaterialPrepare<true>(
-      opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteraction, evaluatePomSilhouette);
+#ifdef PSR_QUEUE_INITIAL
+    OpaqueCutoutSample cutout = kUnresolvedOpaqueCutout;
     if (!surface.isFullyOpaque && !resolveVertexState.decalEncountered && resolveVertexState.continueResolving && !forceFirstHit)
     {
-      materialContext.resolveCutout(opaqueSurfaceMaterial, surface, surfaceInteraction, ray.direction, materialSample.opacity);
+      cutout = materialContext.resolveCutout(opaqueSurfaceMaterial, surface, surfaceInteraction, ray.direction);
     }
+    materialSample = opaqueSurfaceMaterialPrepare<true>(
+      opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteraction, evaluatePomSilhouette, cutout);
+#else
+    materialSample = opaqueSurfaceMaterialPrepare<true>(
+      opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteraction, evaluatePomSilhouette);
+#endif
     opacity = opaqueSurfaceMaterialResolvedOpacity(opaqueSurfaceMaterial, surface, materialSample);
     if (decalMaterialBlending && resolveVertexState.decalEncountered)
     {

@@ -33,11 +33,20 @@ public float2 opticalCutoutPixelCenter(float2 hitUv, float2 dx, float2 dy, float
   return hitUv - jitter.x * dx - jitter.y * dy;
 }
 
-public float2 opticalCutoutTapOffset(uint tap, float2 jitter)
+public float2 opticalCutoutTapOffset(uint tap, float2 jitter, bool temporalReconstruction)
 {
+  if (temporalReconstruction)
+  {
+    // Each RR observation belongs to its jittered ray. Reflecting symmetric taps
+    // at the pixel edges keeps them local and preserves uniform coverage over time.
+    const float2 magnitude = (tap & 4u) != 0 ? float2(3.0f, 1.0f) : float2(1.0f, 3.0f);
+    const float2 signs = float2((tap & 1u) != 0 ? -1.0f : 1.0f, (tap & 2u) != 0 ? -1.0f : 1.0f);
+    const float2 position = jitter + signs * magnitude / 16.0f;
+    return 0.5f - abs(1.0f - abs(position + 0.5f));
+  }
+
   const float2 stratum = (tap & 4u) != 0 ? float2(3.0f, 7.0f) : float2(1.0f, 5.0f);
   const float2 rotated = (tap & 1u) != 0 ? float2(-stratum.y, stratum.x) : stratum;
   const float2 offset = rotated * ((tap & 2u) != 0 ? -0.0625f : 0.0625f);
-  // Rotate the strata within the same pixel so the phase average integrates one box.
   return frac(offset + jitter + 0.5f) - 0.5f;
 }

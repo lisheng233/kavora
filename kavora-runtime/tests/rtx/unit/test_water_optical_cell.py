@@ -79,7 +79,7 @@ def check_cutout_domain(device, shader):
     center = np.array([.2, -.3])
     dx, dy = np.array([[.83, .31], [.52, 1.17]])
 
-    def cases(camera, phases, taps, size=resolution):
+    def cases(camera, phases, taps, size=resolution, temporal=False):
         count = len(phases)
         data = np.zeros((count, 15, 4), dtype=np.float32)
         data[:, :4] = camera
@@ -90,6 +90,7 @@ def check_cutout_domain(device, shader):
         data[:, 8:12] = np.linalg.inv(jittered)
         data[:, 12, :2] = size
         data[:, 12, 2] = taps
+        data[:, 12, 3] = temporal
         data[:, 13, :2] = center + phases[:, :1] * dx + phases[:, 1:] * dy
         data[:, 13, 2:] = dx
         data[:, 14, :2] = dy
@@ -134,12 +135,19 @@ def check_cutout_domain(device, shader):
 
     # Runtime's default 64 phases, expressed as ray offsets.
     halton = .5 - np.array([[radical_inverse(i, 2), radical_inverse(i, 3)] for i in range(1, 65)])
-    for phases, tolerance in ((phase_grid, .009), (halton, .015)):
+    for phases, temporal, tolerance in ((phase_grid, False, .009), (phase_grid, True, .009),
+                                        (halton, False, .015), (halton, True, .015)):
         taps = np.tile(np.arange(8), len(phases))
+        ray_offsets = np.repeat(phases, 8, axis=0)
         result = dispatch_raw(device, shader, "cutoutDomain",
-                              cases(projection, np.repeat(phases, 8, axis=0), taps))
+                              cases(projection, ray_offsets, taps, temporal=temporal))
         offsets = result[:, 1, 2:]
         assert ((offsets >= -.5) & (offsets <= .5)).all()
+        if temporal:
+            assert np.abs(offsets - ray_offsets).max() < 3/16 + 4e-5
+            interior = np.abs(phases).max(axis=1) <= .5 - 3/16
+            np.testing.assert_allclose(offsets.reshape(-1, 8, 2)[interior].mean(axis=1),
+                                       phases[interior], atol=4e-5, rtol=0)
         np.testing.assert_allclose(result[:, 1, :2], np.tile(center, (len(taps), 1)), atol=5e-5, rtol=0)
         uv = result[:, 1, :2] + offsets[:, :1] * dx + offsets[:, 1:] * dy
         for plane, edge, expected in (([1., 0.], .35, .15), ([0., 1.], .35, .15), ([1., 1.], .4, .18)):

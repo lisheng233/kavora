@@ -159,8 +159,8 @@ struct PsrMaterialContext : IVertexMaterialContext
   [mutating] void prepare(RayInteraction interaction, SurfaceInteraction point, bool pom, bool renderTarget) {}
 
 #ifdef PSR_QUEUE_INITIAL
-  [mutating] override void resolveCutout(OpaqueSurfaceMaterial material, Surface surface, SurfaceInteraction point,
-    float3 direction, inout float opacity)
+  [mutating] override OpaqueCutoutSample resolveCutout(OpaqueSurfaceMaterial material, Surface surface,
+    SurfaceInteraction point, float3 direction)
   {
     if (!rayMask || !point.hasProjectedTextureFootprint || !surface.isStatic ||
         !surface.isBlendingDisabled || surface.isDecal || surface.isEye || surface.isParticle ||
@@ -172,15 +172,15 @@ struct PsrMaterialContext : IVertexMaterialContext
           OPAQUE_SURFACE_MATERIAL_FLAG_IGNORE_ALPHA_CHANNEL | OPAQUE_SURFACE_MATERIAL_FLAG_IS_RAYTRACED_RENDER_TARGET |
           OPAQUE_SURFACE_MATERIAL_FLAG_IS_HAIR_CARD)))
     {
-      return;
+      return kUnresolvedOpaqueCutout;
     }
-    const float fraction = opticalCutoutWithBackground(material.albedoOpacityTextureIndex, material.samplerIndex,
+    const OpaqueCutoutSample cutout = opticalCutoutWithBackground(material.albedoOpacityTextureIndex, material.samplerIndex,
       surface, point, direction, rayMask);
-    if (fraction >= 0.0f)
+    if (cutout.coverage > 0.0f)
     {
-      opacity = fraction > 0.0f ? 1.0f : 0.0f;
-      if (opacity > 0.0f) coverage = fraction;
+      coverage = cutout.coverage;
     }
+    return cutout;
   }
 #endif
 };
