@@ -187,7 +187,7 @@
   "kavora.effect.fog.range": "消光距离",
   "kavora.effect.fog.range.tip": "达到设定透射率的距离，单位为方块。",
   "kavora.effect.fog.anisotropy": "散射方向",
-  "kavora.effect.fog.anisotropy.tip": "负值偏向后向散射，零为均匀散射，正值偏向前向光束。",
+  "kavora.effect.fog.anisotropy.tip": "正值让迎着光源观察时的光束更亮，负值偏向背光源观察，零为各向均匀。此设置只改变散射方向，雾的浓度和总散射能量保持不变。",
   "kavora.effect.fog.noise": "雾密度变化",
   "kavora.effect.fog.noise.tip": "为体积雾加入世界空间中的密度变化。",
   "kavora.effect.fog.noiseSpeed": "雾变化速度",
