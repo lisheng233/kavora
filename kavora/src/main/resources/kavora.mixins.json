@@ -51,6 +51,7 @@
         "GrassColorsMixin",
         "HeldItemRendererMixin",
         "ItemLayerRenderStateMixin",
+        "ItemModelGeneratorLayerMixin",
         "ItemModelResolverMixin",
         "ItemRendererMixin",
         "ItemStackRenderStateAccessor",

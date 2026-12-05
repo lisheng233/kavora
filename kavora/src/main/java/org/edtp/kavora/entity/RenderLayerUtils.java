@@ -39,8 +39,10 @@ final class RenderLayerUtils {
         CUTOUT,
         ARMOR_TRIM,
         TRANSLUCENT,
-        /** Low-alpha item glow, alpha tested to avoid stochastic blending noise. */
-        TRANSLUCENT_ITEM_CUTOUT,
+        /** Generated item card: terrain POM must not displace the card. */
+        ITEM_OPAQUE(OPAQUE, null, true),
+        ITEM_CUTOUT(CUTOUT, null, true),
+        ITEM_TRANSLUCENT(TRANSLUCENT, null, true),
         EMISSIVE,
         /** Full-bright alpha-tested coverage, retaining the opaque core of a beam. */
         EMISSIVE_CUTOUT,
@@ -50,6 +52,8 @@ final class RenderLayerUtils {
         END_PORTAL,
         END_GATEWAY,
         ITEM_GLINT_CUTOUT(CUTOUT, GlintMode.ITEM),
+        /** Generated item card's glint pass: no terrain POM. */
+        ITEM_GLINT_CUTOUT_CARD(CUTOUT, GlintMode.ITEM, true),
         ITEM_GLINT_TRANSLUCENT(TRANSLUCENT, GlintMode.ITEM),
         ENTITY_GLINT_CUTOUT(CUTOUT, GlintMode.ENTITY),
         ENTITY_GLINT_OPAQUE(OPAQUE, GlintMode.ENTITY),
@@ -59,16 +63,34 @@ final class RenderLayerUtils {
 
         private final SurfaceMode base;
         private final GlintMode glint;
+        private final boolean itemCard;
 
-        SurfaceMode() { this.base = this; this.glint = null; }
+        SurfaceMode() { this.base = this; this.glint = null; this.itemCard = false; }
 
         SurfaceMode(SurfaceMode base, GlintMode glint) {
+            this(base, glint, false);
+        }
+
+        SurfaceMode(SurfaceMode base, GlintMode glint, boolean itemCard) {
             this.base = base;
             this.glint = glint;
+            this.itemCard = itemCard;
         }
 
         SurfaceMode base() { return base; }
         GlintMode glint() { return glint; }
+        boolean itemCard() { return itemCard; }
+
+        /** Marks a mode as belonging to a generated item card. */
+        SurfaceMode asItemCard() {
+            return switch (this) {
+                case OPAQUE -> ITEM_OPAQUE;
+                case CUTOUT -> ITEM_CUTOUT;
+                case TRANSLUCENT -> ITEM_TRANSLUCENT;
+                case ITEM_GLINT_CUTOUT -> ITEM_GLINT_CUTOUT_CARD;
+                default -> this;
+            };
+        }
 
         SurfaceMode withGlint(GlintMode mode) {
             if (mode == null || glint == mode) return this;
@@ -85,7 +107,6 @@ final class RenderLayerUtils {
                     case ARMOR -> this;
                 };
                 case ARMOR_TRIM -> mode == GlintMode.ARMOR ? ARMOR_GLINT_TRIM : this;
-                case TRANSLUCENT_ITEM_CUTOUT -> this;
                 default -> this;
             };
         }

@@ -136,9 +136,9 @@ public class KavoraCapturingConsumer implements VertexConsumer {
     // The BakedQuad currently streaming through quad(), so its bake-time digest
     // can be cached on the quad itself instead of recomputed every frame.
     private final SingletonCuboidIterator singletonCuboidIterator = new SingletonCuboidIterator();
-    // Item model layer of the quad being streamed; see partItemLayer.
-    private int currentItemLayer;
-    private boolean currentItemQuad;
+    // Item model layer of the quad being streamed; see partGeneratedItemLayer.
+    private int currentGeneratedItemLayer;
+    private boolean currentGeneratedItem;
     private int pendingBakedQuadStart = NO_VERTICES;
     private BakedQuadStaticGeometryCache pendingBakedQuadCache;
     private int[] pendingBakedQuadVertexData;
@@ -172,15 +172,15 @@ public class KavoraCapturingConsumer implements VertexConsumer {
      */
     private final int[] partBlockItemLayer = new int[MAX_PARTS];
     /**
-     * The item model layer each part came from. Layers of one generated item
-     * share a RenderType, so without this the base and a coplanar overlay land
-     * in one mesh at one depth; the submitter adds it to the shell layer so the
-     * overlay stands off the base even when Remix resolves the tie by primitive
-     * index rather than by depth.
+     * The ItemModelGenerator layer each generated item part came from. Layers
+     * of one generated item share a RenderType, so without this the base and a
+     * coplanar overlay land in one mesh at one depth; the submitter adds it to
+     * the shell layer so the overlay stands off the base even when Remix
+     * resolves the tie by primitive index rather than by depth.
      */
-    private final int[] partItemLayer = new int[MAX_PARTS];
-    /** Whether the part came from a baked item quad; see partItemLayer. */
-    private final boolean[] partIsItem = new boolean[MAX_PARTS];
+    private final int[] partGeneratedItemLayer = new int[MAX_PARTS];
+    /** Whether the part came from a quad ItemModelGenerator tagged; see partGeneratedItemLayer. */
+    private final boolean[] partGeneratedItem = new boolean[MAX_PARTS];
     /**
      * The first vertex of a full item-card face in each part, or {@link #NO_VERTICES}.
      * A full face survives only when its sprite is too busy to rebuild, see
@@ -729,12 +729,14 @@ public class KavoraCapturingConsumer implements VertexConsumer {
     public void putBulkData(PoseStack.Pose matrixEntry, BakedQuad quad, float[] brightnesses,
                      float red, float green, float blue, float alpha, int[] lights, int overlay,
                      boolean colorize) {
-        // ItemModelGenerator numbers its texture layers through the tint index.
-        // Only the item feature renderer supplies a QuadInstance, so other baked
-        // quads keep layer zero.
-        currentItemQuad = currentQuadInstance != null;
-        currentItemLayer = currentItemQuad
-                ? Math.max(0, quad.materialInfo().tintIndex()) : 0;
+        // Only ItemModelGenerator tags its quads. A QuadInstance or tint index
+        // would also match moving blocks and ordinary dyed models, so neither is
+        // evidence of a generated texture layer.
+        BakedQuadItemModelLayer layerTag = (Object) quad instanceof BakedQuadItemModelLayer tag
+                ? tag : null;
+        currentGeneratedItem = layerTag != null
+                && layerTag.kavora$itemModelLayer() != BakedQuadItemModelLayer.NO_ITEM_MODEL_LAYER;
+        currentGeneratedItemLayer = currentGeneratedItem ? layerTag.kavora$itemModelLayer() : 0;
         try {
             // The pose is fixed for the whole quad, so resolve the pivot once here
             // rather than per vertex below.
@@ -803,8 +805,8 @@ public class KavoraCapturingConsumer implements VertexConsumer {
                 pendingBakedQuadVertexData = null;
             }
         } finally {
-            currentItemLayer = 0;
-            currentItemQuad = false;
+            currentGeneratedItemLayer = 0;
+            currentGeneratedItem = false;
         }
     }
 
@@ -1061,8 +1063,8 @@ public class KavoraCapturingConsumer implements VertexConsumer {
             return;
         }
 
-        if (partOpen && partBone[parts] == bone && partItemLayer[parts] == currentItemLayer
-                && partIsItem[parts] == currentItemQuad
+        if (partOpen && partBone[parts] == bone && partGeneratedItemLayer[parts] == currentGeneratedItemLayer
+                && partGeneratedItem[parts] == currentGeneratedItem
                 && partStart[parts] + partVertexCount[parts] == start) {
             partVertexCount[parts] += 4;
         } else {
@@ -1074,8 +1076,8 @@ public class KavoraCapturingConsumer implements VertexConsumer {
             partSides[parts] = null;
             partSprite[parts] = null;
             partBlockItemLayer[parts] = EntityRenderContext.get().getBlockItemLayer();
-            partItemLayer[parts] = currentItemLayer;
-            partIsItem[parts] = currentItemQuad;
+            partGeneratedItemLayer[parts] = currentGeneratedItemLayer;
+            partGeneratedItem[parts] = currentGeneratedItem;
             partCardFace[parts] = NO_VERTICES;
             lane0 = FNV_OFFSET; lane1 = FNV_OFFSET; lane2 = FNV_OFFSET; lane3 = FNV_OFFSET;
             partOpen = true;
@@ -1111,8 +1113,8 @@ public class KavoraCapturingConsumer implements VertexConsumer {
         // Streamed strip vertices never come from a baked item quad, so the
         // constants are exact.
         partBlockItemLayer[parts] = EntityRenderContext.NO_BLOCK_ITEM;
-        partItemLayer[parts] = 0;
-        partIsItem[parts] = false;
+        partGeneratedItemLayer[parts] = 0;
+        partGeneratedItem[parts] = false;
         partCardFace[parts] = NO_VERTICES;
         lane0 = FNV_OFFSET; lane1 = FNV_OFFSET; lane2 = FNV_OFFSET; lane3 = FNV_OFFSET;
         partOpen = true;
@@ -1229,10 +1231,10 @@ public class KavoraCapturingConsumer implements VertexConsumer {
     public int getPartBlockItemLayer(int part) { return partBlockItemLayer[part]; }
 
     /** The generated item model layer of this part; zero for every other part. */
-    public int getPartItemLayer(int part) { return partItemLayer[part]; }
+    public int getPartGeneratedItemLayer(int part) { return partGeneratedItemLayer[part]; }
 
-    /** Whether this part came from a baked item quad rather than entity geometry. */
-    public boolean isItemPart(int part) { return partIsItem[part]; }
+    /** Whether this part came from a quad baked by ItemModelGenerator. */
+    public boolean isGeneratedItemPart(int part) { return partGeneratedItem[part]; }
 
     /**
      * The first vertex of a full item-card face in the part whose vertices start at
@@ -1279,8 +1281,8 @@ public class KavoraCapturingConsumer implements VertexConsumer {
         // no context to sample, agrees with the live one. Translucent and glass
         // blocks are baked-quad models, so the constants are exact.
         partBlockItemLayer[parts] = EntityRenderContext.NO_BLOCK_ITEM;
-        partItemLayer[parts] = 0;
-        partIsItem[parts] = false;
+        partGeneratedItemLayer[parts] = 0;
+        partGeneratedItem[parts] = false;
         partCardFace[parts] = NO_VERTICES;
         parts++;
     }
@@ -1306,8 +1308,8 @@ public class KavoraCapturingConsumer implements VertexConsumer {
         partTint[parts] = color;
         partHash[parts] = 0L;
         partBlockItemLayer[parts] = EntityRenderContext.NO_BLOCK_ITEM;
-        partItemLayer[parts] = 0;
-        partIsItem[parts] = false;
+        partGeneratedItemLayer[parts] = 0;
+        partGeneratedItem[parts] = false;
         partCardFace[parts] = NO_VERTICES;
         parts++;
     }

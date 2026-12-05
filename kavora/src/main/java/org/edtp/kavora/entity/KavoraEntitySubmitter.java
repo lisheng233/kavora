@@ -929,11 +929,13 @@ public class KavoraEntitySubmitter {
                 canvasPatternCount = 0;
             }
             if (canvasReader.isBacking(role, sides, bone)) continue;
+            boolean generatedItemPart = consumer.isGeneratedItemPart(part);
             submitRigidPart(result, consumer, part, texId,
-                    atlasSurfaceMode(texId, surfaceMode, consumer.getPartBlockItemLayer(part)),
+                    atlasSurfaceMode(texId, surfaceMode, consumer.getPartBlockItemLayer(part),
+                            generatedItemPart),
                     layer.topology(), layer.transientGeometry(), layerIndex,
-                    shellLayerFor(consumer.isItemPart(part)
-                                    ? layerIndex * ITEM_LAYER_STRIDE + consumer.getPartItemLayer(part)
+                    shellLayerFor(generatedItemPart
+                                    ? layerIndex * ITEM_LAYER_STRIDE + consumer.getPartGeneratedItemLayer(part)
                                     : layerIndex,
                             canvasReader.depth(), role), role,
                     worldTransform, baseCategoryFlags | textureCategoryFlags
@@ -951,41 +953,51 @@ public class KavoraEntitySubmitter {
      * <p>Minecraft draws ordinary opaque items through its translucent item
      * layer, so on the atlas a captured TRANSLUCENT means "an item" far more
      * often than it means "a translucent block". Taking it at face value would
-     * make apples out of glass. Only geometry the capture path saw come from a
-     * translucent block keeps it, and everything else falls back to the cutout
-     * treatment the atlas has always used. Every part narrows through here, so
-     * the material cache holds one interpretation of an atlas mode.
+     * make apples out of glass. A generated item card may keep the captured
+     * transparency and alpha blend its overlay; other geometry, including
+     * moving blocks that also render through a QuadInstance, falls back to the
+     * cutout treatment the atlas has always used. Every part narrows through
+     * here, so the material cache holds one interpretation of an atlas mode.
+     *
+     * <p>Generated cards also take item-specific modes: they omit terrain
+     * parallax displacement, which would sink a thin card's base behind its
+     * overlay, while their atlas roughness, metallic, normal and glint stay in
+     * place. Ordinary models keep their tint index and POM.
      *
      * <p>Glass block items use the same optical material as the placed blocks,
      * regardless of the item render layer.
      *
      * @param blockItemLayer the terrain layer of the block item the geometry came
      *                       from, or {@link EntityRenderContext#NO_BLOCK_ITEM}
+     * @param generatedItem  whether the part came from a quad ItemModelGenerator
+     *                       baked, so its layers are item-card layers
      */
     static RenderLayerUtils.SurfaceMode atlasSurfaceMode(Identifier texId,
                                                          RenderLayerUtils.SurfaceMode surfaceMode,
-                                                         int blockItemLayer) {
-        if (!BlockTextureManager.BLOCK_ATLAS_ID.equals(texId)) {
-            return surfaceMode;
+                                                         int blockItemLayer,
+                                                         boolean generatedItem) {
+        RenderLayerUtils.SurfaceMode mode = surfaceMode;
+        if (BlockTextureManager.BLOCK_ATLAS_ID.equals(texId)) {
+            if (blockItemLayer == BlockTextureManager.L_GLASS) {
+                mode = RenderLayerUtils.SurfaceMode.GLASS;
+            } else if (blockItemLayer == BlockTextureManager.L_STAINED_GLASS_BLOCK) {
+                mode = RenderLayerUtils.SurfaceMode.STAINED_GLASS_BLOCK;
+            } else if (mode.base() == RenderLayerUtils.SurfaceMode.TRANSLUCENT
+                    && blockItemLayer != BlockTextureManager.L_TRANS
+                    && !generatedItem) {
+                // Minecraft draws opaque items through its translucent item
+                // layer. Only a generated card keeps the captured mode here;
+                // everything else is an ordinary item card or non-item geometry,
+                // including moving blocks, and takes the atlas cutout treatment.
+                mode = RenderLayerUtils.SurfaceMode.CUTOUT.withGlint(mode.glint());
+            }
         }
-        if (blockItemLayer == BlockTextureManager.L_GLASS) {
-            return RenderLayerUtils.SurfaceMode.GLASS;
+        if (!generatedItem) return mode;
+        if (mode.base() == RenderLayerUtils.SurfaceMode.TRANSLUCENT
+                && mode.glint() != null) {
+            mode = RenderLayerUtils.SurfaceMode.CUTOUT.withGlint(mode.glint());
         }
-        if (blockItemLayer == BlockTextureManager.L_STAINED_GLASS_BLOCK) {
-            return RenderLayerUtils.SurfaceMode.STAINED_GLASS_BLOCK;
-        }
-        if (surfaceMode.base() != RenderLayerUtils.SurfaceMode.TRANSLUCENT) return surfaceMode;
-        if (blockItemLayer == BlockTextureManager.L_TRANS) return surfaceMode.base();
-        if (blockItemLayer == BlockTextureManager.L_TRANS_ITEM_CUTOUT) {
-            return RenderLayerUtils.SurfaceMode.TRANSLUCENT_ITEM_CUTOUT.withGlint(surfaceMode.glint());
-        }
-        if (blockItemLayer == EntityRenderContext.NO_BLOCK_ITEM && surfaceMode.glint() == null) {
-            // A regular item can reference textures/block/ and carry a genuinely
-            // semi-transparent glow there. Keep it, but alpha test it so Remix
-            // does not resolve the low-alpha sheet stochastically.
-            return RenderLayerUtils.SurfaceMode.TRANSLUCENT_ITEM_CUTOUT;
-        }
-        return RenderLayerUtils.SurfaceMode.CUTOUT.withGlint(surfaceMode.glint());
+        return mode.asItemCard();
     }
 
     /**
@@ -996,9 +1008,10 @@ public class KavoraEntitySubmitter {
     static int atlasLayerType(RenderLayerUtils.SurfaceMode surfaceMode) {
         return switch (surfaceMode) {
             case TRANSLUCENT -> BlockTextureManager.L_TRANS;
-            case TRANSLUCENT_ITEM_CUTOUT -> BlockTextureManager.L_TRANS_ITEM_CUTOUT;
+            case ITEM_TRANSLUCENT -> BlockTextureManager.L_ITEM_BLEND;
             case GLASS -> BlockTextureManager.L_GLASS;
             case STAINED_GLASS_BLOCK -> BlockTextureManager.L_STAINED_GLASS_BLOCK;
+            case ITEM_OPAQUE -> BlockTextureManager.L_SOLID;
             default -> BlockTextureManager.L_CUTOUT;
         };
     }
@@ -1649,7 +1662,11 @@ public class KavoraEntitySubmitter {
                                      PatternCanvasRole role) {
         if (PARTICLE_ATLAS_ID.equals(textureId)) return PARTICLE_BLEND;
         if (BlockTextureManager.BLOCK_ATLAS_ID.equals(textureId)) {
-            return BlockTextureManager.isTranslucentLayer(atlasLayerType(surfaceMode))
+            int layer = atlasLayerType(surfaceMode);
+            if (layer == BlockTextureManager.L_ITEM_BLEND) {
+                return BlockTextureManager.ATLAS_ITEM_BLEND;
+            }
+            return BlockTextureManager.isTranslucentLayer(layer)
                     ? BlockTextureManager.ATLAS_TRANSLUCENT_BLEND
                     : BlockTextureManager.ATLAS_CUTOUT_BLEND;
         }
@@ -2223,9 +2240,13 @@ public class KavoraEntitySubmitter {
             // narrowed it per part.
             RenderLayerUtils.SurfaceMode mode = materialKey.surfaceMode();
             var glintMode = mode.glint();
+            int layer = atlasLayerType(mode);
             KavoraMaterial material = glintMode == null
-                    ? btm.getAtlasItemMaterial(atlasLayerType(mode.base()))
-                    : btm.createGlintItemMaterial(glintTexture(glintMode), glintMode);
+                    ? mode.itemCard()
+                            ? btm.getAtlasItemMaterial(layer)
+                            : btm.getAtlasMaterial(layer)
+                    : btm.createGlintItemMaterial(glintTexture(glintMode), glintMode,
+                            mode.itemCard());
             cacheMaterial(materialKey, material);
             return;
         }
@@ -2479,6 +2500,7 @@ public class KavoraEntitySubmitter {
             ResourceManager rm = client.getResourceManager();
             Map<Identifier, TextureAtlasSprite> sprites = ((SpriteAtlasAccessor) atlas).getSprites();
             Set<Identifier> animatedSprites = new HashSet<>();
+            Map<String, BlockTextureManager.AnimatedSpriteLabPBR> animatedPBR = new HashMap<>();
             for (TextureAtlasSprite sprite : sprites.values()) {
                 if (sprite.contents().isAnimated()) animatedSprites.add(sprite.contents().name());
             }
@@ -2494,6 +2516,14 @@ public class KavoraEntitySubmitter {
                 NativeImage sImg = loadVariant(rm, spriteId, "_s");
                 NativeImage sssImg = loadVariant(rm, spriteId, "_sss");
                 try {
+                    if (sprite.contents().isAnimated()) {
+                        BlockTextureManager.AnimatedSpriteLabPBR pbr =
+                                BlockTextureManager.buildAnimatedSpriteLabPBR(
+                                        nImg, sImg, spriteW, spriteH);
+                        if (pbr != null) {
+                            animatedPBR.put(sprite.contents().name().toString(), pbr);
+                        }
+                    }
                     if (nImg != null) {
                         LabPBRConverter.blitNormal(normalData, w, nImg, x, y, spriteW, spriteH);
                         LabPBRConverter.blitHeight(heightData, w, nImg, x, y, spriteW, spriteH);
@@ -2538,10 +2568,6 @@ public class KavoraEntitySubmitter {
                 failedTextures.add(textureId);
                 return null;
             }
-            if (animated) {
-                AtlasAnimationForwarder.registerGenericAtlas(textureId, animatedSprites,
-                        textures.albedo::getHandle);
-            }
             if (hasNormal) {
                 textures.normal = uploadAtlasChannel(textures, textureId, "normal", normalData, w, h,
                         AtlasBlockCompression.Encoding.NORMAL);
@@ -2562,6 +2588,13 @@ public class KavoraEntitySubmitter {
                         AtlasBlockCompression.Encoding.SSS_ALBEDO);
             }
             textures.hasPBR = hasNormal || hasSpecular || hasSss;
+            if (animated) {
+                AtlasAnimationForwarder.registerGenericAtlas(textureId, animatedSprites, animatedPBR,
+                        textures.albedo::getHandle,
+                        () -> textures.emissive == null ? 0L : textures.emissive.getHandle(),
+                        () -> textures.roughnessMetallic == null
+                                ? 0L : textures.roughnessMetallic.getHandle());
+            }
             LOGGER.info("Created entity atlas textures for {} ({}x{}, {} sprites, LabPBR={})",
                     textureId, w, h, sprites.size(), textures.hasPBR);
             return textures;
@@ -2764,7 +2797,6 @@ public class KavoraEntitySubmitter {
                     .alphaReferenceValue(cutoutAlphaReferenceValue(key.textureId()));
             case TRANSLUCENT -> opaque.blendEnabled(true)
                     .blendType(MaterialInfoOpaqueEXT.BLEND_TYPE_ALPHA);
-            case TRANSLUCENT_ITEM_CUTOUT -> opaque.alphaTestType(4).alphaReferenceValue(16);
             case EMISSIVE -> opaque.blendEnabled(true)
                     .blendType(MaterialInfoOpaqueEXT.BLEND_TYPE_ALPHA_EMISSIVE);
         }
@@ -2780,7 +2812,9 @@ public class KavoraEntitySubmitter {
             opaque.useDrawCallAlphaState(true);
         }
         if (textures.roughnessMetallic != null) opaque.roughnessTexture(textures.roughnessMetallic.getHandle());
-        if (textures.height != null) {
+        // A generated item card is too thin for terrain parallax displacement;
+        // its base would sink behind the overlay it is supposed to sit under.
+        if (textures.height != null && !key.surfaceMode().itemCard()) {
             opaque.heightTexture(textures.height.getHandle()).displaceIn(POM_DISPLACE_IN);
         }
         boolean hasSubsurface = shouldAttachSubsurface(
@@ -2828,8 +2862,7 @@ public class KavoraEntitySubmitter {
     static boolean shouldAttachSubsurface(boolean hasSssMask,
                                           RenderLayerUtils.SurfaceMode surfaceMode) {
         return hasSssMask
-                && surfaceMode != RenderLayerUtils.SurfaceMode.TRANSLUCENT
-                && surfaceMode != RenderLayerUtils.SurfaceMode.TRANSLUCENT_ITEM_CUTOUT
+                && surfaceMode.base() != RenderLayerUtils.SurfaceMode.TRANSLUCENT
                 && !surfaceMode.isEmissive();
     }
 

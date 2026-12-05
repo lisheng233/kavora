@@ -63,6 +63,9 @@ public class BlockTextureManager {
     /** Blend state for draw calls using the atlas translucent material, as terrain pairs its translucent pages. */
     public static final InstanceInfoBlendEXT ATLAS_TRANSLUCENT_BLEND =
             InstanceInfoBlendEXT.textureTimesVertexColor();
+    /** Alpha-blended atlas draw call for generated item cards; keeps authored low-alpha coverage. */
+    public static final InstanceInfoBlendEXT ATLAS_ITEM_BLEND =
+            InstanceInfoBlendEXT.textureTimesVertexColorAlphaBlend(1);
     private static final float POM_DISPLACE_IN = 0.25f;
     private static final float COMMON_GLASS_IOR = 1.52f;
     private static final float GLASS_TRANSMITTANCE = 0.97f;
@@ -83,7 +86,7 @@ public class BlockTextureManager {
     public static final float MAX_TERRAIN_EMISSION_MULTIPLIER = 50.0f;
     private static final float BASE_TERRAIN_EMISSION_INTENSITY = 100.0f;
     public static final int L_SOLID = 0, L_CUTOUT = 1, L_CUTOUT_MIPPED = 2, L_TRANS = 3,
-            L_GLASS = 4, L_STAINED_GLASS_BLOCK = 5, L_TRANS_ITEM_CUTOUT = 6, LAYER_COUNT = 7,
+            L_GLASS = 4, L_STAINED_GLASS_BLOCK = 5, L_ITEM_BLEND = 6, LAYER_COUNT = 7,
             L_GLASS_MEDIUM_BOUNDARY = LAYER_COUNT;
 
     private static BlockTextureManager INSTANCE;
@@ -412,6 +415,30 @@ public class BlockTextureManager {
     // ====================================================================
 
     /**
+     * Builds the frame tables for one animated sprite. Returns null when the
+     * sprite has no {@code _n} or {@code _s} sidecar, in which case animation
+     * updates only need to copy albedo.
+     */
+    public static AnimatedSpriteLabPBR buildAnimatedSpriteLabPBR(
+            NativeImage normal, NativeImage specular, int frameWidth, int frameHeight) {
+        if (normal == null && specular == null) return null;
+        byte[] aoTable = (normal != null) ? LabPBRConverter.buildAOTable(normal) : null;
+        int aoW = (normal != null) ? normal.getWidth() : 0;
+        int aoH = (normal != null) ? normal.getHeight() : 0;
+        byte[] sAlphaTable = (specular != null) ? LabPBRConverter.buildSAlphaTable(specular) : null;
+        byte[] sRoughnessTable = (specular != null) ? LabPBRConverter.buildSRoughnessTable(specular) : null;
+        byte[] sMetallicTable = (specular != null) ? LabPBRConverter.buildSMetallicTable(specular) : null;
+        byte[] sSssTable = (specular != null) ? LabPBRConverter.buildSSssTable(specular) : null;
+        int sW = (specular != null) ? specular.getWidth() : 0;
+        int sH = (specular != null) ? specular.getHeight() : 0;
+        boolean hasPerPixelEmissive = specular != null && LabPBRConverter.hasEmissiveData(specular);
+        boolean hasSss = specular != null && LabPBRConverter.hasSSSData(specular);
+        return new AnimatedSpriteLabPBR(aoTable, aoW, aoH,
+                sAlphaTable, sRoughnessTable, sMetallicTable, sSssTable,
+                sW, sH, hasPerPixelEmissive, hasSss, frameWidth, frameHeight);
+    }
+
+    /**
      * Builds per-animated-sprite LabPBR data tables so the atlas animation
      * forwarder can keep AO and animated _s material channels in phase with
      * each animated frame. Without this, animated albedo updates would
@@ -436,24 +463,9 @@ public class BlockTextureManager {
             NativeImage nI = labPBRVariants.loadVariant(e.getKey(), "_n");
             NativeImage sI = labPBRVariants.loadVariant(e.getKey(), "_s");
             try {
-                if (nI == null && sI == null) continue;
-                byte[] aoTable     = (nI != null) ? LabPBRConverter.buildAOTable(nI)     : null;
-                int aoW            = (nI != null) ? nI.getWidth()                        : 0;
-                int aoH            = (nI != null) ? nI.getHeight()                       : 0;
-                byte[] sAlphaTable = (sI != null)
-                        ? LabPBRConverter.buildSAlphaTable(sI)
-                        : null;
-                byte[] sRoughnessTable = (sI != null) ? LabPBRConverter.buildSRoughnessTable(sI) : null;
-                byte[] sMetallicTable = (sI != null) ? LabPBRConverter.buildSMetallicTable(sI) : null;
-                byte[] sSssTable = (sI != null) ? LabPBRConverter.buildSSssTable(sI) : null;
-                int sW             = (sI != null) ? sI.getWidth()                        : 0;
-                int sH             = (sI != null) ? sI.getHeight()                       : 0;
-                boolean hasPerPixelEmissive = sI != null && LabPBRConverter.hasEmissiveData(sI);
-                boolean hasSss = sI != null && LabPBRConverter.hasSSSData(sI);
-                result.put(e.getKey().toString(),
-                    new AnimatedSpriteLabPBR(aoTable, aoW, aoH,
-                                             sAlphaTable, sRoughnessTable, sMetallicTable, sSssTable,
-                                             sW, sH, hasPerPixelEmissive, hasSss, contents.width(), contents.height()));
+                AnimatedSpriteLabPBR data = buildAnimatedSpriteLabPBR(
+                        nI, sI, contents.width(), contents.height());
+                if (data != null) result.put(e.getKey().toString(), data);
             } finally {
                 if (nI != null) nI.close();
                 if (sI != null) sI.close();
@@ -672,8 +684,8 @@ public class BlockTextureManager {
         atlasSssAlbedoTex = sssAlbedoTex;
 
         for (int lt = 0; lt < LAYER_COUNT; lt++) {
-            if (lt == L_TRANS_ITEM_CUTOUT) {
-                atlasMaterials[lt] = createAtlasItemCutoutMaterial(emissiveTex, normalTex);
+            if (lt == L_ITEM_BLEND) {
+                atlasMaterials[lt] = createAtlasItemBlendMaterial(normalTex, roughnessMetallicTex, emissiveTex);
             } else if (isTranslucentLayer(lt)) {
                 atlasMaterials[lt] = createAtlasTranslucentMaterial(lt, emissiveTex, normalTex);
             } else {
@@ -685,7 +697,7 @@ public class BlockTextureManager {
             }
         }
         for (int lt = 0; lt < LAYER_COUNT; lt++) {
-            atlasItemMaterials[lt] = isTranslucentLayer(lt) || lt == L_TRANS_ITEM_CUTOUT
+            atlasItemMaterials[lt] = isTranslucentLayer(lt) || lt == L_ITEM_BLEND
                     ? atlasMaterials[lt]
                     : createAtlasOpaqueMaterial(lt, normalTex, null, roughnessMetallicTex,
                             emissiveTex, null, null);
@@ -775,17 +787,22 @@ public class BlockTextureManager {
     }
 
     /**
-     * Alpha-tested item glow. Item overlays fade to low alpha; a low reference
-     * keeps the authored shape without stochastic blending noise. Item materials
-     * omit terrain parallax displacement, which would push a thin card's base
-     * behind its overlay.
+     * Alpha-blended generated item glow. Item overlays fade to low alpha, and
+     * alpha blending keeps the authored coverage instead of rounding it into
+     * solid texels. The atlas roughness/metallic, normal and emission stay in
+     * place; only terrain parallax displacement is omitted, because it would
+     * push a thin card's base behind its overlay.
      */
-    private KavoraMaterial createAtlasItemCutoutMaterial(KavoraTexture emissiveTex, KavoraTexture normalTex) {
+    private KavoraMaterial createAtlasItemBlendMaterial(KavoraTexture normalTex,
+                                                        KavoraTexture roughnessMetallicTex,
+                                                        KavoraTexture emissiveTex) {
         MaterialInfoOpaqueEXT.Builder ob = MaterialInfoOpaqueEXT.builder()
-                .albedoConstant(1f, 1f, 1f).roughnessConstant(.8f).metallicConstant(0f)
-                .alphaTestType(4).alphaReferenceValue(16);
+                .albedoConstant(1f, 1f, 1f).roughnessConstant(1f).metallicConstant(1f)
+                .useDrawCallAlphaState(true)
+                .blendEnabled(true).blendType(MaterialInfoOpaqueEXT.BLEND_TYPE_ALPHA);
+        if (roughnessMetallicTex != null) ob.roughnessTexture(roughnessMetallicTex.getHandle());
         MaterialInfo.Builder mb = MaterialInfo.builder()
-                .albedoTexture(atlasAlbedo.getHandle()).filterMode(1);
+                .albedoTexture(atlasAlbedo.getHandle()).filterMode(0);
         if (normalTex != null) mb.normalTexture(normalTex.getHandle());
         if (emissiveTex != null) {
             mb.emissiveTexture(emissiveTex.getHandle())
@@ -1151,8 +1168,10 @@ public class BlockTextureManager {
     }
 
     /** Creates an entity-owned cutout material that shares the existing atlas textures. */
-    public KavoraMaterial createGlintItemMaterial(KavoraTexture glint, MaterialInfo.GlintMode mode) {
-        MaterialInfo info = buildAtlasOpaqueMaterialInfo(L_CUTOUT, atlasNormalTex, null,
+    public KavoraMaterial createGlintItemMaterial(KavoraTexture glint, MaterialInfo.GlintMode mode,
+                                                  boolean itemCard) {
+        MaterialInfo info = buildAtlasOpaqueMaterialInfo(L_CUTOUT, atlasNormalTex,
+                itemCard ? null : atlasHeightTex,
                 atlasRoughnessMetallicTex, atlasEmissive, null, null, terrainEmissionIntensity());
         if (glint != null) {
             info.glintTexture = glint.getHandle();
@@ -1279,7 +1298,7 @@ public class BlockTextureManager {
             case "cutout" -> L_CUTOUT;
             case "cutout_mipped" -> L_CUTOUT_MIPPED;
             case "translucent" -> L_TRANS;
-            case "translucent_item_cutout" -> L_TRANS_ITEM_CUTOUT;
+            case "item_blend" -> L_ITEM_BLEND;
             case "glass" -> L_GLASS;
             case STAINED_GLASS_BLOCK_LAYER -> L_STAINED_GLASS_BLOCK;
             case GLASS_MEDIUM_BOUNDARY -> L_GLASS_MEDIUM_BOUNDARY;
@@ -1300,6 +1319,11 @@ public class BlockTextureManager {
     public static boolean isTranslucentLayer(int layer) {
         return layer == L_TRANS || layer == L_GLASS || layer == L_STAINED_GLASS_BLOCK
                 || layer == L_GLASS_MEDIUM_BOUNDARY;
+    }
+
+    /** Whether a layer writes through a blended or transmissive atlas draw call. */
+    public static boolean isBlendedLayer(int layer) {
+        return isTranslucentLayer(layer) || layer == L_ITEM_BLEND;
     }
 
     // ====================================================================

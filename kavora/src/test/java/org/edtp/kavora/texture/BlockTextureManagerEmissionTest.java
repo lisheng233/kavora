@@ -58,10 +58,11 @@ class BlockTextureManagerEmissionTest {
     }
 
     @Test
-    void itemGlowIsAnAlphaTestedLayerNotARefractiveVolume() {
-        assertEquals(BlockTextureManager.L_TRANS_ITEM_CUTOUT,
-                BlockTextureManager.layerType("translucent_item_cutout"));
-        assertFalse(BlockTextureManager.isTranslucentLayer(BlockTextureManager.L_TRANS_ITEM_CUTOUT));
+    void itemGlowAlphaBlendsWithoutBecomingARefractiveVolume() {
+        assertEquals(BlockTextureManager.L_ITEM_BLEND,
+                BlockTextureManager.layerType("item_blend"));
+        assertTrue(BlockTextureManager.isBlendedLayer(BlockTextureManager.L_ITEM_BLEND));
+        assertFalse(BlockTextureManager.isTranslucentLayer(BlockTextureManager.L_ITEM_BLEND));
     }
 
     @Test

@@ -4,6 +4,7 @@
  */
 package org.edtp.kavora.mixin;
 
+import org.edtp.kavora.entity.BakedQuadItemModelLayer;
 import org.edtp.kavora.entity.BakedQuadStaticGeometryCache;
 import org.spongepowered.asm.mixin.Mixin;
 
@@ -12,12 +13,24 @@ import net.minecraft.client.resources.model.geometry.BakedQuad;
 
 /** Stores the bake-time geometry digest used by Remix entity mesh pooling. */
 @Mixin(BakedQuad.class)
-public class BakedQuadMixin implements BakedQuadStaticGeometryCache {
+public class BakedQuadMixin implements BakedQuadStaticGeometryCache, BakedQuadItemModelLayer {
 
     private int[] kavora$staticGeometrySnapshot;
     private long kavora$staticGeometryHash;
     private int kavora$staticGeometryBoundsMin;
     private int kavora$staticGeometryBoundsMax;
+    /** Layer plus one; zero means the quad did not come from ItemModelGenerator. */
+    private int kavora$itemModelLayerPlusOne;
+
+    @Override
+    public int kavora$itemModelLayer() {
+        return kavora$itemModelLayerPlusOne - 1;
+    }
+
+    @Override
+    public void kavora$setItemModelLayer(int layer) {
+        kavora$itemModelLayerPlusOne = layer + 1;
+    }
 
     @Override
     public boolean kavora$matchesStaticGeometry(int[] vertexData,

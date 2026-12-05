@@ -98,7 +98,8 @@ class AtlasAnimationForwarderTest {
         Identifier animated = Identifier.withDefaultNamespace("item/clock");
         Identifier other = Identifier.withDefaultNamespace("item/stick");
         AtlasAnimationForwarder.init(Map.of(), Set.of(), Map.of());
-        AtlasAnimationForwarder.registerGenericAtlas(itemAtlas, Set.of(animated), () -> 42L);
+        AtlasAnimationForwarder.registerGenericAtlas(itemAtlas, Set.of(animated), Map.of(),
+                () -> 42L, () -> 0L, () -> 0L);
         assertTrue(AtlasAnimationForwarder.acceptsAnimation(itemAtlas, animated));
         org.junit.jupiter.api.Assertions.assertFalse(AtlasAnimationForwarder.acceptsAnimation(itemAtlas, other));
         AtlasAnimationForwarder.unregisterGenericAtlas(itemAtlas);

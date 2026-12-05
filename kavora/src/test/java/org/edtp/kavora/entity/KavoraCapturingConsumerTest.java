@@ -29,6 +29,7 @@ import net.minecraft.resources.Identifier;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -105,10 +106,10 @@ class KavoraCapturingConsumerTest {
         assertEquals(1, EntityRenderContext.get().getBoneCount());
     }
     @Test
-    void itemModelLayersBecomeSeparatePartsEvenUnderOnePose() {
-        // ItemModelGenerator gives each texture layer its own tint index and
-        // bakes every layer onto the same card planes. Keeping them in one part
-        // would leave the overlay exactly coplanar with the base.
+    void quadInstanceTintIndicesAreNotItemModelLayers() {
+        // Moving blocks also render baked quads with a QuadInstance, and
+        // ordinary models use tintIndex for dye. Only an ItemModelGenerator tag
+        // identifies a generated item layer, so these quads stay one part.
         EntityRenderContext.get().begin(true);
         var pose = new PoseStack();
         var instance = new com.mojang.blaze3d.vertex.QuadInstance();
@@ -121,9 +122,9 @@ class KavoraCapturingConsumerTest {
         consumer.putBakedQuad(pose.last(), bakedQuad(face, Direction.SOUTH, null, 1), instance);
         consumer.finishOpenVertex();
 
-        assertEquals(2, consumer.getPartCount());
-        assertEquals(0, consumer.getPartItemLayer(0));
-        assertEquals(1, consumer.getPartItemLayer(1));
+        assertEquals(1, consumer.getPartCount());
+        assertFalse(consumer.isGeneratedItemPart(0));
+        assertEquals(0, consumer.getPartGeneratedItemLayer(0));
     }
 
     private static int[] quadVertexData(float[][] positions) {
