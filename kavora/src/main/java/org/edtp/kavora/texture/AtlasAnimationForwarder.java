@@ -15,10 +15,12 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.IntFunction;
+import java.util.function.LongSupplier;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -51,15 +53,26 @@ public final class AtlasAnimationForwarder {
     private static Map<String, BlockTextureManager.AnimatedSpriteLabPBR> labPBRMap;
     private static Set<Identifier> blockAtlasSpriteIds;
     private static Map<Identifier, BlockAtlasAlphaMips.SpriteMips> alphaMips;
+    /**
+     * Other sprite atlases uploaded by the entity path, such as the item atlas
+     * a held animated item samples. Their textures use the same sprite placement
+     * and padding as the block atlas, so the same frame copy applies; only their
+     * albedo channel exists in Remix.
+     */
+    private static final Map<Identifier, GenericTarget> genericTargets = new HashMap<>();
+
+    private record GenericTarget(Set<Identifier> sprites, LongSupplier albedoHandle) {}
 
     private static final class PatchRecord {
+        final Identifier atlas;
         final Identifier id;
         final int dstX, dstY, width, height, rowPitch, paddingX, paddingY;
         final ByteBuffer ownedPixels;
         final FrameSampling sampling;
         final int currentFrame, nextFrame;
-        PatchRecord(Identifier id, int dstX, int dstY, int width, int height,
+        PatchRecord(Identifier atlas, Identifier id, int dstX, int dstY, int width, int height,
                 int paddingX, int paddingY, ByteBuffer pixels, FrameSampling sampling, int currentFrame, int nextFrame) {
+            this.atlas = atlas;
             this.id = id;
             this.dstX = dstX;
             this.dstY = dstY;
@@ -112,9 +125,23 @@ public final class AtlasAnimationForwarder {
                     labPBR.size(), blockAtlasSpriteIds.size());
     }
 
+    /** Registers an entity-path atlas whose animated albedo has a Remix texture. */
+    public static synchronized void registerGenericAtlas(Identifier atlas, Set<Identifier> sprites,
+            LongSupplier albedoHandle) {
+        genericTargets.put(atlas, new GenericTarget(Set.copyOf(sprites), albedoHandle));
+    }
+
+    public static synchronized void unregisterGenericAtlas(Identifier atlas) {
+        genericTargets.remove(atlas);
+    }
+
     static boolean acceptsAnimation(Identifier atlas, Identifier sprite) {
-        return active && BlockTextureManager.BLOCK_ATLAS_ID.equals(atlas)
-                && blockAtlasSpriteIds != null && blockAtlasSpriteIds.contains(sprite);
+        if (!active) return false;
+        if (BlockTextureManager.BLOCK_ATLAS_ID.equals(atlas)) {
+            return blockAtlasSpriteIds != null && blockAtlasSpriteIds.contains(sprite);
+        }
+        GenericTarget target = genericTargets.get(atlas);
+        return target != null && target.sprites().contains(sprite);
     }
 
     /** Mirrors the same frame indices and blend used by Minecraft's atlas render pass. */
@@ -136,9 +163,9 @@ public final class AtlasAnimationForwarder {
         }
         pixels.flip();
         int contentX = SpriteAtlasContent.x(sprite), contentY = SpriteAtlasContent.y(sprite);
-        pendingPatches.add(new PatchRecord(sprite.contents().name(), contentX, contentY,
-                width, height, contentX - sprite.getX(), contentY - sprite.getY(), pixels,
-                new FrameSampling(new FrameOrigin(srcX, srcY), new FrameOrigin(nextX, nextY), blend),
+        pendingPatches.add(new PatchRecord(sprite.atlasLocation(), sprite.contents().name(),
+                contentX, contentY, width, height, contentX - sprite.getX(), contentY - sprite.getY(),
+                pixels, new FrameSampling(new FrameOrigin(srcX, srcY), new FrameOrigin(nextX, nextY), blend),
                 currentFrame, nextFrame));
     }
 
@@ -181,8 +208,29 @@ public final class AtlasAnimationForwarder {
             List<TexturePatch> roughnessMetallicPatches = new ArrayList<>();
             List<TexturePatch> emissivePatches = new ArrayList<>();
             List<TexturePatch> sssPatches = new ArrayList<>();
+            Map<Long, List<TexturePatch>> genericAlbedo = new HashMap<>();
 
             for (PatchRecord p : pendingPatches) {
+                if (!BlockTextureManager.BLOCK_ATLAS_ID.equals(p.atlas)) {
+                    GenericTarget target = genericTargets.get(p.atlas);
+                    if (target == null) continue;
+                    long handle;
+                    try {
+                        handle = target.albedoHandle().getAsLong();
+                    } catch (RuntimeException ignored) {
+                        continue;
+                    }
+                    if (handle == 0) continue;
+                    TexturePatch albedo = allocatePatch(p, TextureFormat.RGBA8_UNORM, ownedBuffers);
+                    FrameSampling sampling = p.sampling;
+                    AnimatedTexturePatches.compose(p.ownedPixels, p.rowPitch, p.width, p.height, null,
+                            sampling.current.x, sampling.current.y, sampling.next.x, sampling.next.y,
+                            sampling.nextBlend, null, p.paddingX, p.paddingY,
+                            albedo, null, null, null);
+                    genericAlbedo.computeIfAbsent(handle, ignored -> new ArrayList<>()).add(albedo);
+                    continue;
+                }
+
                 BlockTextureManager.AnimatedSpriteLabPBR pbr =
                     (labPBRMap != null) ? labPBRMap.get(p.id.toString()) : null;
 
@@ -214,11 +262,14 @@ public final class AtlasAnimationForwarder {
 
             if (emissiveHandle != 0) lava.appendDirtyPatches(emissivePatches, ownedBuffers);
 
-            List<TextureBatchEntry> entries = new ArrayList<>(4);
+            List<TextureBatchEntry> entries = new ArrayList<>(4 + genericAlbedo.size());
             addBatchEntry(entries, albedoHandle, albedoPatches);
             addBatchEntry(entries, roughnessMetallicHandle, roughnessMetallicPatches);
             addBatchEntry(entries, emissiveHandle, emissivePatches);
             addBatchEntry(entries, sssHandle, sssPatches);
+            for (Map.Entry<Long, List<TexturePatch>> entry : genericAlbedo.entrySet()) {
+                addBatchEntry(entries, entry.getKey(), entry.getValue());
+            }
 
             TexturePatchInfo info = new TexturePatchInfo();
             info.entries = entries.toArray(new TextureBatchEntry[0]);
@@ -274,6 +325,7 @@ public final class AtlasAnimationForwarder {
         labPBRMap = null;
         blockAtlasSpriteIds = null;
         alphaMips = null;
+        genericTargets.clear();
         LOGGER.info("AtlasAnimationForwarder cleared");
     }
 
@@ -289,7 +341,7 @@ public final class AtlasAnimationForwarder {
     }
 
     public static void resume() {
-        active = blockAtlasSpriteIds != null;
+        active = blockAtlasSpriteIds != null || !genericTargets.isEmpty();
     }
 
     private AtlasAnimationForwarder() {}

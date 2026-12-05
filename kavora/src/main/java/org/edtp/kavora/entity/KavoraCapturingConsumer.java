@@ -136,6 +136,9 @@ public class KavoraCapturingConsumer implements VertexConsumer {
     // The BakedQuad currently streaming through quad(), so its bake-time digest
     // can be cached on the quad itself instead of recomputed every frame.
     private final SingletonCuboidIterator singletonCuboidIterator = new SingletonCuboidIterator();
+    // Item model layer of the quad being streamed; see partItemLayer.
+    private int currentItemLayer;
+    private boolean currentItemQuad;
     private int pendingBakedQuadStart = NO_VERTICES;
     private BakedQuadStaticGeometryCache pendingBakedQuadCache;
     private int[] pendingBakedQuadVertexData;
@@ -168,6 +171,16 @@ public class KavoraCapturingConsumer implements VertexConsumer {
      * a held pane of glass and a held torch, must not share the answer.
      */
     private final int[] partBlockItemLayer = new int[MAX_PARTS];
+    /**
+     * The item model layer each part came from. Layers of one generated item
+     * share a RenderType, so without this the base and a coplanar overlay land
+     * in one mesh at one depth; the submitter adds it to the shell layer so the
+     * overlay stands off the base even when Remix resolves the tie by primitive
+     * index rather than by depth.
+     */
+    private final int[] partItemLayer = new int[MAX_PARTS];
+    /** Whether the part came from a baked item quad; see partItemLayer. */
+    private final boolean[] partIsItem = new boolean[MAX_PARTS];
     /**
      * The first vertex of a full item-card face in each part, or {@link #NO_VERTICES}.
      * A full face survives only when its sprite is too busy to rebuild, see
@@ -716,71 +729,82 @@ public class KavoraCapturingConsumer implements VertexConsumer {
     public void putBulkData(PoseStack.Pose matrixEntry, BakedQuad quad, float[] brightnesses,
                      float red, float green, float blue, float alpha, int[] lights, int overlay,
                      boolean colorize) {
-        // The pose is fixed for the whole quad, so resolve the pivot once here
-        // rather than per vertex below.
-        int quadBoneIndex = detectBoneChange(matrixEntry.pose());
-
-        int[] vd = quadVertexData(quad);
-        int boundsMin = 0;
-        int boundsMax = 0;
-        if (quad.materialInfo().sprite() != null) {
-            boundsMin = HardcodedVertex.packHalf2x16(quad.materialInfo().sprite().getU0(), quad.materialInfo().sprite().getV0());
-            boundsMax = HardcodedVertex.packHalf2x16(quad.materialInfo().sprite().getU1(), quad.materialInfo().sprite().getV1());
-        }
-
-        // Per-face normal: same for all 4 vertices on a BakedQuad (offset 7 of first vertex).
-        int pn = vd[7];
-        float fnx = (byte)(pn & 0xFF) / 127f;
-        float fny = (byte)((pn >> 8) & 0xFF) / 127f;
-        float fnz = (byte)((pn >> 16) & 0xFF) / 127f;
-        if (fnx * fnx + fny * fny + fnz * fnz < 0.01f) {
-            // Packed normal is zero, so compute from edge cross-product
-            float x0 = Float.intBitsToFloat(vd[0]),  y0 = Float.intBitsToFloat(vd[1]),  z0 = Float.intBitsToFloat(vd[2]);
-            float x1 = Float.intBitsToFloat(vd[8]),  y1 = Float.intBitsToFloat(vd[9]),  z1 = Float.intBitsToFloat(vd[10]);
-            float x2 = Float.intBitsToFloat(vd[16]), y2 = Float.intBitsToFloat(vd[17]), z2 = Float.intBitsToFloat(vd[18]);
-            float ex = x1-x0, ey = y1-y0, ez = z1-z0;
-            float fx = x2-x0, fy = y2-y0, fz = z2-z0;
-            fnx = ey*fz - ez*fy; fny = ez*fx - ex*fz; fnz = ex*fy - ey*fx;
-            float len = (float) Math.sqrt(fnx*fnx + fny*fny + fnz*fnz);
-            if (len > 0f) { fnx /= len; fny /= len; fnz /= len; }
-        }
-
-        // Flush any open streamed vertex first, so vertexCount is exactly
-        // where this quad's four vertices will land.
-        flushOpenVertex();
-        int quadStart = vertexCount;
-        for (int v = 0; v < 4; v++) {
-            quadColors[v] = bakedQuadVertexColor(vd, v, brightnesses, red, green, blue, alpha, overlay, colorize);
-        }
-        boolean cardFace = isFullCardFace(vd, quad.direction());
-        int[] rects = cardFace
-                && EntityRenderContext.get().getBlockItemLayer() != BlockTextureManager.L_GLASS
-                ? cardFaceRects(quad.materialInfo().sprite())
-                : null;
-        if (rects != null) {
-            emitCardFaceRects(vd, rects, quad.materialInfo().sprite().contents(), quadColors,
-                    fnx, fny, fnz, boundsMin, boundsMax, quadBoneIndex);
-            return;
-        }
-        if ((Object) quad instanceof BakedQuadStaticGeometryCache cache) {
-            pendingBakedQuadStart = vertexCount;
-            pendingBakedQuadCache = cache;
-            pendingBakedQuadVertexData = vd;
-        }
+        // ItemModelGenerator numbers its texture layers through the tint index.
+        // Only the item feature renderer supplies a QuadInstance, so other baked
+        // quads keep layer zero.
+        currentItemQuad = currentQuadInstance != null;
+        currentItemLayer = currentItemQuad
+                ? Math.max(0, quad.materialInfo().tintIndex()) : 0;
         try {
-            for (int v = 0; v < 4; v++) {
-                int off = v * 8;
-                acceptModelSpaceVertex(
-                        Float.intBitsToFloat(vd[off]), Float.intBitsToFloat(vd[off + 1]),
-                        Float.intBitsToFloat(vd[off + 2]), quadColors[v],
-                        Float.intBitsToFloat(vd[off + 4]), Float.intBitsToFloat(vd[off + 5]),
-                        fnx, fny, fnz, boundsMin, boundsMax, quadBoneIndex);
+            // The pose is fixed for the whole quad, so resolve the pivot once here
+            // rather than per vertex below.
+            int quadBoneIndex = detectBoneChange(matrixEntry.pose());
+
+            int[] vd = quadVertexData(quad);
+            int boundsMin = 0;
+            int boundsMax = 0;
+            if (quad.materialInfo().sprite() != null) {
+                boundsMin = HardcodedVertex.packHalf2x16(quad.materialInfo().sprite().getU0(), quad.materialInfo().sprite().getV0());
+                boundsMax = HardcodedVertex.packHalf2x16(quad.materialInfo().sprite().getU1(), quad.materialInfo().sprite().getV1());
             }
-            if (cardFace) markCardFace(quadStart);
+
+            // Per-face normal: same for all 4 vertices on a BakedQuad (offset 7 of first vertex).
+            int pn = vd[7];
+            float fnx = (byte)(pn & 0xFF) / 127f;
+            float fny = (byte)((pn >> 8) & 0xFF) / 127f;
+            float fnz = (byte)((pn >> 16) & 0xFF) / 127f;
+            if (fnx * fnx + fny * fny + fnz * fnz < 0.01f) {
+                // Packed normal is zero, so compute from edge cross-product
+                float x0 = Float.intBitsToFloat(vd[0]),  y0 = Float.intBitsToFloat(vd[1]),  z0 = Float.intBitsToFloat(vd[2]);
+                float x1 = Float.intBitsToFloat(vd[8]),  y1 = Float.intBitsToFloat(vd[9]),  z1 = Float.intBitsToFloat(vd[10]);
+                float x2 = Float.intBitsToFloat(vd[16]), y2 = Float.intBitsToFloat(vd[17]), z2 = Float.intBitsToFloat(vd[18]);
+                float ex = x1-x0, ey = y1-y0, ez = z1-z0;
+                float fx = x2-x0, fy = y2-y0, fz = z2-z0;
+                fnx = ey*fz - ez*fy; fny = ez*fx - ex*fz; fnz = ex*fy - ey*fx;
+                float len = (float) Math.sqrt(fnx*fnx + fny*fny + fnz*fnz);
+                if (len > 0f) { fnx /= len; fny /= len; fnz /= len; }
+            }
+
+            // Flush any open streamed vertex first, so vertexCount is exactly
+            // where this quad's four vertices will land.
+            flushOpenVertex();
+            int quadStart = vertexCount;
+            for (int v = 0; v < 4; v++) {
+                quadColors[v] = bakedQuadVertexColor(vd, v, brightnesses, red, green, blue, alpha, overlay, colorize);
+            }
+            boolean cardFace = isFullCardFace(vd, quad.direction());
+            int[] rects = cardFace
+                    && EntityRenderContext.get().getBlockItemLayer() != BlockTextureManager.L_GLASS
+                    ? cardFaceRects(quad.materialInfo().sprite())
+                    : null;
+            if (rects != null) {
+                emitCardFaceRects(vd, rects, quad.materialInfo().sprite().contents(), quadColors,
+                        fnx, fny, fnz, boundsMin, boundsMax, quadBoneIndex);
+                return;
+            }
+            if ((Object) quad instanceof BakedQuadStaticGeometryCache cache) {
+                pendingBakedQuadStart = vertexCount;
+                pendingBakedQuadCache = cache;
+                pendingBakedQuadVertexData = vd;
+            }
+            try {
+                for (int v = 0; v < 4; v++) {
+                    int off = v * 8;
+                    acceptModelSpaceVertex(
+                            Float.intBitsToFloat(vd[off]), Float.intBitsToFloat(vd[off + 1]),
+                            Float.intBitsToFloat(vd[off + 2]), quadColors[v],
+                            Float.intBitsToFloat(vd[off + 4]), Float.intBitsToFloat(vd[off + 5]),
+                            fnx, fny, fnz, boundsMin, boundsMax, quadBoneIndex);
+                }
+                if (cardFace) markCardFace(quadStart);
+            } finally {
+                pendingBakedQuadStart = NO_VERTICES;
+                pendingBakedQuadCache = null;
+                pendingBakedQuadVertexData = null;
+            }
         } finally {
-            pendingBakedQuadStart = NO_VERTICES;
-            pendingBakedQuadCache = null;
-            pendingBakedQuadVertexData = null;
+            currentItemLayer = 0;
+            currentItemQuad = false;
         }
     }
 
@@ -1037,7 +1061,8 @@ public class KavoraCapturingConsumer implements VertexConsumer {
             return;
         }
 
-        if (partOpen && partBone[parts] == bone
+        if (partOpen && partBone[parts] == bone && partItemLayer[parts] == currentItemLayer
+                && partIsItem[parts] == currentItemQuad
                 && partStart[parts] + partVertexCount[parts] == start) {
             partVertexCount[parts] += 4;
         } else {
@@ -1049,6 +1074,8 @@ public class KavoraCapturingConsumer implements VertexConsumer {
             partSides[parts] = null;
             partSprite[parts] = null;
             partBlockItemLayer[parts] = EntityRenderContext.get().getBlockItemLayer();
+            partItemLayer[parts] = currentItemLayer;
+            partIsItem[parts] = currentItemQuad;
             partCardFace[parts] = NO_VERTICES;
             lane0 = FNV_OFFSET; lane1 = FNV_OFFSET; lane2 = FNV_OFFSET; lane3 = FNV_OFFSET;
             partOpen = true;
@@ -1084,6 +1111,8 @@ public class KavoraCapturingConsumer implements VertexConsumer {
         // Streamed strip vertices never come from a baked item quad, so the
         // constants are exact.
         partBlockItemLayer[parts] = EntityRenderContext.NO_BLOCK_ITEM;
+        partItemLayer[parts] = 0;
+        partIsItem[parts] = false;
         partCardFace[parts] = NO_VERTICES;
         lane0 = FNV_OFFSET; lane1 = FNV_OFFSET; lane2 = FNV_OFFSET; lane3 = FNV_OFFSET;
         partOpen = true;
@@ -1199,6 +1228,12 @@ public class KavoraCapturingConsumer implements VertexConsumer {
     /** The terrain layer of the block item this part came from, or {@link EntityRenderContext#NO_BLOCK_ITEM}. */
     public int getPartBlockItemLayer(int part) { return partBlockItemLayer[part]; }
 
+    /** The generated item model layer of this part; zero for every other part. */
+    public int getPartItemLayer(int part) { return partItemLayer[part]; }
+
+    /** Whether this part came from a baked item quad rather than entity geometry. */
+    public boolean isItemPart(int part) { return partIsItem[part]; }
+
     /**
      * The first vertex of a full item-card face in the part whose vertices start at
      * {@code start}, or {@link #NO_VERTICES} when that part is not an item card.
@@ -1244,6 +1279,8 @@ public class KavoraCapturingConsumer implements VertexConsumer {
         // no context to sample, agrees with the live one. Translucent and glass
         // blocks are baked-quad models, so the constants are exact.
         partBlockItemLayer[parts] = EntityRenderContext.NO_BLOCK_ITEM;
+        partItemLayer[parts] = 0;
+        partIsItem[parts] = false;
         partCardFace[parts] = NO_VERTICES;
         parts++;
     }
@@ -1269,6 +1306,8 @@ public class KavoraCapturingConsumer implements VertexConsumer {
         partTint[parts] = color;
         partHash[parts] = 0L;
         partBlockItemLayer[parts] = EntityRenderContext.NO_BLOCK_ITEM;
+        partItemLayer[parts] = 0;
+        partIsItem[parts] = false;
         partCardFace[parts] = NO_VERTICES;
         parts++;
     }

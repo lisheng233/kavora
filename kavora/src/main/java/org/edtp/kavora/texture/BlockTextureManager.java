@@ -83,7 +83,7 @@ public class BlockTextureManager {
     public static final float MAX_TERRAIN_EMISSION_MULTIPLIER = 50.0f;
     private static final float BASE_TERRAIN_EMISSION_INTENSITY = 100.0f;
     public static final int L_SOLID = 0, L_CUTOUT = 1, L_CUTOUT_MIPPED = 2, L_TRANS = 3,
-            L_GLASS = 4, L_STAINED_GLASS_BLOCK = 5, LAYER_COUNT = 6,
+            L_GLASS = 4, L_STAINED_GLASS_BLOCK = 5, L_TRANS_ITEM_CUTOUT = 6, LAYER_COUNT = 7,
             L_GLASS_MEDIUM_BOUNDARY = LAYER_COUNT;
 
     private static BlockTextureManager INSTANCE;
@@ -106,6 +106,8 @@ public class BlockTextureManager {
     private volatile Map<Identifier, SpriteEmission> diffuseSpriteEmission = Map.of();
     private final KavoraMaterial[] atlasMaterials = new KavoraMaterial[LAYER_COUNT];
     private final KavoraMaterial[] atlasMaterialsSSS = new KavoraMaterial[LAYER_COUNT];
+    /** Item-facing copies without terrain parallax displacement. */
+    private final KavoraMaterial[] atlasItemMaterials = new KavoraMaterial[LAYER_COUNT];
     private final List<KavoraTexture> managedTextures = new ArrayList<>();
     private final List<KavoraMaterial> managedMaterials = new ArrayList<>();
     private KavoraMaterial waterSurfaceMaterial;
@@ -670,7 +672,9 @@ public class BlockTextureManager {
         atlasSssAlbedoTex = sssAlbedoTex;
 
         for (int lt = 0; lt < LAYER_COUNT; lt++) {
-            if (isTranslucentLayer(lt)) {
+            if (lt == L_TRANS_ITEM_CUTOUT) {
+                atlasMaterials[lt] = createAtlasItemCutoutMaterial(emissiveTex, normalTex);
+            } else if (isTranslucentLayer(lt)) {
                 atlasMaterials[lt] = createAtlasTranslucentMaterial(lt, emissiveTex, normalTex);
             } else {
                 atlasMaterials[lt] = createAtlasOpaqueMaterial(lt, normalTex, heightTex,
@@ -679,6 +683,12 @@ public class BlockTextureManager {
                         roughnessMetallicTex, emissiveTex,
                         sssTex, sssAlbedoTex) : null;
             }
+        }
+        for (int lt = 0; lt < LAYER_COUNT; lt++) {
+            atlasItemMaterials[lt] = isTranslucentLayer(lt) || lt == L_TRANS_ITEM_CUTOUT
+                    ? atlasMaterials[lt]
+                    : createAtlasOpaqueMaterial(lt, normalTex, null, roughnessMetallicTex,
+                            emissiveTex, null, null);
         }
         LOGGER.info("Atlas materials created (normal={} height={} emissive={} sss={}, sssSprites={}{})",
                 hasAnyNormal, hasAnyHeight, hasAnyEmissive, hasAnySSS, sssCount, sssSprites);
@@ -762,6 +772,26 @@ public class BlockTextureManager {
     static float scaledEmissionIntensity(
             float baseEmissionIntensity, float emissionMultiplier) {
         return baseEmissionIntensity * Math.max(0.0f, emissionMultiplier);
+    }
+
+    /**
+     * Alpha-tested item glow. Item overlays fade to low alpha; a low reference
+     * keeps the authored shape without stochastic blending noise. Item materials
+     * omit terrain parallax displacement, which would push a thin card's base
+     * behind its overlay.
+     */
+    private KavoraMaterial createAtlasItemCutoutMaterial(KavoraTexture emissiveTex, KavoraTexture normalTex) {
+        MaterialInfoOpaqueEXT.Builder ob = MaterialInfoOpaqueEXT.builder()
+                .albedoConstant(1f, 1f, 1f).roughnessConstant(.8f).metallicConstant(0f)
+                .alphaTestType(4).alphaReferenceValue(16);
+        MaterialInfo.Builder mb = MaterialInfo.builder()
+                .albedoTexture(atlasAlbedo.getHandle()).filterMode(1);
+        if (normalTex != null) mb.normalTexture(normalTex.getHandle());
+        if (emissiveTex != null) {
+            mb.emissiveTexture(emissiveTex.getHandle())
+                    .emissiveIntensity(terrainEmissionIntensity());
+        }
+        return createMaterialViaStore(mb.opaqueExt(ob.build()).build());
     }
 
     private MaterialInfoOpaqueSubsurfaceEXT buildAtlasSSS(boolean solid, KavoraTexture sssTex,
@@ -1122,7 +1152,7 @@ public class BlockTextureManager {
 
     /** Creates an entity-owned cutout material that shares the existing atlas textures. */
     public KavoraMaterial createGlintItemMaterial(KavoraTexture glint, MaterialInfo.GlintMode mode) {
-        MaterialInfo info = buildAtlasOpaqueMaterialInfo(L_CUTOUT, atlasNormalTex, atlasHeightTex,
+        MaterialInfo info = buildAtlasOpaqueMaterialInfo(L_CUTOUT, atlasNormalTex, null,
                 atlasRoughnessMetallicTex, atlasEmissive, null, null, terrainEmissionIntensity());
         if (glint != null) {
             info.glintTexture = glint.getHandle();
@@ -1137,6 +1167,11 @@ public class BlockTextureManager {
     /** Returns the atlas-based material (no SSS) for the given layer type. */
     public KavoraMaterial getAtlasMaterial(int layerType) {
         return atlasMaterials[layerType == L_GLASS_MEDIUM_BOUNDARY ? L_STAINED_GLASS_BLOCK : layerType];
+    }
+
+    /** Returns the held-item atlas material, without terrain parallax displacement. */
+    public KavoraMaterial getAtlasItemMaterial(int layerType) {
+        return atlasItemMaterials[layerType == L_GLASS_MEDIUM_BOUNDARY ? L_STAINED_GLASS_BLOCK : layerType];
     }
 
     /** Returns the atlas-based SSS material for the given layer type, or null if none. */
@@ -1244,6 +1279,7 @@ public class BlockTextureManager {
             case "cutout" -> L_CUTOUT;
             case "cutout_mipped" -> L_CUTOUT_MIPPED;
             case "translucent" -> L_TRANS;
+            case "translucent_item_cutout" -> L_TRANS_ITEM_CUTOUT;
             case "glass" -> L_GLASS;
             case STAINED_GLASS_BLOCK_LAYER -> L_STAINED_GLASS_BLOCK;
             case GLASS_MEDIUM_BOUNDARY -> L_GLASS_MEDIUM_BOUNDARY;
@@ -1429,6 +1465,7 @@ public class BlockTextureManager {
         diffuseSpriteEmission = Map.of();
         Arrays.fill(atlasMaterials, null);
         Arrays.fill(atlasMaterialsSSS, null);
+        Arrays.fill(atlasItemMaterials, null);
         atlasAlbedo = null;
         atlasEmissive = null;
         atlasNormalTex = null;

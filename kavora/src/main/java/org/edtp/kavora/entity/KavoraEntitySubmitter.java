@@ -6,6 +6,7 @@ package org.edtp.kavora.entity;
 
 import org.edtp.kavora.render.RenderOrigin;
 import org.edtp.kavora.util.DirectBufferPool;
+import org.edtp.kavora.texture.AtlasAnimationForwarder;
 import org.edtp.kavora.texture.ParticleAtlasManager;
 import org.edtp.kavora.particle.KavoraParticleRenderer;
 import org.edtp.kavora.texture.LabPBRConverter;
@@ -115,6 +116,8 @@ public class KavoraEntitySubmitter {
      * {@link #shellLayerFor} and {@link #shellOffsets}.
      */
     static final float SHELL_OFFSET = 0.0005f;
+    /** ItemModelGenerator exposes five layers; leave room so a glint layer cannot share an overlay's shell. */
+    private static final int ITEM_LAYER_STRIDE = 8;
     /**
      * Depth steps for text, in the text's own pixel units: a sign pixel is 0.0104 blocks,
      * a name tag pixel 0.025. Vanilla draws text as coplanar quads in painter's order. A
@@ -929,7 +932,10 @@ public class KavoraEntitySubmitter {
             submitRigidPart(result, consumer, part, texId,
                     atlasSurfaceMode(texId, surfaceMode, consumer.getPartBlockItemLayer(part)),
                     layer.topology(), layer.transientGeometry(), layerIndex,
-                    shellLayerFor(layerIndex, canvasReader.depth(), role), role,
+                    shellLayerFor(consumer.isItemPart(part)
+                                    ? layerIndex * ITEM_LAYER_STRIDE + consumer.getPartItemLayer(part)
+                                    : layerIndex,
+                            canvasReader.depth(), role), role,
                     worldTransform, baseCategoryFlags | textureCategoryFlags
                             | policy.categoryFlags(role));
         }
@@ -970,6 +976,15 @@ public class KavoraEntitySubmitter {
         }
         if (surfaceMode.base() != RenderLayerUtils.SurfaceMode.TRANSLUCENT) return surfaceMode;
         if (blockItemLayer == BlockTextureManager.L_TRANS) return surfaceMode.base();
+        if (blockItemLayer == BlockTextureManager.L_TRANS_ITEM_CUTOUT) {
+            return RenderLayerUtils.SurfaceMode.TRANSLUCENT_ITEM_CUTOUT.withGlint(surfaceMode.glint());
+        }
+        if (blockItemLayer == EntityRenderContext.NO_BLOCK_ITEM && surfaceMode.glint() == null) {
+            // A regular item can reference textures/block/ and carry a genuinely
+            // semi-transparent glow there. Keep it, but alpha test it so Remix
+            // does not resolve the low-alpha sheet stochastically.
+            return RenderLayerUtils.SurfaceMode.TRANSLUCENT_ITEM_CUTOUT;
+        }
         return RenderLayerUtils.SurfaceMode.CUTOUT.withGlint(surfaceMode.glint());
     }
 
@@ -981,6 +996,7 @@ public class KavoraEntitySubmitter {
     static int atlasLayerType(RenderLayerUtils.SurfaceMode surfaceMode) {
         return switch (surfaceMode) {
             case TRANSLUCENT -> BlockTextureManager.L_TRANS;
+            case TRANSLUCENT_ITEM_CUTOUT -> BlockTextureManager.L_TRANS_ITEM_CUTOUT;
             case GLASS -> BlockTextureManager.L_GLASS;
             case STAINED_GLASS_BLOCK -> BlockTextureManager.L_STAINED_GLASS_BLOCK;
             default -> BlockTextureManager.L_CUTOUT;
@@ -2208,7 +2224,7 @@ public class KavoraEntitySubmitter {
             RenderLayerUtils.SurfaceMode mode = materialKey.surfaceMode();
             var glintMode = mode.glint();
             KavoraMaterial material = glintMode == null
-                    ? btm.getAtlasMaterial(atlasLayerType(mode.base()))
+                    ? btm.getAtlasItemMaterial(atlasLayerType(mode.base()))
                     : btm.createGlintItemMaterial(glintTexture(glintMode), glintMode);
             cacheMaterial(materialKey, material);
             return;
@@ -2462,6 +2478,11 @@ public class KavoraEntitySubmitter {
             boolean hasSss = false;
             ResourceManager rm = client.getResourceManager();
             Map<Identifier, TextureAtlasSprite> sprites = ((SpriteAtlasAccessor) atlas).getSprites();
+            Set<Identifier> animatedSprites = new HashSet<>();
+            for (TextureAtlasSprite sprite : sprites.values()) {
+                if (sprite.contents().isAnimated()) animatedSprites.add(sprite.contents().name());
+            }
+            boolean animated = !animatedSprites.isEmpty();
             for (Map.Entry<Identifier, TextureAtlasSprite> entry : sprites.entrySet()) {
                 Identifier spriteId = entry.getKey();
                 TextureAtlasSprite sprite = entry.getValue();
@@ -2511,17 +2532,21 @@ public class KavoraEntitySubmitter {
             org.edtp.kavora.texture.SpriteAtlasContent.extrudePadding(atlas, sssAlbedoData, 4);
             EntityTextureSet textures = new EntityTextureSet();
             textures.albedo = uploadAtlasChannel(textures, textureId, "albedo", pixels, w, h,
-                    TextureFormat.RGBA8_UNORM, TexturePurpose.COLOR);
+                    TextureFormat.RGBA8_UNORM, TexturePurpose.COLOR, !animated);
             if (textures.albedo == null) {
                 textures.destroy();
                 failedTextures.add(textureId);
                 return null;
             }
+            if (animated) {
+                AtlasAnimationForwarder.registerGenericAtlas(textureId, animatedSprites,
+                        textures.albedo::getHandle);
+            }
             if (hasNormal) {
                 textures.normal = uploadAtlasChannel(textures, textureId, "normal", normalData, w, h,
                         AtlasBlockCompression.Encoding.NORMAL);
                 textures.height = uploadAtlasChannel(textures, textureId, "height", heightData, w, h,
-                        TextureFormat.R8_UNORM, TexturePurpose.HEIGHTMAP);
+                        TextureFormat.R8_UNORM, TexturePurpose.HEIGHTMAP, true);
             }
             if (hasSpecular) {
                 textures.roughnessMetallic = uploadAtlasChannel(textures, textureId, "roughnessMetallic",
@@ -2529,7 +2554,7 @@ public class KavoraEntitySubmitter {
             }
             if (hasEmissive) {
                 textures.emissive = uploadAtlasChannel(textures, textureId, "emissive", emissiveData, w, h,
-                        TextureFormat.RGBA8_UNORM, TexturePurpose.COLOR);
+                        TextureFormat.RGBA8_UNORM, TexturePurpose.COLOR, true);
             }
             if (hasSss) {
                 textures.hasSssMask = true;
@@ -2626,6 +2651,7 @@ public class KavoraEntitySubmitter {
     }
 
     private void invalidateMaterialTexture(Identifier textureId) {
+        AtlasAnimationForwarder.unregisterGenericAtlas(textureId);
         invalidateMeshesForTexture(textureId);
         Iterator<Map.Entry<EntityMaterialKey, KavoraMaterial>> materials = materialCache.entrySet().iterator();
         while (materials.hasNext()) {
@@ -2738,6 +2764,7 @@ public class KavoraEntitySubmitter {
                     .alphaReferenceValue(cutoutAlphaReferenceValue(key.textureId()));
             case TRANSLUCENT -> opaque.blendEnabled(true)
                     .blendType(MaterialInfoOpaqueEXT.BLEND_TYPE_ALPHA);
+            case TRANSLUCENT_ITEM_CUTOUT -> opaque.alphaTestType(4).alphaReferenceValue(16);
             case EMISSIVE -> opaque.blendEnabled(true)
                     .blendType(MaterialInfoOpaqueEXT.BLEND_TYPE_ALPHA_EMISSIVE);
         }
@@ -2802,6 +2829,7 @@ public class KavoraEntitySubmitter {
                                           RenderLayerUtils.SurfaceMode surfaceMode) {
         return hasSssMask
                 && surfaceMode != RenderLayerUtils.SurfaceMode.TRANSLUCENT
+                && surfaceMode != RenderLayerUtils.SurfaceMode.TRANSLUCENT_ITEM_CUTOUT
                 && !surfaceMode.isEmissive();
     }
 
@@ -2818,9 +2846,10 @@ public class KavoraEntitySubmitter {
     }
 
     private KavoraTexture uploadAtlasChannel(EntityTextureSet textures, Identifier atlasId, String channel,
-                                             byte[] data, int width, int height, int format, int purpose) {
+                                             byte[] data, int width, int height, int format, int purpose,
+                                             boolean immutable) {
         String identity = atlasId + "/" + channel;
-        KavoraTexture texture = uploadPixels(identity, data, width, height, format, purpose, true);
+        KavoraTexture texture = uploadPixels(identity, data, width, height, format, purpose, immutable);
         textures.own(texture);
         return texture;
     }
@@ -2958,7 +2987,10 @@ public class KavoraEntitySubmitter {
         }
         materialCache.clear();
 
-        for (EntityTextureSet textures : textureSets.values()) textures.destroy();
+        for (Map.Entry<Identifier, EntityTextureSet> entry : textureSets.entrySet()) {
+            AtlasAnimationForwarder.unregisterGenericAtlas(entry.getKey());
+            entry.getValue().destroy();
+        }
         textureSets.clear();
         dynamicTextureSizes.clear();
         dynamicTextureVersions.clear();

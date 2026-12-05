@@ -58,6 +58,13 @@ class BlockTextureManagerEmissionTest {
     }
 
     @Test
+    void itemGlowIsAnAlphaTestedLayerNotARefractiveVolume() {
+        assertEquals(BlockTextureManager.L_TRANS_ITEM_CUTOUT,
+                BlockTextureManager.layerType("translucent_item_cutout"));
+        assertFalse(BlockTextureManager.isTranslucentLayer(BlockTextureManager.L_TRANS_ITEM_CUTOUT));
+    }
+
+    @Test
     void lensMaterialScalesItsEmissionIndependently() {
         assertEquals(0.0f, BlockTextureManager.scaledEmissionIntensity(100.0f, 0.0f));
         assertEquals(100.0f, BlockTextureManager.scaledEmissionIntensity(100.0f, 1.0f));

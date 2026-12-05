@@ -39,6 +39,8 @@ final class RenderLayerUtils {
         CUTOUT,
         ARMOR_TRIM,
         TRANSLUCENT,
+        /** Low-alpha item glow, alpha tested to avoid stochastic blending noise. */
+        TRANSLUCENT_ITEM_CUTOUT,
         EMISSIVE,
         /** Full-bright alpha-tested coverage, retaining the opaque core of a beam. */
         EMISSIVE_CUTOUT,
@@ -83,6 +85,7 @@ final class RenderLayerUtils {
                     case ARMOR -> this;
                 };
                 case ARMOR_TRIM -> mode == GlintMode.ARMOR ? ARMOR_GLINT_TRIM : this;
+                case TRANSLUCENT_ITEM_CUTOUT -> this;
                 default -> this;
             };
         }

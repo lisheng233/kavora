@@ -23,13 +23,14 @@ class KavoraEntitySubmitterAtlasSurfaceModeTest {
     }
 
     @Test
-    void anOrdinaryItemOnTheTranslucentItemLayerFallsBackToCutout() {
-        // Minecraft draws opaque items through its translucent item layer, so a
-        // captured TRANSLUCENT on the atlas is not evidence of a translucent block.
-        assertEquals(RenderLayerUtils.SurfaceMode.CUTOUT,
+    void anOrdinaryItemWithABlockTextureKeepsItsGlowWithoutNoise() {
+        // A regular item model can reference textures/block/, so its glow lives on
+        // the block atlas while the item is not a BlockItem. A low alpha test keeps
+        // it without stochastic blending noise.
+        assertEquals(RenderLayerUtils.SurfaceMode.TRANSLUCENT_ITEM_CUTOUT,
                 KavoraEntitySubmitter.atlasSurfaceMode(BlockTextureManager.BLOCK_ATLAS_ID,
                         RenderLayerUtils.SurfaceMode.TRANSLUCENT, EntityRenderContext.NO_BLOCK_ITEM));
-        // Nor is an opaque block item drawn through it.
+        // An opaque block item drawn through the translucent sheet still narrows.
         assertEquals(RenderLayerUtils.SurfaceMode.CUTOUT,
                 KavoraEntitySubmitter.atlasSurfaceMode(BlockTextureManager.BLOCK_ATLAS_ID,
                         RenderLayerUtils.SurfaceMode.TRANSLUCENT, BlockTextureManager.L_SOLID));
@@ -88,5 +89,7 @@ class KavoraEntitySubmitterAtlasSurfaceModeTest {
                 KavoraEntitySubmitter.atlasLayerType(RenderLayerUtils.SurfaceMode.CUTOUT));
         assertEquals(BlockTextureManager.L_CUTOUT,
                 KavoraEntitySubmitter.atlasLayerType(RenderLayerUtils.SurfaceMode.OPAQUE));
+        assertEquals(BlockTextureManager.L_TRANS_ITEM_CUTOUT,
+                KavoraEntitySubmitter.atlasLayerType(RenderLayerUtils.SurfaceMode.TRANSLUCENT_ITEM_CUTOUT));
     }
 }

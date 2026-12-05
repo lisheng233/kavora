@@ -93,6 +93,19 @@ class AtlasAnimationForwarderTest {
                 Identifier.withDefaultNamespace("textures/atlas/particles.png"), block));
     }
     @Test
+    void aRegisteredEntityAtlasAcceptsOnlyItsOwnAnimatedSprites() {
+        Identifier itemAtlas = Identifier.withDefaultNamespace("textures/atlas/items.png");
+        Identifier animated = Identifier.withDefaultNamespace("item/clock");
+        Identifier other = Identifier.withDefaultNamespace("item/stick");
+        AtlasAnimationForwarder.init(Map.of(), Set.of(), Map.of());
+        AtlasAnimationForwarder.registerGenericAtlas(itemAtlas, Set.of(animated), () -> 42L);
+        assertTrue(AtlasAnimationForwarder.acceptsAnimation(itemAtlas, animated));
+        org.junit.jupiter.api.Assertions.assertFalse(AtlasAnimationForwarder.acceptsAnimation(itemAtlas, other));
+        AtlasAnimationForwarder.unregisterGenericAtlas(itemAtlas);
+        org.junit.jupiter.api.Assertions.assertFalse(AtlasAnimationForwarder.acceptsAnimation(itemAtlas, animated));
+    }
+
+    @Test
     void aPausedOrClearedForwarderAcceptsNoUpdates() {
         Identifier sprite = Identifier.withDefaultNamespace("block/lava_still");
         AtlasAnimationForwarder.init(Map.of(), Set.of(sprite), Map.of());
