@@ -96,6 +96,10 @@ public final class AutoPbr {
         Surface exact = EXACT.get(name);
         if (exact != null) return exact;
 
+        // An ore is stone with metal veins, so the block as a whole stays a rough
+        // dielectric. Leaving it to the metal rules below made copper ore's stone
+        // base metallic while other ores stayed natural.
+        if (name.endsWith("_ore")) return NATURAL;
         if (name.contains("copper")) {
             if (name.startsWith("oxidized_") || name.startsWith("waxed_oxidized_")
                     || name.startsWith("weathered_") || name.startsWith("waxed_weathered_")) {

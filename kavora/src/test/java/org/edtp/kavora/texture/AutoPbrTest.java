@@ -26,6 +26,14 @@ class AutoPbrTest {
     }
 
     @Test
+    void oresStayRoughDielectricsEvenWhenTheirNameMentionsAMetal() {
+        for (String ore : new String[] {"copper_ore", "deepslate_copper_ore", "iron_ore", "gold_ore"}) {
+            assertFalse(surface(ore).metal(), ore);
+            assertEquals(AutoPbr.NATURAL.roughness(), surface(ore).roughness(), ore);
+        }
+    }
+
+    @Test
     void animatedSpritesAndLiquidsRequireAuthoredMaterialMaps() {
         assertNull(surface("water_still"));
         assertNull(surface("lava_flow"));
