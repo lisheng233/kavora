@@ -90,10 +90,11 @@ public final class TextureSourceRegistry {
     public static synchronized DynamicTextureCache.Pixels pixels(GpuTexture texture) {
         GlyphPageMirror page = GLYPHS.get(texture);
         return page == null ? findPixels(texture) : new DynamicTextureCache.Pixels(
-                page.data(), GlyphPageMirror.PAGE_SIZE, GlyphPageMirror.PAGE_SIZE, page.version());
+                page.data(), page.width(), page.height(), page.version());
     }
 
     public static synchronized void registerGlyph(GpuTexture texture, GlyphPageMirror mirror) {
+        if (texture != null) mirror.resize(texture.getWidth(0), texture.getHeight(0));
         GLYPHS.put(texture, mirror);
     }
 
@@ -102,6 +103,7 @@ public final class TextureSourceRegistry {
             int sourceX, int sourceY, int x, int y, int width, int height) {
         GlyphPageMirror page = GLYPHS.get(texture);
         if (page == null) return;
+        page.resize(texture.getWidth(0), texture.getHeight(0));
         int channels = image.format().components();
         int rowPitch = image.getWidth() * channels;
         ByteBuffer pixels = image.getPixelBytes();
@@ -138,6 +140,7 @@ public final class TextureSourceRegistry {
                 || channels < 1 || channels > 4 || texture.getFormat().blockSize() != channels) return;
         GlyphPageMirror page = GLYPHS.get(texture);
         if (page != null) {
+            page.resize(texture.getWidth(0), texture.getHeight(0));
             page.blit(x, y, width, height, channels, source, width * channels);
             return;
         }

@@ -32,7 +32,7 @@ class GlyphPageMirrorTest {
 
     private static int[] pixel(GlyphPageMirror page, int x, int y) {
         byte[] data = page.data();
-        int index = (y * GlyphPageMirror.PAGE_SIZE + x) * 4;
+        int index = (y * page.width() + x) * 4;
         return new int[] {
                 data[index] & 0xFF, data[index + 1] & 0xFF, data[index + 2] & 0xFF, data[index + 3] & 0xFF };
     }
@@ -122,5 +122,30 @@ class GlyphPageMirrorTest {
         assertThrows(IllegalArgumentException.class,
                 () -> page.blit(-1, 0, 1, 1, 4, twoPixels, 4));
         assertEquals(0L, page.version(), "a rejected upload changes nothing");
+    }
+
+    @Test
+    void aResizedPageAcceptsImmediatelyFastFontCoordinates() {
+        GlyphPageMirror page = new GlyphPageMirror(false);
+        page.resize(512, 512);
+        ByteBuffer src = bytes(1, 2, 3, 4);
+
+        page.blit(6, 247, 1, 1, 4, src, 4);
+
+        assertEquals(512, page.width());
+        assertEquals(512, page.height());
+        assertArrayEquals(new int[] {1, 2, 3, 4}, pixel(page, 6, 247));
+    }
+
+    @Test
+    void resizingKeepsGlyphsAlreadyMirroredNextToTheExpandedPage() {
+        GlyphPageMirror page = new GlyphPageMirror(false);
+        page.blit(6, 247, 1, 1, 4, bytes(1, 2, 3, 4), 4);
+
+        page.resize(512, 512);
+
+        assertArrayEquals(new int[] {1, 2, 3, 4}, pixel(page, 6, 247));
+        page.blit(6, 247, 1, 1, 4, bytes(5, 6, 7, 8), 4);
+        assertArrayEquals(new int[] {5, 6, 7, 8}, pixel(page, 6, 247));
     }
 }

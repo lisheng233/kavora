@@ -96,7 +96,7 @@ public final class DynamicTextureCache {
     public static Pixels get(Identifier id) {
         GlyphPageMirror page = GLYPH_PAGES.get(id);
         if (page != null) {
-            return new Pixels(page.data(), GlyphPageMirror.PAGE_SIZE, GlyphPageMirror.PAGE_SIZE, page.version());
+            return new Pixels(page.data(), page.width(), page.height(), page.version());
         }
         return CACHE.get(id);
     }

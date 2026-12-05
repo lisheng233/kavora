@@ -98,6 +98,40 @@ class TextureSourceRegistryTest {
     }
 
     @Test
+    void glyphMirrorFollowsAResizedFontPage() {
+        FakeTexture gpu = new FakeTexture(512, 512, GpuFormat.R8_UNORM);
+        GlyphPageMirror mirror = new GlyphPageMirror(true);
+        TextureSourceRegistry.registerGlyph(gpu, mirror);
+
+        byte[] glyph = new byte[16 * 16];
+        glyph[0] = 42;
+        TextureSourceRegistry.upload(gpu, ByteBuffer.wrap(glyph), 0, 0, 6, 247, 16, 16);
+
+        DynamicTextureCache.Pixels pixels = TextureSourceRegistry.pixels(gpu);
+        assertEquals(512, pixels.width());
+        assertEquals(512, pixels.height());
+        assertEquals(42, pixels.data()[((247 * 512) + 6) * 4]);
+        TextureSourceRegistry.release(gpu);
+    }
+
+    @Test
+    void glyphUploadResizesAMirrorRegisteredAtTheVanillaPageSize() {
+        FakeTexture gpu = new FakeTexture(256, 256, GpuFormat.R8_UNORM);
+        GlyphPageMirror mirror = new GlyphPageMirror(true);
+        TextureSourceRegistry.registerGlyph(gpu, mirror);
+        gpu.resize(512, 512);
+
+        byte[] glyph = new byte[16 * 16];
+        glyph[0] = 42;
+        TextureSourceRegistry.upload(gpu, ByteBuffer.wrap(glyph), 0, 0, 6, 247, 16, 16);
+
+        DynamicTextureCache.Pixels pixels = TextureSourceRegistry.pixels(gpu);
+        assertEquals(512, pixels.width());
+        assertEquals(42, pixels.data()[((247 * 512) + 6) * 4]);
+        TextureSourceRegistry.release(gpu);
+    }
+
+    @Test
     void recreatingTheDeviceTextureRetainsTheResourceIdentity() {
         FakeTexture oldGpu = new FakeTexture(1, 1, GpuFormat.RGBA8_UNORM);
         FakeTexture newGpu = new FakeTexture(1, 1, GpuFormat.RGBA8_UNORM);
@@ -119,7 +153,18 @@ class TextureSourceRegistryTest {
         void texture(GpuTexture gpu) { texture = gpu; }
     }
 
-    private record FakeTexture(int width, int height, GpuFormat format) implements GpuTexture {
+    private static final class FakeTexture implements GpuTexture {
+        private int width, height;
+        private final GpuFormat format;
+        FakeTexture(int width, int height, GpuFormat format) {
+            this.width = width;
+            this.height = height;
+            this.format = format;
+        }
+        void resize(int width, int height) {
+            this.width = width;
+            this.height = height;
+        }
         @Override public int getWidth(int mip) { return width; }
         @Override public int getHeight(int mip) { return height; }
         @Override public int getDepthOrLayers() { return 1; }

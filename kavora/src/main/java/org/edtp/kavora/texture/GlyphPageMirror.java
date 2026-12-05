@@ -14,7 +14,7 @@ import java.nio.ByteBuffer;
  */
 public final class GlyphPageMirror {
 
-    /** Side of every page in pixels, as {@code GlyphAtlasTexture} hardcodes it for slots and UVs. */
+    /** Default side of a vanilla glyph page in pixels. Mods such as ImmediatelyFast may resize it. */
     public static final int PAGE_SIZE = 256;
     private static final int CHANNELS = 4;
 
@@ -30,7 +30,9 @@ public final class GlyphPageMirror {
      */
 
     private final boolean intensity;
-    private final byte[] data = new byte[PAGE_SIZE * PAGE_SIZE * CHANNELS];
+    private byte[] data = new byte[PAGE_SIZE * PAGE_SIZE * CHANNELS];
+    private int width = PAGE_SIZE;
+    private int height = PAGE_SIZE;
     private long version;
 
     /**
@@ -41,9 +43,39 @@ public final class GlyphPageMirror {
         this.intensity = intensity;
     }
 
-    /** Tightly packed RGBA rows, {@link #PAGE_SIZE} square. Mutated in place by {@link #blit}. */
+    /** Tightly packed RGBA rows, {@link #width} by {@link #height}. Mutated in place by {@link #blit}. */
     public byte[] data() {
         return data;
+    }
+
+    /** Current page width in pixels; follows the backing GpuTexture. */
+    public int width() {
+        return width;
+    }
+
+    /** Current page height in pixels; follows the backing GpuTexture. */
+    public int height() {
+        return height;
+    }
+
+    /**
+     * Matches the mirror to the backing font page. ImmediatelyFast and similar
+     * mods can resize font atlases above the vanilla 256 square. Existing glyphs
+     * stay where they were written.
+     */
+    public void resize(int width, int height) {
+        if (width <= 0 || height <= 0 || (width == this.width && height == this.height)) return;
+        byte[] resized = new byte[width * height * CHANNELS];
+        int copyWidth = Math.min(this.width, width);
+        int copyHeight = Math.min(this.height, height);
+        for (int row = 0; row < copyHeight; row++) {
+            System.arraycopy(data, row * this.width * CHANNELS,
+                    resized, row * width * CHANNELS, copyWidth * CHANNELS);
+        }
+        this.width = width;
+        this.height = height;
+        data = resized;
+        version = DynamicTextureCache.allocateVersion();
     }
 
     /** Advances with every glyph; 0 until the first glyph lands. */
@@ -65,14 +97,14 @@ public final class GlyphPageMirror {
      */
     public void blit(int x, int y, int width, int height, int channels, ByteBuffer src, int srcRowPitch) {
         if (x < 0 || y < 0 || width < 0 || height < 0
-                || x + width > PAGE_SIZE || y + height > PAGE_SIZE) {
+                || x + width > this.width || y + height > this.height) {
             throw new IllegalArgumentException("glyph " + width + "x" + height + " at " + x + "," + y
-                    + " does not fit a " + PAGE_SIZE + "x" + PAGE_SIZE + " page");
+                    + " does not fit a " + this.width + "x" + this.height + " page");
         }
         int srcRow = src.position();
         for (int row = 0; row < height; row++, srcRow += srcRowPitch) {
             int s = srcRow;
-            int d = ((y + row) * PAGE_SIZE + x) * CHANNELS;
+            int d = ((y + row) * this.width + x) * CHANNELS;
             for (int col = 0; col < width; col++, s += channels, d += CHANNELS) {
                 int r = src.get(s) & 0xFF;
                 int g = channels > 1 ? src.get(s + 1) & 0xFF : 0;
