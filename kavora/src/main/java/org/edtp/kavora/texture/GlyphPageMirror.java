@@ -14,8 +14,6 @@ import java.nio.ByteBuffer;
  */
 public final class GlyphPageMirror {
 
-    /** Default side of a vanilla glyph page in pixels. Mods such as ImmediatelyFast may resize it. */
-    public static final int PAGE_SIZE = 256;
     private static final int CHANNELS = 4;
 
     /** Implemented by the glyph atlas texture, so the page is reachable from the texture object. */
@@ -23,24 +21,23 @@ public final class GlyphPageMirror {
         GlyphPageMirror kavora$glyphPageMirror();
     }
 
-    /**
-     * Shared by every page so that a page re-created under the same texture id after a
-     * font reload is newer than the page it replaces: its consumer must re-upload rather
-     * than keep the predecessor's slots.
-     */
-
     private final boolean intensity;
-    private byte[] data = new byte[PAGE_SIZE * PAGE_SIZE * CHANNELS];
-    private int width = PAGE_SIZE;
-    private int height = PAGE_SIZE;
+    private final byte[] data;
+    private final int width;
+    private final int height;
     private long version;
 
     /**
+     * @param width     backing texture width in pixels
+     * @param height    backing texture height in pixels
      * @param intensity whether the page is an R8 texture read as coverage, which is the
      *                  case for a font whose glyphs report no colour, such as TrueType
      */
-    public GlyphPageMirror(boolean intensity) {
+    public GlyphPageMirror(int width, int height, boolean intensity) {
+        this.width = width;
+        this.height = height;
         this.intensity = intensity;
+        this.data = new byte[width * height * CHANNELS];
     }
 
     /** Tightly packed RGBA rows, {@link #width} by {@link #height}. Mutated in place by {@link #blit}. */
@@ -48,37 +45,20 @@ public final class GlyphPageMirror {
         return data;
     }
 
-    /** Current page width in pixels; follows the backing GpuTexture. */
+    /** Backing texture width in pixels. */
     public int width() {
         return width;
     }
 
-    /** Current page height in pixels; follows the backing GpuTexture. */
+    /** Backing texture height in pixels. */
     public int height() {
         return height;
     }
 
     /**
-     * Matches the mirror to the backing font page. ImmediatelyFast and similar
-     * mods can resize font atlases above the vanilla 256 square. Existing glyphs
-     * stay where they were written.
+     * Zero until the first upload. The shared version counter makes a reloaded
+     * page's uploads newer than those of the page it replaces.
      */
-    public void resize(int width, int height) {
-        if (width <= 0 || height <= 0 || (width == this.width && height == this.height)) return;
-        byte[] resized = new byte[width * height * CHANNELS];
-        int copyWidth = Math.min(this.width, width);
-        int copyHeight = Math.min(this.height, height);
-        for (int row = 0; row < copyHeight; row++) {
-            System.arraycopy(data, row * this.width * CHANNELS,
-                    resized, row * width * CHANNELS, copyWidth * CHANNELS);
-        }
-        this.width = width;
-        this.height = height;
-        data = resized;
-        version = DynamicTextureCache.allocateVersion();
-    }
-
-    /** Advances with every glyph; 0 until the first glyph lands. */
     public long version() {
         return version;
     }

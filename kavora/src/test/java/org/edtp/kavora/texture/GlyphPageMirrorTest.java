@@ -39,7 +39,7 @@ class GlyphPageMirrorTest {
 
     @Test
     void rgbaGlyphLandsInItsSlotAndSkipsTheSourceRowPadding() {
-        GlyphPageMirror page = new GlyphPageMirror(false);
+        GlyphPageMirror page = new GlyphPageMirror(256, 256, false);
         // A 2x2 glyph cut from a 3-pixel-wide image: the third pixel of each row is
         // outside the glyph and must not be read.
         ByteBuffer src = bytes(
@@ -59,7 +59,7 @@ class GlyphPageMirrorTest {
 
     @Test
     void blitReadsFromTheSourcePosition() {
-        GlyphPageMirror page = new GlyphPageMirror(false);
+        GlyphPageMirror page = new GlyphPageMirror(256, 256, false);
         ByteBuffer src = bytes(99, 99, 99, 99, 1, 2, 3, 4);
         src.position(4);
 
@@ -70,7 +70,7 @@ class GlyphPageMirrorTest {
 
     @Test
     void colourPageFillsMissingChannelsAsGlDoes() {
-        GlyphPageMirror page = new GlyphPageMirror(false);
+        GlyphPageMirror page = new GlyphPageMirror(256, 256, false);
 
         page.blit(0, 0, 1, 1, 3, bytes(10, 20, 30), 3);
         page.blit(1, 0, 1, 1, 1, bytes(40), 1);
@@ -83,7 +83,7 @@ class GlyphPageMirrorTest {
 
     @Test
     void intensityPageSpreadsRedAcrossEveryChannel() {
-        GlyphPageMirror page = new GlyphPageMirror(true);
+        GlyphPageMirror page = new GlyphPageMirror(256, 256, true);
 
         page.blit(0, 0, 1, 1, 1, bytes(200), 1);
         page.blit(1, 0, 1, 1, 4, bytes(70, 1, 2, 3), 4);
@@ -95,8 +95,8 @@ class GlyphPageMirrorTest {
 
     @Test
     void versionsAdvanceWithEveryGlyphAndAcrossPages() {
-        GlyphPageMirror first = new GlyphPageMirror(false);
-        GlyphPageMirror second = new GlyphPageMirror(false);
+        GlyphPageMirror first = new GlyphPageMirror(256, 256, false);
+        GlyphPageMirror second = new GlyphPageMirror(256, 256, false);
         assertEquals(0L, first.version(), "a page with no glyphs has nothing to upload");
 
         first.blit(0, 0, 1, 1, 1, bytes(1), 1);
@@ -112,40 +112,25 @@ class GlyphPageMirrorTest {
 
     @Test
     void aGlyphOutsideThePageIsRejected() {
-        GlyphPageMirror page = new GlyphPageMirror(false);
+        GlyphPageMirror page = new GlyphPageMirror(256, 256, false);
         ByteBuffer twoPixels = bytes(0, 0, 0, 0, 0, 0, 0, 0);
 
         assertThrows(IllegalArgumentException.class,
-                () -> page.blit(GlyphPageMirror.PAGE_SIZE - 1, 0, 2, 1, 4, twoPixels, 8));
+                () -> page.blit(255, 0, 2, 1, 4, twoPixels, 8));
         assertThrows(IllegalArgumentException.class,
-                () -> page.blit(0, GlyphPageMirror.PAGE_SIZE, 1, 1, 4, twoPixels, 4));
+                () -> page.blit(0, 256, 1, 1, 4, twoPixels, 4));
         assertThrows(IllegalArgumentException.class,
                 () -> page.blit(-1, 0, 1, 1, 4, twoPixels, 4));
         assertEquals(0L, page.version(), "a rejected upload changes nothing");
     }
 
     @Test
-    void aResizedPageAcceptsImmediatelyFastFontCoordinates() {
-        GlyphPageMirror page = new GlyphPageMirror(false);
-        page.resize(512, 512);
-        ByteBuffer src = bytes(1, 2, 3, 4);
-
-        page.blit(6, 247, 1, 1, 4, src, 4);
-
-        assertEquals(512, page.width());
-        assertEquals(512, page.height());
-        assertArrayEquals(new int[] {1, 2, 3, 4}, pixel(page, 6, 247));
-    }
-
-    @Test
-    void resizingKeepsGlyphsAlreadyMirroredNextToTheExpandedPage() {
-        GlyphPageMirror page = new GlyphPageMirror(false);
+    void aLargePageKeepsGlyphsOnBothSidesOfTheVanillaBoundary() {
+        GlyphPageMirror page = new GlyphPageMirror(512, 512, false);
         page.blit(6, 247, 1, 1, 4, bytes(1, 2, 3, 4), 4);
-
-        page.resize(512, 512);
+        page.blit(6, 263, 1, 1, 4, bytes(5, 6, 7, 8), 4);
 
         assertArrayEquals(new int[] {1, 2, 3, 4}, pixel(page, 6, 247));
-        page.blit(6, 247, 1, 1, 4, bytes(5, 6, 7, 8), 4);
-        assertArrayEquals(new int[] {5, 6, 7, 8}, pixel(page, 6, 247));
+        assertArrayEquals(new int[] {5, 6, 7, 8}, pixel(page, 6, 263));
     }
 }

@@ -66,14 +66,14 @@ class DynamicTextureCacheTest {
     @Test
     void aGlyphPageIsReadLiveAndOutlivesClear() {
         Identifier id = Identifier.fromNamespaceAndPath("minecraft", "default/0");
-        GlyphPageMirror page = new GlyphPageMirror(false);
+        GlyphPageMirror page = new GlyphPageMirror(512, 512, false);
         DynamicTextureCache.onRegisterGlyphPage(id, page);
 
         assertTrue(DynamicTextureCache.isGlyphPage(id));
         DynamicTextureCache.Pixels empty = DynamicTextureCache.get(id);
         assertSame(page.data(), empty.data());
-        assertEquals(GlyphPageMirror.PAGE_SIZE, empty.width());
-        assertEquals(GlyphPageMirror.PAGE_SIZE, empty.height());
+        assertEquals(512, empty.width());
+        assertEquals(512, empty.height());
         assertEquals(0L, empty.version());
 
         page.blit(0, 0, 1, 1, 4, ByteBuffer.wrap(new byte[] {1, 2, 3, 4}), 4);
@@ -89,8 +89,8 @@ class DynamicTextureCacheTest {
     @Test
     void aPageReRegisteredUnderItsIdReplacesItsPredecessor() {
         Identifier id = Identifier.fromNamespaceAndPath("minecraft", "default/1");
-        GlyphPageMirror replaced = new GlyphPageMirror(false);
-        GlyphPageMirror fresh = new GlyphPageMirror(true);
+        GlyphPageMirror replaced = new GlyphPageMirror(256, 256, false);
+        GlyphPageMirror fresh = new GlyphPageMirror(512, 512, true);
         DynamicTextureCache.onRegisterGlyphPage(id, replaced);
 
         DynamicTextureCache.onRegisterGlyphPage(id, fresh);

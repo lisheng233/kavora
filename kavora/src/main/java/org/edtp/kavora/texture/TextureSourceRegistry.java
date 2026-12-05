@@ -93,9 +93,10 @@ public final class TextureSourceRegistry {
                 page.data(), page.width(), page.height(), page.version());
     }
 
-    public static synchronized void registerGlyph(GpuTexture texture, GlyphPageMirror mirror) {
-        if (texture != null) mirror.resize(texture.getWidth(0), texture.getHeight(0));
+    public static synchronized GlyphPageMirror registerGlyph(GpuTexture texture, boolean intensity) {
+        GlyphPageMirror mirror = new GlyphPageMirror(texture.getWidth(0), texture.getHeight(0), intensity);
         GLYPHS.put(texture, mirror);
+        return mirror;
     }
 
     /** Mirrors a bitmap glyph from the original image used for Minecraft's GPU buffer copy. */
@@ -103,7 +104,6 @@ public final class TextureSourceRegistry {
             int sourceX, int sourceY, int x, int y, int width, int height) {
         GlyphPageMirror page = GLYPHS.get(texture);
         if (page == null) return;
-        page.resize(texture.getWidth(0), texture.getHeight(0));
         int channels = image.format().components();
         int rowPitch = image.getWidth() * channels;
         ByteBuffer pixels = image.getPixelBytes();
@@ -140,7 +140,6 @@ public final class TextureSourceRegistry {
                 || channels < 1 || channels > 4 || texture.getFormat().blockSize() != channels) return;
         GlyphPageMirror page = GLYPHS.get(texture);
         if (page != null) {
-            page.resize(texture.getWidth(0), texture.getHeight(0));
             page.blit(x, y, width, height, channels, source, width * channels);
             return;
         }

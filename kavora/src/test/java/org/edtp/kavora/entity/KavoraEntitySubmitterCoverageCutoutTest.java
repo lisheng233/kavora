@@ -59,7 +59,7 @@ class KavoraEntitySubmitterCoverageCutoutTest {
     @Test
     void glyphPagesCutAtHalfCoverage() {
         Identifier page = Identifier.fromNamespaceAndPath("minecraft", "default/7");
-        DynamicTextureCache.onRegisterGlyphPage(page, new GlyphPageMirror(false));
+        DynamicTextureCache.onRegisterGlyphPage(page, new GlyphPageMirror(256, 256, false));
 
         assertEquals(128, KavoraEntitySubmitter.cutoutAlphaReferenceValue(page));
     }
